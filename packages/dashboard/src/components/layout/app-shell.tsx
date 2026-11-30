@@ -24,7 +24,11 @@ function AppShellInner({ children }: AppShellProps) {
   const drawerId = useId();
   const group = NAV_GROUPS.find((g) => g.items.some((item) => item.href === pathname));
   const item = group?.items.find((i) => i.href === pathname);
-  const allBreadcrumbs = [{ label: "Home", href: "/" }, ...(group ? [{ label: group.label }] : [])];
+  const allBreadcrumbs = [
+    ...(pathname === "/" ? [] : [{ label: "Home", href: "/" }]),
+    ...(group ? [{ label: group.label }] : []),
+    { label: item?.label ?? "Raven" },
+  ];
   const breadcrumbs = isMobile ? allBreadcrumbs.slice(-1) : allBreadcrumbs;
 
   useEffect(() => {
@@ -79,16 +83,14 @@ function AppShellInner({ children }: AppShellProps) {
           }
           breadcrumbs={breadcrumbs}
           breadcrumbsLabel="Breadcrumb"
-          title={item?.label ?? "Raven"}
+          title={undefined}
           actions={<HeaderActions />}
         />
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-            <ContentIsland className="relative">
+            <ContentIsland className="relative min-w-0">
               <SetupWizard />
-              <div id="main-content" className="dashboard-page @container/page min-w-0 w-full">
-                {children}
-              </div>
+              <div className="dashboard-page @container/page min-w-0 w-full">{children}</div>
             </ContentIsland>
           </div>
           <LogsDock />

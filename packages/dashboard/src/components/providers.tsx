@@ -2,28 +2,24 @@
 
 import { LinkProvider, ThemeProvider, Toaster, TooltipProvider } from "@nocoo/basalt";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes, ComponentPropsWithoutRef, ReactNode } from "react";
 import { AuthProvider } from "@/components/auth-provider";
 import { LogDockProvider } from "@/components/logs/log-dock-context";
 
-function AppLink({
-  href,
-  className,
-  children,
-}: {
+type AppLinkProps = Omit<ComponentPropsWithoutRef<typeof Link>, "href"> & {
   href: string;
-  className?: string;
-  children?: ReactNode;
-}) {
+};
+
+function AppLink({ href, className, children, ...props }: AppLinkProps) {
   if (/^(https?:|mailto:|tel:)/.test(href)) {
     return (
-      <a href={href} className={className}>
+      <a href={href} className={className} {...(props as AnchorHTMLAttributes<HTMLAnchorElement>)}>
         {children}
       </a>
     );
   }
   return (
-    <Link href={href} className={className}>
+    <Link href={href} className={className} {...props}>
       {children}
     </Link>
   );
