@@ -1,5 +1,67 @@
 # Changelog
 
+## v3.4.0
+
+### Added
+- Accept Gemini client requests on the proxy listener
+
+### Changed
+- Upgrade vitest and coverage-v8 to 5.1.2
+- Upgrade vite to 8.4.0
+- Upgrade @types/node to 26.6.11
+- Upgrade @types/react to 19.3.3
+- Upgrade hono to 4.13.23
+- Upgrade recharts to 3.11.3
+- Upgrade @nocoo/basalt to 3.6.3
+- Prune branch-padding and view tests, enforce 90/85 thresholds
+- Enable PR concurrency cancellation and upgrade base-ci to v2026.25
+- Tighten .dockerignore and bump base-ci to v2026.24
+- Fix id-token permission and bump base-ci to v2026.22
+- Migrate to unified pipeline.yml with D1/D2/D5 GHCR publish (v2026.21)
+- Bump recharts 3.11.0 → 3.11.1
+- Bump oxc-parser 0.159.0 → 0.160.0
+- Bump lint-staged 17.6.1 → 17.6.2
+- Bump dependency-cruiser 18.8.0 → 18.9.0
+- Bump @biomejs/biome 2.6.8 → 2.6.9
+- Bump tailwind-merge 3.7.0 → 3.7.1
+- Bump socks 2.8.10 → 2.8.11
+- Bump @types/bun 1.4.4 → 1.4.5
+- Bump @testing-library/user-event 14.6.8 → 14.6.13
+- Upgrade base-ci to v2026.20
+- Bump base-ci pins to v2026.19
+- Pin base-ci v2026.18 and adopt thin z1-gate
+- Bump BUN_VERSION to 1.4.4 for bunx --bun vitest v8 coverage support
+- Move L2 route tests to L3, migrate coverage to v8 with 80% floor, and avoid double-running L1
+- Align quality workflows and S2 gates to base-ci v2026.17
+- Fold arch and docker-context into quality slots
+- Exclude dashboard view tests and enforce vitest focus/empty guards
+- Enable biome formatter and format codebase
+- Upgrade @nocoo/basalt to 3.6.0
+- Bump base-ci to v2026.16
+- Normalize AGENTS.md to system1 v2 standard
+- Bump recharts 3.10.1 → 3.11.0
+- Bump oxc-parser 0.158.0 → 0.159.0
+- Bump hono 4.13.18 → 4.13.19
+- Bump dependency-cruiser 18.7.2 → 18.8.0
+- Bump lint-staged 17.6.0 → 17.6.1
+- Bump @biomejs/biome 2.6.7 → 2.6.8
+- Bump jsdom 31.0.0 → 31.0.1
+- Bump @playwright/test 1.65.0 → 1.65.1
+
+### Fixed
+- Normalize SSE whitespace, sort tool calls, log model, and label dashboard route
+- Set MissingChatFinishReasonError name and cover edge frames
+- Align sidebar and app shell with basalt
+- Enforce noPlaywrightMissingAwait and prod noNonNullAssertion
+- Scope stream diagnostics to Chat-backed conversions
+- Classify incomplete converted Responses streams
+- Preserve Gemini tool completion and usage semantics
+
+### Removed
+- Remove unused @testing-library/jest-dom
+- Remove unused lint-staged
+- Remove unused oxc-parser
+
 ## v3.3.5
 
 ### Changed
