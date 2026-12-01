@@ -218,6 +218,7 @@ export function requestProtocolRoute(request: ExtendedRequestRecord): string {
     anthropic: "Messages",
     openai: "Chat Completions",
     responses: "Responses",
+    gemini: "Gemini",
     systemone: "Systemone",
     decisions: "Decisions",
     images: request.path === "/v1/images/edits" ? "Image Edits" : "Image Generations",

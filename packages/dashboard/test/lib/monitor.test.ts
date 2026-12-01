@@ -191,6 +191,17 @@ describe("honest identity and protocol presentation", () => {
     ).toBe("Image Edits → Image Edits");
     expect(
       requestProtocolRoute(
+        request({
+          path: "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+          client_format: "gemini",
+          upstream_format: "openai",
+          strategy: "gemini-chat",
+          protocol_mode: "translated",
+        }),
+      ),
+    ).toBe("Gemini → Chat Completions");
+    expect(
+      requestProtocolRoute(
         request({ client_format: "missing", strategy: "", protocol_mode: "unknown" }),
       ),
     ).toBe("Unknown → Unknown");

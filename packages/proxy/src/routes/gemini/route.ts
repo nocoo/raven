@@ -142,7 +142,7 @@ geminiRoutes.post("/:operation{.+}", async (c) => {
     c.header("x-raven-token-count", "estimate");
     return c.json({ totalTokens });
   } catch (error) {
-    if (!dispatchOwnsLog) logRequestError(ctx, error);
+    if (!dispatchOwnsLog) logRequestError(ctx, error, { model });
     return forwardError(c, error);
   }
 });

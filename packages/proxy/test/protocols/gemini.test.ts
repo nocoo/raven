@@ -504,6 +504,7 @@ test("SSE assembles fragmented parallel tool calls and consumes late usage befor
 test("SSE refusal is safety; empty keepalives emit nothing", () => {
   const state = createGeminiStream("raw", false);
   expect(chatChunkToGemini(chunk(""), state)).toEqual([]);
+  expect(chatChunkToGemini(chunk("   \t  "), state)).toEqual([]);
   expect(
     chatChunkToGemini(chunk(delta({ content: "", reasoning_content: "hidden" })), state),
   ).toEqual([]);
@@ -512,6 +513,38 @@ test("SSE refusal is safety; empty keepalives emit nothing", () => {
     JSON.parse(chatChunkToGemini(chunk(delta({}, "stop")), state)[0]!.data).candidates[0]
       .finishReason,
   ).toBe("SAFETY");
+  expect(chatChunkToGemini(chunk("  [DONE]  "), state)).toEqual([]);
+  expect(state.done).toBe(true);
+});
+
+test("SSE emits streamed function calls in ascending tool index order", () => {
+  const state = createGeminiStream("raw", false);
+  chatChunkToGemini(
+    chunk(
+      delta({
+        tool_calls: [
+          {
+            index: 1,
+            id: "call_second",
+            type: "function",
+            function: { name: "second", arguments: "{}" },
+          },
+          {
+            index: 0,
+            id: "call_first",
+            type: "function",
+            function: { name: "first", arguments: '{"x":1}' },
+          },
+        ],
+      }),
+    ),
+    state,
+  );
+  const emitted = chatChunkToGemini(chunk(delta({}, "tool_calls")), state);
+  expect(JSON.parse(emitted[0]!.data).candidates[0].content.parts).toEqual([
+    { functionCall: { id: "call_first", name: "first", args: { x: 1 } } },
+    { functionCall: { id: "call_second", name: "second", args: {} } },
+  ]);
 });
 
 test.each([

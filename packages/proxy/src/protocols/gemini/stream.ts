@@ -35,16 +35,17 @@ export function chatChunkToGemini(
   state: GeminiStreamState,
 ): { data: string }[] {
   if (state.done || state.failed) return [];
-  if (chunk.data === "[DONE]") {
+  const data = chunk.data?.trim();
+  if (!data) return [];
+  if (data === "[DONE]") {
     if (!state.choices.size || [...state.choices.values()].some((choice) => !choice.finished))
       throw new GeminiUpstreamError("Truncated upstream choices");
     state.done = true;
     return [];
   }
-  if (!chunk.data) return [];
   let value: unknown;
   try {
-    value = JSON.parse(chunk.data);
+    value = JSON.parse(data);
   } catch {
     throw new GeminiUpstreamError("Malformed upstream stream JSON");
   }
@@ -110,7 +111,7 @@ export function chatChunkToGemini(
     if (choice.finish_reason != null) {
       finishReason = accumulated.refused ? "SAFETY" : geminiFinish(choice.finish_reason);
       if (finishReason === "STOP") {
-        for (const call of accumulated.calls.values())
+        for (const [, call] of [...accumulated.calls.entries()].sort(([a], [b]) => a - b))
           parts.push(geminiFunctionCall(call.id, call.name, call.args));
       }
       accumulated.finished = true;

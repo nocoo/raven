@@ -405,6 +405,7 @@ test("invalid JSON, parameters and operations fail locally", async () => {
       })
     ).status,
   ).toBe(400);
+  expect(ends().at(-1)?.data).toMatchObject({ status: "error", statusCode: 400, model });
   expect(network).not.toHaveBeenCalled();
 });
 
