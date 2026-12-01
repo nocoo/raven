@@ -34,7 +34,7 @@ const { values } = parseArgs({
   args: process.argv.slice(2),
   options: {
     execute: { type: "boolean", default: false },
-    limit: { type: "string", default: "66" },
+    limit: { type: "string", default: "56" },
     "key-stdin": { type: "boolean", default: false },
     "key-file": { type: "string" },
   },

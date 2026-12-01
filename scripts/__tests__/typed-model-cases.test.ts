@@ -34,6 +34,7 @@ describe("typed model cases", () => {
       ["text-embedding-3-small-inference.embeddings", "embeddings", null, "/v1/embeddings"],
       ["text-embedding-ada-002.embeddings", "embeddings", null, "/v1/embeddings"],
       ["microsoft-decision-1.systemone", "decisions", "/v1/systemone", "/v1/systemone"],
+      ["microsoft-decision-1-1.systemone", "decisions", "/v1/systemone", "/v1/systemone"],
       ["gpt-6-luna-decisions.decisions", "decisions", "/v1/decisions", "/v1/decisions"],
       ["gpt-image-2.5-flare.image", "image", "/v1/images/generations", "/v1/images/generations"],
     ]);

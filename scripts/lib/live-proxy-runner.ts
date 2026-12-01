@@ -171,7 +171,7 @@ export function readLiveTelemetry(db: Database, clientName: string): LiveTelemet
 export function assertLiveTelemetry(item: LiveCase, telemetry: LiveTelemetry, keyId: string): void {
   const { request, routing, attempts } = telemetry;
   assert.equal(request.api_key_id, keyId);
-  assert.equal(request.path, item.path);
+  assert.equal(request.path, item.path.split("?")[0]);
   assert.equal(request.model, item.model);
   assert.equal(request.client_format, item.clientFormat);
   assert.equal(request.upstream_format, item.upstreamFormat);
@@ -289,7 +289,9 @@ export async function runLiveCases(input: {
           "User-Agent": clientName,
           ...(item.protocol === "messages"
             ? { "x-api-key": input.key, "anthropic-version": "2023-06-01" }
-            : { Authorization: `Bearer ${input.key}` }),
+            : item.protocol === "gemini"
+              ? { "x-goog-api-key": input.key }
+              : { Authorization: `Bearer ${input.key}` }),
         },
         body: JSON.stringify(item.body),
       });

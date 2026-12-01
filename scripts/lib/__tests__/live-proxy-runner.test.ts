@@ -34,10 +34,9 @@ beforeEach(() => {
   initDatabase(fixture.db);
   identity = createApiKey(fixture.db, "Fixture live key", "builtin:copilot");
   replaceCatalog(fixture.db, "builtin:copilot", [
-    { id: "gemini-3.8-flash", supported_endpoints: ["/chat/completions"] },
-    { id: "grok-4.5", supported_endpoints: ["/responses"] },
+    { id: "gemini-4-neon", supported_endpoints: ["/chat/completions"] },
+    { id: "grok-4.7", supported_endpoints: ["/responses"] },
     { id: "gpt-5.6-sol", supported_endpoints: ["/responses", "ws:/responses"] },
-    { id: "claude-opus-5.5", supported_endpoints: ["/v1/messages", "/chat/completions"] },
   ]);
   reader = new Database(fixture.path, { readonly: true, strict: true });
   privateKeyPath = join(dirname(fixture.path), "synthetic-key");
@@ -92,7 +91,7 @@ describe("live preflight boundaries", () => {
     expect(value.key).toEqual({ id: identity.id, name: identity.name, rule_id: "builtin:copilot" });
     expect(JSON.stringify(value)).not.toContain(identity.key);
     expect(JSON.stringify(value)).not.toContain("key_hash");
-    expect(value.catalog).toHaveLength(4);
+    expect(value.catalog).toHaveLength(3);
     expect(value.rule.allow_conversion).toBe(true);
     chmodSync(privateKeyPath, 0o644);
     expect(() => readLiveKey(privateKeyPath)).toThrow("private");
@@ -120,12 +119,12 @@ describe("live preflight boundaries", () => {
     expect(() => livePreflight(reader, identity.key, liveCases)).toThrow("active database key");
   });
 
-  test("requires the native Messages endpoint for Claude Messages cases", () => {
+  test("requires the native Responses endpoint for grok-4.7 Responses cases", () => {
     replaceCatalog(fixture.db, "builtin:copilot", [
-      { id: "claude-opus-5.5", supported_endpoints: ["/chat/completions"] },
+      { id: "grok-4.7", supported_endpoints: ["/chat/completions"] },
     ]);
     const entry = liveCases.find(
-      (item) => item.model === "claude-opus-5.5" && item.protocol === "messages",
+      (item) => item.model === "grok-4.7" && item.protocol === "responses",
     )!;
     expect(() => livePreflight(reader, identity.key, [entry])).toThrow("Cached endpoints changed");
   });
@@ -138,10 +137,10 @@ describe("live preflight boundaries", () => {
       `UPDATE routing_rules SET default_chain = '[{"upstream_id":"builtin:copilot","model":"other-model"}]'`,
     ],
     ["empty catalog", "UPDATE providers SET models = '[]'"],
-    ["unknown endpoints", `UPDATE providers SET models = '[{"id":"gemini-3.8-flash"}]'`],
+    ["unknown endpoints", `UPDATE providers SET models = '[{"id":"gemini-4-neon"}]'`],
     [
       "changed endpoints",
-      `UPDATE providers SET models = '[{"id":"gemini-3.8-flash","supported_endpoints":["/responses"]}]'`,
+      `UPDATE providers SET models = '[{"id":"gemini-4-neon","supported_endpoints":["/responses"]}]'`,
     ],
   ] as const)("rejects %s without refreshing or repairing configuration", (_name, sql) => {
     fixture.db.exec(sql);
@@ -360,13 +359,12 @@ describe("one request per case and fail-fast execution", () => {
   test.each([false, true])(
     "accepts a trailing Messages DONE only on native routes (native=%s)",
     async (native) => {
-      const entry = liveCases.find(
-        (item) =>
-          item.protocol === "messages" &&
-          item.stream &&
-          item.kind === "text" &&
-          (item.clientFormat === item.upstreamFormat) === native,
+      const base = liveCases.find(
+        (item) => item.protocol === "messages" && item.stream && item.kind === "text",
       )!;
+      const entry: LiveCase = native
+        ? { ...base, upstreamFormat: "anthropic", strategy: "copilot-native" }
+        : base;
       const results = await runLiveCases({
         ...options([entry]),
         fetchImpl: async (_url, init) => {
@@ -769,9 +767,61 @@ describe("CLI isolation and private artifacts", () => {
       expect(await unsafe.exited).toBe(1);
       expect(await new Response(unsafe.stderr).text()).toContain("guarded sidecar");
       expect(generated).toBe(1);
+
+      const direct = Bun.spawn(
+        [
+          process.execPath,
+          "run",
+          "scripts/verify-live-proxy.ts",
+          "--execute",
+          "--allow-direct",
+          "--case",
+          first.id,
+          "--url",
+          server.url.origin,
+          "--db",
+          fixture.path,
+          "--key-file",
+          privateKeyPath,
+        ],
+        {
+          cwd: root,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { ...process.env, RAVEN_DATA_DIR: data },
+        },
+      );
+      expect(await direct.exited).toBe(0);
+      expect(generated).toBe(2);
     } finally {
       server.stop(true);
     }
+  });
+
+  test("sends x-goog-api-key and normalizes query paths for Gemini streaming cases", async () => {
+    const geminiCase = liveCases.find(
+      (entry) => entry.model === "gemini-4-neon" && entry.protocol === "gemini" && entry.stream,
+    )!;
+    const results = await runLiveCases({
+      cases: [geminiCase],
+      url: "http://127.0.0.1:7024",
+      key: identity.key,
+      keyId: identity.id,
+      db: reader,
+      runId: "gemini-sse",
+      checkpoint: () => {},
+      fetchImpl: async (url, init) => {
+        expect(url).toBe(`http://127.0.0.1:7024${geminiCase.path}`);
+        const headers = new Headers(init.headers);
+        expect(headers.get("x-goog-api-key")).toBe(identity.key);
+        expect(headers.get("authorization")).toBeNull();
+        seedTelemetry(fixture.db, geminiCase, identity.id, headers.get("user-agent")!);
+        return new Response(fixtureSse(geminiCase), {
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    expect(results[0]?.status).toBe("passed");
   });
 
   test.each([{ args: [] }, { args: ["--key-file", "/absent/key"] }])(

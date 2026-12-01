@@ -4,7 +4,7 @@ import type {
   StrategyName,
 } from "../../packages/proxy/src/core/router";
 
-export type LiveProtocol = "chat" | "messages" | "responses";
+export type LiveProtocol = "chat" | "messages" | "responses" | "gemini";
 export type LiveKind = "text" | "tool" | "continuation";
 
 export interface LiveCase {
@@ -22,14 +22,22 @@ export interface LiveCase {
   body: Record<string, unknown>;
 }
 
-const models = ["gemini-3.8-flash", "grok-4.5", "gpt-5.6-sol", "claude-opus-5.5"];
-const protocols: LiveProtocol[] = ["chat", "responses", "messages"];
+const models = ["gemini-4-neon", "grok-4.7", "gpt-5.6-sol"];
+const baseProtocols: LiveProtocol[] = ["chat", "responses", "messages"];
+const geminiModels = new Set(["gemini-4-neon"]);
+const protocolsFor = (model: string): LiveProtocol[] =>
+  geminiModels.has(model) ? [...baseProtocols, "gemini"] : baseProtocols;
 const paths = {
   chat: "/v1/chat/completions",
   messages: "/v1/messages",
   responses: "/v1/responses",
 };
-const clientFormats = { chat: "openai", messages: "anthropic", responses: "responses" } as const;
+const clientFormats = {
+  chat: "openai",
+  messages: "anthropic",
+  responses: "responses",
+  gemini: "gemini",
+} as const;
 
 function makeCase(
   model: string,
@@ -38,28 +46,22 @@ function makeCase(
   stream: boolean,
 ): LiveCase {
   const resolvedModel = model === "auto" ? "gpt-5.6-sol" : model;
-  const upstreamFormat =
-    resolvedModel === "claude-opus-5.5"
-      ? protocol === "messages"
-        ? "anthropic"
-        : "openai"
-      : resolvedModel === "gemini-3.8-flash"
-        ? "openai"
-        : "responses";
+  const upstreamFormat: UpstreamProtocol =
+    resolvedModel === "gemini-4-neon" ? "openai" : "responses";
   const strategy: StrategyName =
-    protocol === "chat"
-      ? upstreamFormat === "openai"
-        ? "copilot-openai-direct"
-        : "copilot-chat-via-responses"
-      : protocol === "messages"
-        ? upstreamFormat === "anthropic"
-          ? "copilot-native"
-          : upstreamFormat === "openai"
+    protocol === "gemini"
+      ? "gemini-chat"
+      : protocol === "chat"
+        ? upstreamFormat === "openai"
+          ? "copilot-openai-direct"
+          : "copilot-chat-via-responses"
+        : protocol === "messages"
+          ? upstreamFormat === "openai"
             ? "copilot-translated"
             : "protocol-converted"
-        : upstreamFormat === "responses"
-          ? "copilot-responses"
-          : "protocol-converted";
+          : upstreamFormat === "responses"
+            ? "copilot-responses"
+            : "protocol-converted";
   const id = `${model}.${protocol}.${kind}.${stream ? "sse" : "json"}`;
   const marker = `RAVEN_${id.replaceAll(/[^a-zA-Z0-9]/g, "_").toUpperCase()}`;
   const prompt =
@@ -108,14 +110,7 @@ function makeCase(
           : [{ role: "user", content: prompt }],
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(kind === "text" ? {} : { tools: [{ type: "function", function: definition }] }),
-      ...(kind === "tool"
-        ? {
-            tool_choice:
-              model === "claude-opus-5.5"
-                ? "auto"
-                : { type: "function", function: { name: "echo" } },
-          }
-        : {}),
+      ...(kind === "tool" ? { tool_choice: { type: "function", function: { name: "echo" } } } : {}),
     };
   } else if (protocol === "messages") {
     body = {
@@ -150,11 +145,45 @@ function makeCase(
               },
             ],
           }),
+      ...(kind === "tool" ? { tool_choice: { type: "tool", name: "echo" } } : {}),
+    };
+  } else if (protocol === "gemini") {
+    body = {
+      generationConfig: { maxOutputTokens: 1024 },
+      contents:
+        kind === "continuation"
+          ? [
+              { role: "user", parts: [{ text: "Call echo and report its result." }] },
+              {
+                role: "model",
+                parts: [{ functionCall: { id: callId, name: "echo", args: { text: marker } } }],
+              },
+              {
+                role: "user",
+                parts: [
+                  { functionResponse: { id: callId, name: "echo", response: { result: marker } } },
+                  { text: prompt },
+                ],
+              },
+            ]
+          : [{ role: "user", parts: [{ text: prompt }] }],
+      ...(kind === "text"
+        ? {}
+        : {
+            tools: [
+              {
+                functionDeclarations: [
+                  {
+                    name: definition.name,
+                    description: definition.description,
+                    parametersJsonSchema: parameters,
+                  },
+                ],
+              },
+            ],
+          }),
       ...(kind === "tool"
-        ? {
-            tool_choice:
-              model === "claude-opus-5.5" ? { type: "auto" } : { type: "tool", name: "echo" },
-          }
+        ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["echo"] } } }
         : {}),
     };
   } else {
@@ -172,9 +201,7 @@ function makeCase(
             ]
           : [{ role: "user", content: prompt }],
       ...(kind === "text" ? {} : { tools: [{ type: "function", ...definition }] }),
-      ...(kind === "tool"
-        ? { tool_choice: model === "claude-opus-5.5" ? "auto" : { type: "function", name: "echo" } }
-        : {}),
+      ...(kind === "tool" ? { tool_choice: { type: "function", name: "echo" } } : {}),
     };
   }
   return {
@@ -185,7 +212,10 @@ function makeCase(
     stream,
     kind,
     marker,
-    path: paths[protocol],
+    path:
+      protocol === "gemini"
+        ? `/v1beta/models/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`
+        : paths[protocol],
     clientFormat: clientFormats[protocol],
     upstreamFormat,
     strategy,
@@ -194,7 +224,7 @@ function makeCase(
 }
 
 const textCases = models.flatMap((model) =>
-  protocols.flatMap((protocol) =>
+  protocolsFor(model).flatMap((protocol) =>
     [false, true].map((stream) => makeCase(model, protocol, "text", stream)),
   ),
 );
@@ -202,16 +232,16 @@ const textCases = models.flatMap((model) =>
 export const liveCases: readonly LiveCase[] = [
   ...textCases.filter((item) => item.clientFormat === item.upstreamFormat),
   ...textCases.filter((item) => item.clientFormat !== item.upstreamFormat),
-  ...protocols.flatMap((protocol) =>
+  ...baseProtocols.flatMap((protocol) =>
     [false, true].map((stream) => makeCase("auto", protocol, "text", stream)),
   ),
   ...models.flatMap((model) =>
-    protocols.flatMap((protocol) =>
+    protocolsFor(model).flatMap((protocol) =>
       [false, true].map((stream) => makeCase(model, protocol, "tool", stream)),
     ),
   ),
   ...models.flatMap((model) =>
-    protocols.map((protocol) => makeCase(model, protocol, "continuation", false)),
+    protocolsFor(model).map((protocol) => makeCase(model, protocol, "continuation", false)),
   ),
 ];
 

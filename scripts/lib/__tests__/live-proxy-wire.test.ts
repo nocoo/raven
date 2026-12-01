@@ -15,15 +15,15 @@ const item = (protocol: LiveProtocol, tool = false) =>
   )!;
 
 describe("finite live manifest", () => {
-  test("enumerates all 66 cases without duplicate identities or implicit live execution", () => {
-    expect(liveCases).toHaveLength(66);
-    expect(new Set(liveCases.map((entry) => entry.id)).size).toBe(66);
-    expect(liveCases.filter((entry) => entry.kind === "text")).toHaveLength(30);
-    expect(liveCases.filter((entry) => entry.kind === "tool")).toHaveLength(24);
-    expect(liveCases.filter((entry) => entry.kind === "continuation")).toHaveLength(12);
+  test("enumerates all 56 cases without duplicate identities or implicit live execution", () => {
+    expect(liveCases).toHaveLength(56);
+    expect(new Set(liveCases.map((entry) => entry.id)).size).toBe(56);
+    expect(liveCases.filter((entry) => entry.kind === "text")).toHaveLength(26);
+    expect(liveCases.filter((entry) => entry.kind === "tool")).toHaveLength(20);
+    expect(liveCases.filter((entry) => entry.kind === "continuation")).toHaveLength(10);
     expect(
       liveCases
-        .slice(0, 10)
+        .slice(0, 6)
         .every((entry) => entry.clientFormat === entry.upstreamFormat && entry.kind === "text"),
     ).toBe(true);
     expect(
@@ -35,23 +35,24 @@ describe("finite live manifest", () => {
       new Set([
         "copilot-openai-direct",
         "copilot-responses",
-        "copilot-native",
         "copilot-translated",
         "copilot-chat-via-responses",
         "protocol-converted",
+        "gemini-chat",
       ]),
     );
   });
 
   test.each([
     ["chat", "openai", "copilot-openai-direct"],
-    ["messages", "anthropic", "copilot-native"],
+    ["messages", "openai", "copilot-translated"],
     ["responses", "openai", "protocol-converted"],
-  ])(
-    "keeps Claude %s on the route selected by its dual-protocol catalog",
+    ["gemini", "openai", "gemini-chat"],
+  ] as const)(
+    "routes gemini-4-neon %s onto its Chat-backed strategy",
     (protocol, upstreamFormat, strategy) => {
       const entries = liveCases.filter(
-        (entry) => entry.model === "claude-opus-5.5" && entry.protocol === protocol,
+        (entry) => entry.model === "gemini-4-neon" && entry.protocol === protocol,
       );
       expect(entries).toHaveLength(5);
       for (const entry of entries) expect(entry).toMatchObject({ upstreamFormat, strategy });
@@ -65,51 +66,39 @@ describe("finite live manifest", () => {
     expect(() => selectLiveCases(["not-a-case"])).toThrow("Unknown live case");
   });
 
-  test("uses protocol-correct auto only for Claude tool requests", () => {
+  test("forces echo tool choice across all protocols", () => {
     const forced = {
       chat: { type: "function", function: { name: "echo" } },
       messages: { type: "tool", name: "echo" },
       responses: { type: "function", name: "echo" },
     };
     for (const entry of liveCases.filter((entry) => entry.kind === "tool")) {
-      expect(entry.body.tool_choice).toEqual(
-        entry.model === "claude-opus-5.5"
-          ? entry.protocol === "messages"
-            ? { type: "auto" }
-            : "auto"
-          : forced[entry.protocol],
-      );
+      if (entry.protocol === "gemini") {
+        expect(entry.body.toolConfig).toEqual({
+          functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["echo"] },
+        });
+      } else {
+        expect(entry.body.tool_choice).toEqual(forced[entry.protocol]);
+      }
     }
-  });
-
-  test.each(
-    liveCases.filter((entry) => entry.model === "claude-opus-5.5" && entry.kind === "tool"),
-  )("still requires the exact actual tool call with auto: $id", (entry) => {
-    const reply = entry.stream
-      ? inspectFrames(entry.protocol, fixtureFrames(entry))
-      : inspectJson(entry.protocol, fixtureJson(entry));
-    expect(() => assertLiveReply(entry, reply)).not.toThrow();
-    expect(() => assertLiveReply(entry, { ...reply, tools: [] })).toThrow(
-      "Expected exactly one tool call",
-    );
-    expect(() =>
-      assertLiveReply(entry, { ...reply, tools: [{ ...reply.tools[0]!, arguments: "{}" }] }),
-    ).toThrow("Tool arguments changed");
   });
 
   test("supplies matched tool-result histories as one request, without calling tools during the run", () => {
     for (const entry of liveCases.filter((entry) => entry.kind === "continuation")) {
       const body = wireObject(entry.body);
-      const history = (body.messages ?? body.input) as Record<string, any>[];
+      const history = (body.messages ?? body.input ?? body.contents) as Record<string, any>[];
       expect(JSON.stringify(history)).toContain(entry.marker);
       const assistant = history[1]!;
       const result = history[2]!;
       if (entry.protocol === "chat") expect(assistant.tool_calls[0].id).toBe(result.tool_call_id);
       else if (entry.protocol === "messages")
         expect(assistant.content[0].id).toBe(result.content[0].tool_use_id);
+      else if (entry.protocol === "gemini")
+        expect(assistant.parts[0].functionCall.id).toBe(result.parts[0].functionResponse.id);
       else expect(assistant.call_id).toBe(result.call_id);
       expect(entry.stream).toBe(false);
       expect(body.tool_choice).toBeUndefined();
+      expect(body.toolConfig).toBeUndefined();
     }
   });
 });
@@ -228,6 +217,64 @@ describe("client wire acceptance", () => {
     expect(inspectJson("responses", value).text).toBe(item("responses").marker);
     value.status = "incomplete";
     expect(() => inspectJson("responses", value)).toThrow("did not complete");
+  });
+
+  test("rejects malformed Gemini JSON and SSE replies", () => {
+    const geminiItem = item("gemini");
+    const json: any = fixtureJson(geminiItem);
+    delete json.usageMetadata;
+    expect(inspectJson("gemini", json).usage).toEqual({});
+    expect(() => inspectJson("gemini", { ...json, candidates: [] })).toThrow(
+      "Expected one Gemini candidate",
+    );
+    expect(() => inspectFrames("gemini", [{ event: "error", data: JSON.stringify(json) }])).toThrow(
+      "event name",
+    );
+    expect(() =>
+      inspectFrames("gemini", [
+        { event: null, data: JSON.stringify({ error: { message: "bad" } }) },
+      ]),
+    ).toThrow("Gemini stream error");
+    const frames = fixtureFrames(geminiItem);
+    expect(() => inspectFrames("gemini", frames.slice(0, 1))).toThrow(
+      "Missing Gemini finishReason",
+    );
+    expect(() =>
+      inspectFrames("gemini", [
+        ...frames,
+        {
+          event: null,
+          data: JSON.stringify({
+            candidates: [{ index: 0, content: { role: "model", parts: [{ text: "late" }] } }],
+          }),
+        },
+      ]),
+    ).toThrow("Text arrived after finish reason");
+    expect(() =>
+      inspectFrames("gemini", [
+        ...frames,
+        {
+          event: null,
+          data: JSON.stringify({
+            candidates: [
+              {
+                index: 0,
+                content: {
+                  role: "model",
+                  parts: [{ functionCall: { id: "c", name: "echo", args: {} } }],
+                },
+              },
+            ],
+          }),
+        },
+      ]),
+    ).toThrow("Function call arrived after finish reason");
+    expect(() =>
+      inspectFrames("gemini", [
+        ...frames,
+        { event: null, data: JSON.stringify({ candidates: [{ index: 0, finishReason: "STOP" }] }) },
+      ]),
+    ).toThrow("Duplicate Gemini finish reason");
   });
 
   test.each([

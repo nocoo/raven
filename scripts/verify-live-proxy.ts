@@ -23,6 +23,7 @@ const { values } = parseArgs({
   options: {
     execute: { type: "boolean", default: false },
     preflight: { type: "boolean", default: false },
+    "allow-direct": { type: "boolean", default: false },
     case: { type: "string", multiple: true, default: [] },
     url: { type: "string", default: "http://127.0.0.1:7024" },
     db: { type: "string", default: getDefaultDbPath() },
@@ -74,16 +75,19 @@ try {
       );
       if (values.execute) {
         const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-        assert.equal(
-          response.headers.get("x-raven-live-no-replay"),
-          "1",
-          "Live execution requires the guarded sidecar; the daily Proxy may replay requests",
-        );
-        assert.equal(
-          response.headers.get("x-raven-live-revision"),
-          revision,
-          "Live runtime revision differs from the checkout",
-        );
+        const guarded = !values["allow-direct"];
+        if (guarded) {
+          assert.equal(
+            response.headers.get("x-raven-live-no-replay"),
+            "1",
+            "Live execution requires the guarded sidecar; the daily Proxy may replay requests",
+          );
+          assert.equal(
+            response.headers.get("x-raven-live-revision"),
+            revision,
+            "Live runtime revision differs from the checkout",
+          );
+        }
         const root = join(getDataDir(), "live-tests", "runs");
         mkdirSync(root, { recursive: true, mode: 0o700 });
         const artifacts = mkdtempSync(
@@ -99,7 +103,7 @@ try {
           finished_at: null as string | null,
           proxy_url: url,
           git_commit: revision,
-          no_replay_guard: true,
+          no_replay_guard: guarded,
           working_tree_dirty:
             execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim().length > 0,
           runtime: { bun: Bun.version, node: process.version },

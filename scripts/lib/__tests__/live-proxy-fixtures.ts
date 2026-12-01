@@ -52,6 +52,23 @@ export function fixtureJson(item: LiveCase) {
       stop_reason: tool ? "tool_use" : "end_turn",
       usage: { input_tokens: 6, cache_read_input_tokens: 4, output_tokens: 2 },
     };
+  if (item.protocol === "gemini")
+    return {
+      modelVersion: model,
+      candidates: [
+        {
+          index: 0,
+          finishReason: "STOP",
+          content: {
+            role: "model",
+            parts: tool
+              ? [{ functionCall: { id: "call_echo", name: "echo", args: { text: item.marker } } }]
+              : [{ text }],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
+    };
   return {
     id: "resp_fixture",
     object: "response",
@@ -67,7 +84,10 @@ export function fixtureJson(item: LiveCase) {
 export function frame(protocol: LiveProtocol, value: Wire | string): LiveFrame {
   return typeof value === "string"
     ? { event: null, data: value }
-    : { event: protocol === "chat" ? null : String(value.type), data: JSON.stringify(value) };
+    : {
+        event: protocol === "chat" || protocol === "gemini" ? null : String(value.type),
+        data: JSON.stringify(value),
+      };
 }
 
 export function fixtureFrames(item: LiveCase): LiveFrame[] {
@@ -160,6 +180,58 @@ export function fixtureFrames(item: LiveCase): LiveFrame[] {
       },
       { type: "message_stop" },
     ];
+  } else if (item.protocol === "gemini") {
+    values = [
+      ...(tool
+        ? [
+            {
+              modelVersion: json.modelVersion,
+              candidates: [
+                {
+                  index: 0,
+                  finishReason: "STOP",
+                  content: {
+                    role: "model",
+                    parts: [
+                      {
+                        functionCall: {
+                          id: "call_echo",
+                          name: "echo",
+                          args: { text: item.marker },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ]
+        : [
+            {
+              modelVersion: json.modelVersion,
+              candidates: [
+                {
+                  index: 0,
+                  content: {
+                    role: "model",
+                    parts: [{ text: "thinking", thought: true }, { text: item.marker.slice(0, 5) }],
+                  },
+                },
+              ],
+            },
+            {
+              modelVersion: json.modelVersion,
+              candidates: [
+                {
+                  index: 0,
+                  finishReason: "STOP",
+                  content: { role: "model", parts: [{ text: item.marker.slice(5) }] },
+                },
+              ],
+            },
+          ]),
+      { modelVersion: json.modelVersion, candidates: [], usageMetadata: json.usageMetadata },
+    ];
   } else {
     values = [
       { type: "response.created", response: { ...json, status: "in_progress", output: [] } },
@@ -228,7 +300,7 @@ export function seedTelemetry(
   const record: RequestRecord = {
     id,
     timestamp: captured_at,
-    path: item.path,
+    path: item.path.split("?")[0] ?? item.path,
     client_format: item.clientFormat,
     model: item.model,
     resolved_model: "upstream-echo-model",

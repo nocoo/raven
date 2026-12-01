@@ -26,22 +26,27 @@ function embeddingCase(model: string): TypedModelCase {
   };
 }
 
-export const typedModelCases: readonly TypedModelCase[] = [
-  embeddingCase("text-embedding-3-small"),
-  embeddingCase("text-embedding-3-small-inference"),
-  embeddingCase("text-embedding-ada-002"),
-  {
-    id: "microsoft-decision-1.systemone",
-    model: "microsoft-decision-1",
+function systemoneCase(model: string): TypedModelCase {
+  return {
+    id: `${model}.systemone`,
+    model,
     kind: "decisions",
     declaredPath: "/v1/systemone",
     path: "/v1/systemone",
     body: {
-      model: "microsoft-decision-1",
+      model,
       state,
       questions: { next_step: { type: "choice", instructions, criteria } },
     },
-  },
+  };
+}
+
+export const typedModelCases: readonly TypedModelCase[] = [
+  embeddingCase("text-embedding-3-small"),
+  embeddingCase("text-embedding-3-small-inference"),
+  embeddingCase("text-embedding-ada-002"),
+  systemoneCase("microsoft-decision-1"),
+  systemoneCase("microsoft-decision-1-1"),
   {
     id: "gpt-6-luna-decisions.decisions",
     model: "gpt-6-luna-decisions",

@@ -38,6 +38,13 @@ function string(value: unknown): string {
 }
 
 function tool(value: Wire, protocol: LiveProtocol): LiveTool {
+  if (protocol === "gemini") {
+    return {
+      id: string(value.id),
+      name: string(value.name),
+      arguments: JSON.stringify(wireObject(value.args)),
+    };
+  }
   const fn = protocol === "chat" ? wireObject(value.function) : value;
   return {
     id: string(protocol === "responses" ? value.call_id : value.id),
@@ -49,6 +56,29 @@ function tool(value: Wire, protocol: LiveProtocol): LiveTool {
 export function inspectJson(protocol: LiveProtocol, raw: unknown, nativeChat = false): LiveReply {
   const value = wireObject(raw);
   assert.ok(!value.error, "Response contains an error");
+  if (protocol === "gemini") {
+    const model = string(value.modelVersion);
+    const usage = value.usageMetadata == null ? {} : wireObject(value.usageMetadata);
+    const candidates = list(value.candidates);
+    assert.equal(candidates.length, 1, "Expected one Gemini candidate");
+    const candidate = candidates[0];
+    if (!candidate) throw new Error("Expected one Gemini candidate");
+    const content = wireObject(candidate.content);
+    assert.equal(content.role, "model");
+    const parts = list(content.parts ?? []);
+    return {
+      model,
+      usage,
+      text: parts
+        .filter((part) => !part.thought && typeof part.text === "string")
+        .map((part) => string(part.text))
+        .join(""),
+      tools: parts
+        .filter((part) => part.functionCall != null)
+        .map((part) => tool(wireObject(part.functionCall), "gemini")),
+      terminal: string(candidate.finishReason),
+    };
+  }
   assert.ok(string(value.id).length > 0, "Missing response ID");
   const model = string(value.model);
   const usage = protocol === "responses" && value.usage == null ? {} : wireObject(value.usage);
@@ -301,6 +331,44 @@ function inspectResponsesFrames(frames: readonly LiveFrame[]): LiveReply {
   return result;
 }
 
+function inspectGeminiFrames(frames: readonly LiveFrame[]): LiveReply {
+  let text = "";
+  let model = "";
+  let terminal = "";
+  let usage: Wire = {};
+  const tools: LiveTool[] = [];
+  for (const frame of frames) {
+    assert.equal(frame.event, null, "Gemini SSE frames should not carry an event name");
+    const value = wireObject(JSON.parse(frame.data));
+    assert.ok(!value.error, "Gemini stream error");
+    if (value.modelVersion != null) model = string(value.modelVersion);
+    if (value.usageMetadata != null) usage = wireObject(value.usageMetadata);
+    for (const candidate of list(value.candidates ?? [])) {
+      assert.equal(candidate.index, 0);
+      if (candidate.content != null) {
+        const content = wireObject(candidate.content);
+        assert.equal(content.role, "model");
+        for (const part of list(content.parts ?? [])) {
+          if (!part.thought && typeof part.text === "string") {
+            assert.ok(!terminal, "Text arrived after finish reason");
+            text += part.text;
+          }
+          if (part.functionCall != null) {
+            assert.ok(!terminal, "Function call arrived after finish reason");
+            tools.push(tool(wireObject(part.functionCall), "gemini"));
+          }
+        }
+      }
+      if (candidate.finishReason != null) {
+        assert.ok(!terminal, "Duplicate Gemini finish reason");
+        terminal = string(candidate.finishReason);
+      }
+    }
+  }
+  assert.ok(terminal, "Missing Gemini finishReason");
+  return { model, text, terminal, usage, tools };
+}
+
 export function inspectFrames(
   protocol: LiveProtocol,
   frames: readonly LiveFrame[],
@@ -311,12 +379,28 @@ export function inspectFrames(
     ? inspectChatFrames(frames, native)
     : protocol === "messages"
       ? inspectMessagesFrames(frames, native)
-      : inspectResponsesFrames(frames);
+      : protocol === "gemini"
+        ? inspectGeminiFrames(frames)
+        : inspectResponsesFrames(frames);
 }
 
 export function assertLiveReply(item: LiveCase, reply: LiveReply): void {
-  const input = reply.usage[item.protocol === "chat" ? "prompt_tokens" : "input_tokens"];
-  const output = reply.usage[item.protocol === "chat" ? "completion_tokens" : "output_tokens"];
+  const input =
+    reply.usage[
+      item.protocol === "chat"
+        ? "prompt_tokens"
+        : item.protocol === "gemini"
+          ? "promptTokenCount"
+          : "input_tokens"
+    ];
+  const output =
+    reply.usage[
+      item.protocol === "chat"
+        ? "completion_tokens"
+        : item.protocol === "gemini"
+          ? "candidatesTokenCount"
+          : "output_tokens"
+    ];
   if (requiresLiveUsage(item) || Object.keys(reply.usage).length) {
     assert.ok(
       typeof input === "number" && Number.isFinite(input) && input >= 0,
@@ -330,13 +414,15 @@ export function assertLiveReply(item: LiveCase, reply: LiveReply): void {
   const terminal =
     item.protocol === "responses"
       ? "completed"
-      : item.protocol === "messages"
-        ? item.kind === "tool"
-          ? "tool_use"
-          : "end_turn"
-        : item.kind === "tool"
-          ? "tool_calls"
-          : "stop";
+      : item.protocol === "gemini"
+        ? "STOP"
+        : item.protocol === "messages"
+          ? item.kind === "tool"
+            ? "tool_use"
+            : "end_turn"
+          : item.kind === "tool"
+            ? "tool_calls"
+            : "stop";
   assert.equal(reply.terminal, terminal, "Unexpected terminal reason");
   if (item.kind === "tool") {
     assert.equal(reply.tools.length, 1, "Expected exactly one tool call");

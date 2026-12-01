@@ -33,7 +33,7 @@ Object.assign(state, {
   ipWhitelistEnabled: false,
   rateLimitSeconds: null,
 });
-const model = "gemini-3.8-flash";
+const model = "gemini-4-neon";
 const hits: ChatCompletionsPayload[] = [];
 const requests: { path: string; body: unknown }[] = [];
 const fixtureErrors: string[] = [];
