@@ -277,6 +277,7 @@ describe("converted Responses stream lifecycle", () => {
       }
 
       expect(error).toBeInstanceOf(MissingChatFinishReasonError);
+      expect(error).toHaveProperty("name", "MissingChatFinishReasonError");
       expect(error).toHaveProperty(
         "message",
         `Truncated stream: terminal response event was not received (upstream_end=${sentinel ? "done" : "eof"}, last_frame=usage, unparsed_frame_seen=${Boolean(sentinel)}, usable_finish_reason=false)`,
@@ -336,5 +337,40 @@ describe("converted Responses stream lifecycle", () => {
         message: "Truncated stream: terminal response event was not received",
       },
     ]);
+  });
+
+  test("ignores blank SSE data frames and classifies empty-choice metadata frames as other", () => {
+    const strategy = makeProtocolConverted({
+      source: "responses",
+      target: "chat_completions",
+      exactModel: true,
+      client: { send: async () => ({}) },
+    });
+    const ctx = { requestId: "fixture" } as RequestContext;
+    const state = strategy.initStreamState({ model: "m", messages: [], stream: true }, ctx);
+    const frame = (data: string) => ({ event: null, id: null, retry: null, data });
+    const otherFrame = frame(JSON.stringify({ ...chunk(), choices: [], usage: null }));
+
+    expect(decode(strategy.adaptChunk(otherFrame, state, ctx)).map((event) => event.type)).toEqual([
+      "response.created",
+      "response.in_progress",
+    ]);
+    expect(strategy.isStreamTerminal?.(otherFrame, state)).toBe(false);
+    expect(strategy.adaptChunk(frame("   \t "), state, ctx)).toEqual([]);
+
+    let error: unknown;
+    try {
+      strategy.adaptChunk(frame(" [DONE] \t"), state, ctx);
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(strategy.isStreamTerminal?.(frame(" [DONE] \t"), state)).toBe(true);
+    expect(error).toBeInstanceOf(MissingChatFinishReasonError);
+    expect(error).toHaveProperty("name", "MissingChatFinishReasonError");
+    expect(error).toHaveProperty(
+      "message",
+      "Truncated stream: terminal response event was not received (upstream_end=done, last_frame=other, unparsed_frame_seen=false, usable_finish_reason=false)",
+    );
   });
 });

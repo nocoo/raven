@@ -340,6 +340,7 @@ export function finalizeChatToResponsesStream(state: ChatToResponsesStreamState)
 }
 
 export class MissingChatFinishReasonError extends Error {
+  override name = "MissingChatFinishReasonError";
   constructor({ upstreamEnd, lastFrame, unparsedFrameSeen }: ChatToResponsesStreamState) {
     const message = "Truncated stream: terminal response event was not received";
     super(
