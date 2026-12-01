@@ -39,6 +39,7 @@ import {
   finalizeChatToResponsesStream,
   chatJsonToResponses,
   initChatToResponsesStreamState,
+  MissingChatFinishReasonError,
   parseChatChunk,
   responsesJsonToChat,
   responsesRequestToChat,
@@ -282,9 +283,18 @@ export function makeProtocolConverted(
         }
         case "responses-to-chat": {
           const responses = requireStreamState(state.responses, "responses");
-          if (chunk.data === "[DONE]") return finalizeChatToResponsesStream(responses);
-          const parsed = typeof chunk.data === "string" ? parseChatChunk(chunk.data) : null;
-          if (!parsed) return [];
+          const data = chunk.data.trim();
+          if (data === "[DONE]") {
+            responses.upstreamEnd = "done";
+            return finalizeChatToResponsesStream(responses);
+          }
+          if (!data) return [];
+          const parsed = parseChatChunk(data);
+          if (!parsed) {
+            responses.lastFrame = "unparsed";
+            responses.unparsedFrameSeen = true;
+            return [];
+          }
           const events = adaptChatChunkToResponsesSse(parsed, responses);
           state.inlineFailed = responses.inlineFailed;
           state.terminalSeen = responses.done;
@@ -296,14 +306,14 @@ export function makeProtocolConverted(
       state.inlineFailed || state.anthropic?.inlineFailed || state.responses?.inlineFailed
         ? "error"
         : "success",
-    isStreamTerminal: (chunk, state) => {
+    isStreamTerminal: (_chunk, state) => {
       switch (kind) {
         case "messages-to-responses":
           return requireStreamState(state.messages, "messages").chat.done;
         case "chat-to-responses":
           return requireStreamState(state.chat, "chat").done;
         case "responses-to-chat":
-          return chunk.data === "[DONE]";
+          return requireStreamState(state.responses, "responses").upstreamEnd === "done";
         default:
           return state.terminalSeen;
       }
@@ -327,8 +337,11 @@ export function makeProtocolConverted(
             requireStreamState(state.anthropic, "anthropic"),
             deps.includeUsage ?? false,
           );
-        case "responses-to-chat":
-          return finalizeChatToResponsesStream(requireStreamState(state.responses, "responses"));
+        case "responses-to-chat": {
+          const responses = requireStreamState(state.responses, "responses");
+          responses.upstreamEnd ??= "eof";
+          return finalizeChatToResponsesStream(responses);
+        }
         case "responses-to-messages": {
           const anthropic = requireStreamState(state.anthropic, "anthropic");
           const responses = requireStreamState(state.responses, "responses");
@@ -347,6 +360,19 @@ export function makeProtocolConverted(
       }
     },
     adaptStreamError: (err) => {
+      if (kind === "responses-to-chat" && err instanceof MissingChatFinishReasonError) {
+        return [
+          {
+            event: "error",
+            data: JSON.stringify({
+              type: "error",
+              code: "upstream_stream_read_error",
+              message:
+                "Upstream stream ended before a terminal response event: Chat Completions did not provide a usable finish_reason.",
+            }),
+          },
+        ];
+      }
       const message =
         err instanceof Error ? err.message : "An upstream error occurred during streaming.";
       if (deps.source === "chat_completions") {
