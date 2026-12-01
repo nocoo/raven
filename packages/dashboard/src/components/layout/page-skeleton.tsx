@@ -5,11 +5,11 @@ import { LayerCard } from "@nocoo/basalt";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { cn } from "@/lib/utils";
 
-export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function Skeleton({ className, ...props }: HTMLAttributes<HTMLSpanElement>) {
   return (
-    <div
+    <span
       className={cn(
-        "animate-pulse rounded-md bg-basalt-muted motion-reduce:animate-none",
+        "block animate-pulse rounded-md bg-basalt-muted motion-reduce:animate-none",
         className,
       )}
       {...props}
