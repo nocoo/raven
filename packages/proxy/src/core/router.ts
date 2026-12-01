@@ -6,20 +6,21 @@ import type { ImageEndpoint } from "../protocols/native-json";
 export { declaredProtocols, formatProtocol } from "./protocol-capabilities";
 
 export type { StrategyName };
-export type ClientProtocol =
+export type UpstreamProtocol =
   | "anthropic"
   | "openai"
   | "responses"
   | "systemone"
   | "decisions"
   | "images";
+export type ClientProtocol = UpstreamProtocol | "gemini";
 
 export type StrategyDecision =
   | {
       kind: "ok";
       name: StrategyName;
       providerId: string;
-      upstreamProtocol: ClientProtocol;
+      upstreamProtocol: UpstreamProtocol;
       clientProtocol: ClientProtocol;
       model: string;
       imageEndpoint?: ImageEndpoint;
@@ -50,7 +51,7 @@ export function pickStrategy(
           provider.models.map((entry) => entry.id),
         )
       : input.model;
-  let target: ClientProtocol;
+  let target: UpstreamProtocol;
   if (copilot) {
     const declared = nativeCapabilities(provider, model, input.stream === true, evidence).map(
       (entry) => entry.protocol,
@@ -88,7 +89,12 @@ export function pickStrategy(
     }
     const fallbackProtocol = declared[0];
     if (fallbackProtocol) {
-      target = declared.includes(protocol) ? protocol : fallbackProtocol;
+      target =
+        protocol === "gemini" && declared.includes("openai")
+          ? "openai"
+          : protocol !== "gemini" && declared.includes(protocol)
+            ? protocol
+            : fallbackProtocol;
     } else {
       if (input.requestedModel === "auto") {
         return {
@@ -99,7 +105,10 @@ export function pickStrategy(
             "Copilot model capabilities are unavailable. Refresh its model catalog in Upstreams.",
         };
       }
-      target = allowConversion && protocol === "anthropic" ? "openai" : protocol;
+      target =
+        protocol === "gemini" || (allowConversion && protocol === "anthropic")
+          ? "openai"
+          : protocol;
     }
   } else {
     if (!provider.format) {
@@ -131,6 +140,23 @@ export function pickStrategy(
       status: 400,
       errorType: "protocol_mismatch",
       message: `The selected upstream uses ${target}; this rule does not allow conversion from ${protocol}.`,
+    };
+  }
+  if (protocol === "gemini") {
+    if (target !== "openai")
+      return {
+        kind: "reject",
+        status: 400,
+        errorType: "protocol_mismatch",
+        message: "Gemini conversion requires a Chat Completions upstream.",
+      };
+    return {
+      kind: "ok",
+      name: "gemini-chat",
+      providerId: provider.id,
+      upstreamProtocol: target,
+      clientProtocol: protocol,
+      model,
     };
   }
   let name: StrategyName = "protocol-converted";

@@ -21,7 +21,8 @@ export type RequestFormat =
   | "responses"
   | "systemone"
   | "decisions"
-  | "images";
+  | "images"
+  | "gemini";
 
 export interface RequestContext {
   clientIP?: string | null;
@@ -33,7 +34,7 @@ export interface RequestContext {
   routing?: RoutingSelection;
   quotaUsage?: { weighted_tokens: number; complete: boolean; healthy: boolean };
   diagnostic?: boolean;
-  upstreamProtocol?: RequestFormat;
+  upstreamProtocol?: Exclude<RequestFormat, "gemini">;
   /** ULID-like; set once per request and reused as DB key + log correlation key. */
   requestId: string;
   /** `performance.now()` at handler entry; used for TTFT / total latency. */

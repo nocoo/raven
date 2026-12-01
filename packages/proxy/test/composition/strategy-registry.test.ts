@@ -52,6 +52,25 @@ describe("strategy registry", () => {
     ).toThrow("accepted endpoint decision");
   });
 
+  test("rejects protocol-converted strategy for gemini client protocol", () => {
+    expect(() =>
+      buildStrategy(
+        {
+          kind: "ok",
+          name: "protocol-converted",
+          providerId: "provider-1",
+          upstreamProtocol: "openai",
+          clientProtocol: "gemini",
+          model: "model",
+        },
+        {
+          toolCallDebug: false,
+          provider: upstreamRecord(),
+        },
+      ),
+    ).toThrow("Gemini requires its Chat conversion strategy");
+  });
+
   test.each([undefined, "prompt-caching-2024-07-31"])(
     "converted Chat reaches the selected Copilot Messages client with beta=%s",
     async (anthropicBeta) => {
