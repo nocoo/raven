@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.4.1
+
+### Added
+- Add microsoft-decision-1-1, gemini-4-neon, grok-4.7, and Gemini protocol cases
+
+### Fixed
+- Render Skeleton as block span to avoid div-in-p hydration error
+
 ## v3.4.0
 
 ### Added
