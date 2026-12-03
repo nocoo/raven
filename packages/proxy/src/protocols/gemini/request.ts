@@ -3,6 +3,7 @@ import { ClientInputError } from "../../lib/error";
 import type {
   ChatCompletionsPayload,
   ContentPart,
+  ImagePart,
   Message,
   ToolCall,
 } from "../../upstream/copilot-openai";
@@ -10,22 +11,30 @@ import type {
 const jsonObject = z.record(z.string(), z.json());
 const name = z.string().min(1);
 const textPart = z.strictObject({ text: z.string(), thought: z.boolean().optional() });
-const imagePart = z.strictObject({
-  inlineData: z.strictObject({
-    mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"]),
-    data: z
-      .string()
-      .min(4)
-      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
-  }),
+const inlineImage = z.strictObject({
+  mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"]),
+  data: z
+    .string()
+    .min(4)
+    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
 });
-// Gemini CLI 0.68 injects this marker for unsigned function calls returned by compatible servers.
+const imagePart = z.strictObject({ inlineData: inlineImage });
+const resultImagePart = z.strictObject({
+  inlineData: inlineImage.extend({ displayName: z.string().optional() }),
+});
+// Gemini CLI sends this unsigned-call marker literally; Antigravity encodes it as Gemini bytes.
+const unsignedCallMarker = "skip_thought_signature_validator";
 const callPart = z.strictObject({
   functionCall: z.strictObject({ id: name.optional(), name, args: jsonObject.optional() }),
-  thoughtSignature: z.literal("skip_thought_signature_validator").optional(),
+  thoughtSignature: z.enum([unsignedCallMarker, btoa(unsignedCallMarker)]).optional(),
 });
 const resultPart = z.strictObject({
-  functionResponse: z.strictObject({ id: name.optional(), name, response: jsonObject }),
+  functionResponse: z.strictObject({
+    id: name.optional(),
+    name,
+    response: jsonObject,
+    parts: z.array(resultImagePart).optional(),
+  }),
 });
 const content = z.strictObject({
   role: z.enum(["user", "model"]).optional(),
@@ -55,7 +64,9 @@ const generationConfig = z.strictObject({
       includeThoughts: z.boolean().optional(),
       thinkingBudget: z.union([z.literal(-1), z.literal(0)]).optional(),
       thinkingLevel: z
-        .enum(["MINIMAL", "LOW", "MEDIUM", "HIGH", "minimal", "low", "medium", "high"])
+        .string()
+        .toLowerCase()
+        .pipe(z.enum(["minimal", "low", "medium", "high", "xhigh"]))
         .optional(),
     })
     .optional(),
@@ -134,17 +145,29 @@ export function geminiSchema(input: unknown): Record<string, unknown> {
   return result;
 }
 
+function chatImage(image: z.infer<typeof inlineImage>): ImagePart {
+  return { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.data}` } };
+}
+
 export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
   const messages: Message[] = [];
   const pending = new Map<string, ToolCall>();
   const usedIds = new Set<string>();
+  let toolImages: ContentPart[] = [];
+  let nextImageNumber = 1;
   if (req.systemInstruction)
     messages.push({
       role: "system",
       content: req.systemInstruction.parts.map((part) => part.text).join("\n"),
     });
   for (const [turn, item] of req.contents.entries()) {
-    const assistant = item.role === "model";
+    // Antigravity labels a turn of ID-bearing tool results as "model".
+    // Handle it as tool output; each ID and name must still match a pending call below.
+    const assistant =
+      item.role === "model" &&
+      !item.parts.every(
+        (part) => "functionResponse" in part && part.functionResponse.id !== undefined,
+      );
     const parts: ContentPart[] = [];
     const calls: ToolCall[] = [];
     const results: Message[] = [];
@@ -160,10 +183,7 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
           throw new ClientInputError(
             "Model image output is not supported on Gemini chat conversion",
           );
-        parts.push({
-          type: "image_url",
-          image_url: { url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` },
-        });
+        parts.push(chatImage(part.inlineData));
       } else if ("functionCall" in part) {
         if (!assistant) throw new ClientInputError("Function calls require the model role");
         const call = part.functionCall;
@@ -185,16 +205,31 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
         if (matches.length !== 1 || !call || call.function.name !== result.name)
           throw new ClientInputError("Function response must identify one pending call");
         pending.delete(call.id);
+        const attachments = result.parts?.map(({ inlineData }) => {
+          const number = nextImageNumber++;
+          toolImages.push(
+            { type: "text", text: `Tool result image ${number}` },
+            chatImage(inlineData),
+          );
+          return { number, displayName: inlineData.displayName };
+        });
         results.push({
           role: "tool",
           tool_call_id: call.id,
-          content: JSON.stringify(result.response),
+          content: JSON.stringify(
+            attachments?.length ? { response: result.response, attachments } : result.response,
+          ),
         });
       }
     }
     if (pending.size && (assistant || parts.length))
       throw new ClientInputError("Pending function calls need responses before another message");
     messages.push(...results);
+    // Chat accepts images in user messages. All parallel tool results must precede that message.
+    if (pending.size === 0 && toolImages.length) {
+      messages.push({ role: "user", content: toolImages });
+      toolImages = [];
+    }
     if (parts.length || calls.length)
       messages.push({
         role: assistant ? "assistant" : "user",
@@ -227,12 +262,7 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
   const thinking = cfg.thinkingConfig;
   if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined)
     throw new ClientInputError("Use one thinking control");
-  if (thinking?.thinkingLevel)
-    payload.reasoning_effort = thinking.thinkingLevel.toLowerCase() as
-      | "minimal"
-      | "low"
-      | "medium"
-      | "high";
+  if (thinking?.thinkingLevel) payload.reasoning_effort = thinking.thinkingLevel;
   if (thinking?.thinkingBudget === 0) payload.reasoning_effort = "none";
   if (cfg.responseSchema && cfg.responseJsonSchema)
     throw new ClientInputError("Use one response schema");

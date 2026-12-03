@@ -74,6 +74,18 @@ test("Google contents, system text, inline images and generation controls map to
   });
 });
 
+test.each(["minimal", "low", "medium", "high", "xhigh"])(
+  "Gemini thinking level maps to the requested Chat effort %s",
+  (effort) => {
+    for (const thinkingLevel of [effort, effort.toUpperCase()]) {
+      expect(
+        convert({ contents, generationConfig: { thinkingConfig: { thinkingLevel } } })
+          .reasoning_effort,
+      ).toBe(effort);
+    }
+  },
+);
+
 test("parallel tools preserve IDs, arguments and matching results", () => {
   const payload = convert({
     contents: [
@@ -104,6 +116,69 @@ test("parallel tools preserve IDs, arguments and matching results", () => {
   ]);
 });
 
+test("parallel tool images follow all matched results and retain their call and display names", () => {
+  const imageResult = (id: string, inlineData: Record<string, string>) => ({
+    functionResponse: {
+      id,
+      name: "read_file",
+      response: { output: id },
+      parts: [{ inlineData }],
+    },
+  });
+  const png = imageResult("b", { mimeType: "image/png", data: "AQI=", displayName: "second.png" });
+  const jpeg = imageResult("a", { mimeType: "image/jpeg", data: "AwQ=" });
+  const turns = [
+    { role: "model", parts: [call("read_file", "a"), call("read_file", "b")] },
+    { role: "model", parts: [png] },
+    { role: "model", parts: [jpeg] },
+    { role: "user", parts: [{ text: "Compare them" }] },
+  ];
+  const messages = convert({ contents: turns }).messages;
+  expect(messages.slice(1)).toEqual([
+    {
+      role: "tool",
+      tool_call_id: "b",
+      content:
+        '{"response":{"output":"b"},"attachments":[{"number":1,"displayName":"second.png"}]}',
+    },
+    {
+      role: "tool",
+      tool_call_id: "a",
+      content: '{"response":{"output":"a"},"attachments":[{"number":2}]}',
+    },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Tool result image 1" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AQI=" } },
+        { type: "text", text: "Tool result image 2" },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64,AwQ=" } },
+      ],
+    },
+    { role: "user", content: [{ type: "text", text: "Compare them" }] },
+  ]);
+  expect(
+    convert({ contents: [turns[0], { role: "model", parts: [png, jpeg] }, turns[3]] }).messages,
+  ).toEqual(messages);
+});
+
+test.each([
+  { inlineData: { mimeType: "application/pdf", data: "AA==" } },
+  { inlineData: { mimeType: "image/png", data: "bad" } },
+  { fileData: { mimeType: "image/png", fileUri: "https://example.test/image.png" } },
+])("unsupported tool attachments fail at the Gemini boundary", (part) => {
+  expect(() =>
+    convert({
+      contents: [
+        { role: "model", parts: [call("read", "a")] },
+        {
+          parts: [{ functionResponse: { ...result("read", "a").functionResponse, parts: [part] } }],
+        },
+      ],
+    }),
+  ).toThrow(ClientInputError);
+});
+
 test("name-only Google tools receive stable IDs and can respond across contents", () => {
   const payload = convert({
     contents: [
@@ -122,6 +197,38 @@ test("name-only Google tools receive stable IDs and can respond across contents"
   ]);
 });
 
+test("Antigravity replays unsigned calls and model-role tool results across turns", () => {
+  const marker = btoa("skip_thought_signature_validator");
+  const payload = convert({
+    contents: [
+      ...contents,
+      {
+        role: "model",
+        parts: [
+          { ...call("read", "a"), thoughtSignature: marker },
+          { functionCall: { id: "b", name: "read", args: { path: "two" } } },
+        ],
+      },
+      { role: "model", parts: [result("read", "b")] },
+      { role: "model", parts: [result("read", "a")] },
+      { role: "user", parts: [{ text: "Continue" }] },
+    ],
+  });
+  expect(payload.messages.slice(1)).toEqual([
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        { id: "a", type: "function", function: { name: "read", arguments: "{}" } },
+        { id: "b", type: "function", function: { name: "read", arguments: '{"path":"two"}' } },
+      ],
+    },
+    { role: "tool", tool_call_id: "b", content: '{"output":"file"}' },
+    { role: "tool", tool_call_id: "a", content: '{"output":"file"}' },
+    { role: "user", content: [{ type: "text", text: "Continue" }] },
+  ]);
+});
+
 test.each([
   {},
   { contents: [] },
@@ -130,12 +237,14 @@ test.each([
   { contents, generationConfig: { topK: 64 } },
   { contents, generationConfig: { candidateCount: 2 } },
   { contents, generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } },
+  { contents, generationConfig: { thinkingConfig: { thinkingLevel: "MAX" } } },
   { contents, tools: [{ googleSearch: {} }] },
   { contents: [{ parts: [{ fileData: { fileUri: "gs://private" } }] }] },
   { contents: [{ parts: [{ inlineData: { mimeType: "audio/wav", data: "AA==" } }] }] },
   { contents: [{ parts: [{ inlineData: { mimeType: "image/png", data: "bad" } }] }] },
   { contents: [{ role: "model", parts: [{ text: "x", thoughtSignature: "opaque" }] }] },
   { contents: [{ role: "model", parts: [{ ...call(), thoughtSignature: "opaque" }] }] },
+  { contents: [{ role: "model", parts: [{ ...call(), thoughtSignature: btoa("opaque") }] }] },
 ])("unsupported Gemini request %# fails at the boundary", (body) => {
   expect(() => convert(body)).toThrow(ClientInputError);
 });
@@ -146,6 +255,22 @@ test.each(
     [{ role: "model", parts: [{ inlineData: { mimeType: "image/png", data: "AA==" } }] }],
     [{ parts: [call()] }],
     [{ role: "model", parts: [result()] }],
+    [
+      { role: "model", parts: [call("read", "a")] },
+      { role: "model", parts: [result("read")] },
+    ],
+    [
+      { role: "model", parts: [call("read", "a")] },
+      { role: "model", parts: [result("read", "b")] },
+    ],
+    [
+      { role: "model", parts: [call("read", "a")] },
+      { role: "model", parts: [result("other", "a")] },
+    ],
+    [
+      { role: "model", parts: [call("read", "a")] },
+      { role: "model", parts: [result("read", "a"), { text: "another message" }] },
+    ],
     [{ parts: [result()] }],
     [{ role: "model", parts: [call()] }],
     [{ role: "model", parts: [call("read", "a"), call("read", "a")] }],

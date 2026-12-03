@@ -81,14 +81,22 @@ it does not automatically import Raven's catalog.
 - Text/system instructions, inline PNG/JPEG/WebP/HEIC/HEIF images, function
   declarations (`parameters` or `parametersJsonSchema`), calls and responses.
   Parallel calls retain their IDs. Name-only responses must identify one pending
-  call unambiguously. Streaming arguments are buffered until the call completes.
+  call unambiguously. Antigravity CLI can send a `model` turn containing only
+  function responses. Each response in that turn must match a pending call by
+  both ID and name. Inline image attachments in `functionResponse.parts` keep
+  their MIME type and bytes. For a tool reply with images, the Chat tool message
+  carries the original response and numbered attachment references, including
+  any display names. After all parallel calls have replied, Raven sends the
+  images in a Chat user message labeled only with their attachment numbers.
+  Streaming arguments are buffered until the call completes.
   Truncation, filtering or refusal never exposes an executable function call.
 - Temperature, top-p, output limit, stop sequences, penalties, seed, one candidate,
   JSON output/schema and function selection. Google schema type casing and
   nullability are normalized; JSON Schema passes through. Output limits use
   `max_completion_tokens` on Copilot and `max_tokens` on custom Chat upstreams.
 - Requested thought text maps from `reasoning_content`. Thinking levels map to
-  `reasoning_effort`; budgets `-1` (automatic) and `0` (none) are supported.
+  the matching Chat `reasoning_effort`, including Antigravity CLI's `XHIGH` →
+  `xhigh`. Budgets `-1` (automatic) and `0` (none) are supported.
   Explicit positive token budgets have no faithful Chat equivalent and reject.
   Reported reasoning usage becomes `thoughtsTokenCount`, separate from candidate
   tokens; Raven's upstream quota and log accounting retain the original usage.
@@ -98,9 +106,9 @@ it does not automatically import Raven's catalog.
 
 Unknown or unsupported fields return 400, including Google built-in search/code
 execution tools, safety settings, cached contents, file API references,
-audio/video/PDF inputs, image generation and real thought signatures. The fixed
-`skip_thought_signature_validator` marker injected by this CLI for unsigned
-function calls is accepted; signed Google conversation state is not translated.
+audio/video/PDF inputs, image generation and real thought signatures. For
+unsigned function calls, Raven accepts the fixed `skip_thought_signature_validator`
+marker sent by Gemini CLI and its standard Base64 encoding sent by Antigravity CLI.
 Clients can use their own ordinary function tools. Gemini CLI's Google-grounded
 search feature requires an unsupported Google built-in tool.
 
