@@ -152,7 +152,7 @@ After installing dependencies, run from the repository root:
 | Proxy and Dashboard unit tests | `bun run test:all` |
 | Route and handler integration with mocked upstreams | `bun run test:l2` |
 | Coverage and existing directory baseline gate | `bun run gate:coverage` |
-| Isolated Routing production-browser acceptance, after building | `bun run scripts/verify-routing-ui.ts` |
+| Isolated Routing production-browser acceptance, after building | `bun scripts/verify-routing-ui.ts` |
 | SSE and protocol-adapter benchmarks | `bun run test:perf` |
 | Real upstream API tests | `RAVEN_API_KEY=your-client-key bun run test:e2e` |
 | Legacy Dashboard browser tests, requiring real authentication | `bun run test:ui` |

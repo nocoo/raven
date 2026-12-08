@@ -155,7 +155,7 @@ bun run start:dashboard
 | Proxy 与 Dashboard 单元测试 | `bun run test:all` |
 | 路由与 handler 集成，模拟上游 | `bun run test:l2` |
 | 覆盖率及既有目录基线门禁 | `bun run gate:coverage` |
-| 隔离 Routing 生产浏览器验收，先构建 | `bun run scripts/verify-routing-ui.ts` |
+| 隔离 Routing 生产浏览器验收，先构建 | `bun scripts/verify-routing-ui.ts` |
 | SSE 与协议转换基准测试 | `bun run test:perf` |
 | 真实上游 API 测试 | `RAVEN_API_KEY=your-client-key bun run test:e2e` |
 | 旧 Dashboard 浏览器测试，依赖真实认证 | `bun run test:ui` |
