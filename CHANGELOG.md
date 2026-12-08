@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.4.2
+
+### Changed
+- Upgrade next to 16.5.1
+- Upgrade next to 16.5.0
+- Upgrade tailwind-merge to 3.7.3
+- Upgrade vite to 8.4.1
+- Upgrade @vitejs/plugin-react to 6.3.1
+- Upgrade @testing-library/user-event to 14.6.14
+- Upgrade @playwright/test to 1.65.2
+- Upgrade @biomejs/biome to 2.6.10
+
+### Fixed
+- Support Antigravity tool results and XHigh effort
+
 ## v3.4.1
 
 ### Added
