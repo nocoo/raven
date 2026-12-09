@@ -359,36 +359,26 @@ export interface SentinelReasonBuckets {
 export interface SentinelCounters {
   refreshRequested: SentinelReasonBuckets;
   refreshShortCircuit: number;
-  refreshShortCircuitByReason: SentinelReasonBuckets;
   refreshBlockedByCooldown: number;
-  refreshBlockedByCooldownByReason: SentinelReasonBuckets;
   refreshBlockedByMinInterval: number;
-  refreshBlockedByMinIntervalByReason: SentinelReasonBuckets;
   refreshUpstreamCalls: number;
-  refreshUpstreamCallsByReason: SentinelReasonBuckets;
   refreshSucceededTokenUpdated: number;
-  refreshSucceededTokenUpdatedByReason: SentinelReasonBuckets;
   refreshSucceededTokenSame: number;
-  refreshSucceededTokenSameByReason: SentinelReasonBuckets;
   refreshFailed: number;
-  refreshFailedByReason: SentinelReasonBuckets;
   refreshDiscardedStale: number;
   llm401TokenExpired: number;
   llm401Other: number;
   cacheModels401: number;
-  probingEntered: number;
 }
 
 export interface SentinelStatus {
   generation: number;
-  mode: "steady" | "probing" | null;
+  active: boolean;
   cooldownRemainingMs: number;
   consecutiveFailures: number;
-  forceSteadyAfterCooldown: boolean;
   lastRefreshInSeconds: number | null;
   lastSuccessAt: number;
   hasInflight: boolean;
   pendingTimer: boolean;
-  signalScore: number;
   counters: SentinelCounters;
 }

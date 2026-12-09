@@ -15,8 +15,8 @@ import type {
 import type { CustomOpenAIClient, CustomOpenAIRequest } from "../../src/upstream/custom-openai";
 import type { ServerSentEvent } from "../../src/util/sse";
 import type { SSEMessage } from "hono/streaming";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 function makeCtx(): RequestContext {
   return {

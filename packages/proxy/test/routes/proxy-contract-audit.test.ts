@@ -5,8 +5,8 @@ import { state } from "../../src/lib/state";
 import { handleCompletion as handleChat } from "../../src/routes/chat-completions/handler";
 import { createMessageRoutes } from "../../src/routes/messages/route";
 import { handleResponses } from "../../src/routes/responses/handler";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 function model(id: string, endpoints?: string[]) {
   return {

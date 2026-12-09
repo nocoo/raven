@@ -1,7 +1,7 @@
 import type { RequestContext } from "./context";
 import { routingLog } from "./routing-log";
 import { extractErrorDetails } from "../lib/error";
-import { logEmitter } from "../util/log-emitter";
+import { logEmitter } from "../util/logger";
 
 export function requestIdentity(ctx: RequestContext): Record<string, unknown> {
   return {

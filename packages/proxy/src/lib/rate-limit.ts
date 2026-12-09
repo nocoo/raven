@@ -1,43 +1,22 @@
-import type { State } from "./state";
-
-import { logger } from "./../util/logger";
+import { logger } from "../util/logger";
 import { HTTPError } from "./error";
-import { sleep } from "./utils";
+import type { State } from "./state";
 
 export async function checkRateLimit(state: State) {
   const limit = state.rateLimitSeconds;
   if (limit === null) return;
-
   const now = Date.now();
-
   const lastTs = state.lastRequestTimestamp;
-  if (!lastTs) {
+  if (!lastTs || (now - lastTs) / 1000 > limit) {
     state.lastRequestTimestamp = now;
     return;
   }
-
-  const elapsedSeconds = (now - lastTs) / 1000;
-
-  if (elapsedSeconds > limit) {
-    state.lastRequestTimestamp = now;
-    return;
-  }
-
-  const waitTimeSeconds = Math.ceil(limit - elapsedSeconds);
-
+  const waitSec = Math.ceil(limit - (now - lastTs) / 1000);
   if (!state.rateLimitWait) {
-    logger.warn(`Rate limit exceeded. Need to wait ${waitTimeSeconds} more seconds.`);
-    throw new HTTPError(
-      `Rate limit exceeded. Try again in ${waitTimeSeconds} seconds.`,
-      429,
-      "", // Empty responseBody — forwardError will use error.message
-    );
+    logger.warn(`Rate limit exceeded. Need to wait ${waitSec} more seconds.`);
+    throw new HTTPError(`Rate limit exceeded. Try again in ${waitSec} seconds.`, 429, "");
   }
-
-  const waitTimeMs = waitTimeSeconds * 1000;
-  logger.warn(`Rate limit reached. Waiting ${waitTimeSeconds} seconds before proceeding...`);
-  await sleep(waitTimeMs);
+  logger.warn(`Rate limit reached. Waiting ${waitSec} seconds before proceeding...`);
+  await Bun.sleep(waitSec * 1000);
   state.lastRequestTimestamp = now;
-  logger.info("Rate limit wait completed, proceeding with request");
-  return;
 }

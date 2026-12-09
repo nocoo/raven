@@ -5,7 +5,7 @@ import {
 } from "../../src/upstream/copilot-systemone";
 import { state } from "../../src/lib/state";
 import { buildUpstreamClient } from "../../src/composition/upstream-registry";
-import { parseCopilotApiBaseUrl } from "../../src/services/github/get-copilot-token";
+import { parseCopilotApiBaseUrl } from "../../src/services/github";
 import { resolveGitHubEndpoints } from "../../src/lib/api-config";
 
 const payload = {

@@ -10,11 +10,9 @@ import {
   cacheIPWhitelist,
   cacheCorsSettings,
   cacheSocks5Settings,
-  isNullish,
-  sleep,
-} from "../../src/lib/utils";
+} from "../../src/lib/state";
 import { initSettings } from "../../src/db/settings";
-import * as localVersions from "../../src/services/detect-local-versions";
+import * as localVersions from "../../src/services/versions";
 
 // ---------------------------------------------------------------------------
 // Setup / teardown
@@ -120,14 +118,6 @@ describe("cacheVersions", () => {
 // cacheModels
 // ===========================================================================
 
-describe("isNullish", () => {
-  test("null → true", () => expect(isNullish(null)).toBe(true));
-  test("undefined → true", () => expect(isNullish(undefined)).toBe(true));
-  test("0 → false", () => expect(isNullish(0)).toBe(false));
-  test("empty string → false", () => expect(isNullish("")).toBe(false));
-  test("false → false", () => expect(isNullish(false)).toBe(false));
-});
-
 // ===========================================================================
 // cacheServerTools
 // ===========================================================================
@@ -184,21 +174,6 @@ describe("cacheServerTools", () => {
 });
 
 // ===========================================================================
-// sleep
-// ===========================================================================
-
-describe("sleep", () => {
-  test("returns a promise that resolves", async () => {
-    const result = sleep(1);
-    expect(result).toBeInstanceOf(Promise);
-    await result;
-  });
-
-  test("resolves with undefined", async () => {
-    const result = await sleep(1);
-    expect(result).toBeUndefined();
-  });
-});
 
 // ===========================================================================
 // cacheOptimizations

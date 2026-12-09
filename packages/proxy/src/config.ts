@@ -1,4 +1,4 @@
-import { getDefaultTokenPath, getDefaultDbPath } from "./lib/app-dirs";
+import { getDefaultTokenPath, getDefaultDbPath } from "./lib/paths";
 
 export interface Config {
   port: number;

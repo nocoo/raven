@@ -54,7 +54,7 @@ import type { ChatCompletionsPayload, ChatCompletionResponse } from "../upstream
 import type { ResponsesPayload } from "../upstream/copilot-responses";
 import type { UpstreamResult } from "../upstream/interface";
 import type { ServerSentEvent } from "../util/sse";
-import { emitUpstreamRawSse } from "../util/emit-upstream-raw";
+import { emitUpstreamRawSse } from "../util/logger";
 import { isInlineStreamError } from "./support/inline-stream-error";
 
 export interface ProtocolConvertedDeps {

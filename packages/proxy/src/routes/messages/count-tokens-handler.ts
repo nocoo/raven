@@ -9,8 +9,8 @@ import { getTokenCount } from "../../lib/tokenizer";
 import type { AnthropicMessagesPayload } from "../../protocols/anthropic/types";
 import { resolveAgainstCatalog, translateModelName } from "../../protocols/anthropic/preprocess";
 import { translateToOpenAI } from "../../protocols/translate/non-stream-translation";
-import type { Model } from "../../services/copilot/get-models";
-import { logEmitter } from "../../util/log-emitter";
+import type { Model } from "../../services/github";
+import { logEmitter } from "../../util/logger";
 
 export async function handleCountTokens(c: Context) {
   const ctx = buildContext(c, "anthropic");

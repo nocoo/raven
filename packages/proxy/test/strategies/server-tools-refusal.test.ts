@@ -8,8 +8,8 @@ import type {
 import { consumeStreamToResponse } from "../../src/protocols/translate/consume-stream";
 import { translateToAnthropic } from "../../src/protocols/translate/non-stream-translation";
 import { decorate } from "../../src/strategies/support/server-tools";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { events } from "../../src/util/sse";
 
 const payload: AnthropicMessagesPayload = {

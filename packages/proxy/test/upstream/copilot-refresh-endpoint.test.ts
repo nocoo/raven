@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { state } from "../../src/lib/state";
 import { bootstrap, refreshNow, type SentinelHandle } from "../../src/lib/token-sentinel";
-import { _resetTokenSignalForTest } from "../../src/lib/token-signal";
 import { createDefaultCopilotOpenAIClient } from "../../src/upstream/copilot-openai";
 import { createDefaultCopilotResponsesClient } from "../../src/upstream/copilot-responses";
 import { createDefaultCopilotNativeClient } from "../../src/upstream/copilot-native";
@@ -12,7 +11,6 @@ let handle: SentinelHandle;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  _resetTokenSignalForTest();
   state.githubToken = "fixture-github-token";
   state.accountType = "individual";
   handle = bootstrap({
@@ -28,7 +26,6 @@ afterEach(() => {
   Object.assign(state, saved);
   vi.restoreAllMocks();
   vi.useRealTimers();
-  _resetTokenSignalForTest();
 });
 
 const clients = [

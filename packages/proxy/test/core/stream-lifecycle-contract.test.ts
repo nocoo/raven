@@ -5,8 +5,8 @@ import { execute } from "../../src/core/runner";
 import { makeCustomAnthropic } from "../../src/strategies/custom-anthropic";
 import type { CustomAnthropicUpReq } from "../../src/strategies/custom-anthropic";
 import { CustomAnthropicClient } from "../../src/upstream/custom-anthropic";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 const context: RequestContext = {
   requestId: "audit-lifecycle",

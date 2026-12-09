@@ -5,8 +5,8 @@ import { updateProvider } from "../../src/db/providers";
 import * as tavily from "../../src/lib/server-tools/tavily";
 import { COPILOT_UPSTREAM_ID, type UpstreamFormat } from "../../src/core/routing-types";
 import type { ClientProtocol } from "../../src/core/router";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { quotaPolicy, NOW, HOUR } from "../db/routing-fixture";
 import {
   chatResponse,

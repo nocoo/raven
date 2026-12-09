@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { setSetting, deleteSetting } from "../db/settings";
-import { cacheSocks5Settings } from "../lib/utils";
+import { cacheSocks5Settings } from "../lib/state";
 import { state } from "../lib/state";
 import {
   startBridge,

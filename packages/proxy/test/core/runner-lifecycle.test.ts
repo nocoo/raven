@@ -4,7 +4,7 @@ import { buildContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";
 import { forwardError, HTTPError } from "../../src/lib/error";
 import { makeCopilotChatViaResponses } from "../../src/strategies/copilot-chat-via-responses";
-import { logEmitter } from "../../src/util/log-emitter";
+import { logEmitter } from "../../src/util/logger";
 import { events } from "../../src/util/sse";
 
 afterEach(() => vi.restoreAllMocks());

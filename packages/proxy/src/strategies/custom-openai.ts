@@ -16,8 +16,8 @@ import type { SSEMessage } from "hono/streaming";
 import type { Strategy } from "../core/strategy";
 import { isInlineStreamError } from "./support/inline-stream-error";
 import type { ServerSentEvent } from "../util/sse";
-import { logEmitter } from "../util/log-emitter";
-import { emitUpstreamRawSse } from "../util/emit-upstream-raw";
+import { logEmitter } from "../util/logger";
+import { emitUpstreamRawSse } from "../util/logger";
 import type { UpstreamRecord } from "../core/routing-types";
 import type {
   ChatCompletionChunk,

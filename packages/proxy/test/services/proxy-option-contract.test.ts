@@ -4,11 +4,11 @@ vi.mock("../../src/lib/socks5-bridge", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/lib/socks5-bridge")>()),
   getProxyUrl: proxyUrl,
 }));
-import { getModels } from "../../src/services/copilot/get-models";
-import { getCopilotToken } from "../../src/services/github/get-copilot-token";
-import { getDeviceCode } from "../../src/services/github/get-device-code";
-import { getGitHubUser } from "../../src/services/github/get-user";
-import { getCopilotUsage } from "../../src/services/github/get-copilot-usage";
+import { getModels } from "../../src/services/github";
+import { getCopilotToken } from "../../src/services/github";
+import { getDeviceCode } from "../../src/services/github";
+import { getGitHubUser } from "../../src/services/github";
+import { getCopilotUsage } from "../../src/services/github";
 import { HTTPError } from "../../src/lib/error";
 import { state } from "../../src/lib/state";
 

@@ -12,12 +12,11 @@ import {
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 import { upstreamCharacterisations } from "./__characterisation__/upstream-fixtures";
 import {
+  getSentinelStatus,
   bootstrap as sentinelBootstrap,
   refreshNow,
-  _debugSnapshot,
   type SentinelHandle,
 } from "../../src/lib/token-sentinel";
-import { _resetTokenSignalForTest, tokenSignal } from "../../src/lib/token-signal";
 
 function makePayload(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {
   return {
@@ -325,7 +324,6 @@ describe("CopilotNativeClient — 401 retry matrix", () => {
 
   beforeEach(() => {
     spy.mockRestore();
-    _resetTokenSignalForTest();
     state.copilotToken = "stale-jwt";
     state.vsCodeVersion = "1.117.0";
     state.copilotChatVersion = "0.45.1";
@@ -391,7 +389,6 @@ describe("CopilotNativeClient — 401 retry matrix", () => {
     });
     expect(r).toEqual({});
     expect(state.copilotToken).toBe("fresh-jwt");
-    expect(tokenSignal.readScore()).toBe(3);
 
     vi.useRealTimers();
     fetchSpy.mockRestore();
@@ -409,7 +406,6 @@ describe("CopilotNativeClient — 401 retry matrix", () => {
     ).rejects.toThrow("Failed to create native messages");
 
     expect(state.copilotToken).toBe("stale-jwt");
-    expect(tokenSignal.readScore()).toBe(1);
     fetchSpy.mockRestore();
   });
 
@@ -445,7 +441,7 @@ describe("CopilotNativeClient — 401 retry matrix", () => {
 
     // Step 2: confirm cooldown set, then call client.send — refresh inside
     // should hit cooldown and NOT retry.
-    expect(_debugSnapshot().cooldownRemaining).toBeGreaterThan(0);
+    expect(getSentinelStatus().cooldownRemainingMs).toBeGreaterThan(0);
 
     const fetchSpy = mockFetchScript({
       msgsResponses: [new Response("token expired", { status: 401 })],

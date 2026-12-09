@@ -3,7 +3,7 @@ import { COPILOT_UPSTREAM_ID, RoutingError } from "../core/routing-types";
 import { getProviderRecord } from "../db/providers";
 import { recordCatalogError, replaceCatalog } from "../db/catalog";
 import { state } from "../lib/state";
-import type { Model } from "../services/copilot/get-models";
+import type { Model } from "../services/github";
 import { discoverModels } from "../upstream/catalog";
 
 const activeRefreshes = new WeakMap<Database, Map<string, Promise<void>>>();

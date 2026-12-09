@@ -6,7 +6,7 @@ import {
   formatDuration,
   formatEvent,
 } from "../../src/util/terminal-format";
-import type { LogEvent } from "../../src/util/log-event";
+import type { LogEvent } from "../../src/util/logger";
 
 // ===========================================================================
 // Utility functions

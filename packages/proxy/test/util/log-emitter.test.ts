@@ -1,12 +1,12 @@
 import { describe, expect, test, beforeEach } from "vitest";
-import type { LogEvent } from "../../src/util/log-event.ts";
+import type { LogEvent } from "../../src/util/logger.ts";
 
 // We need a fresh LogEmitter per test — import the class via a workaround
 // since the module exports a singleton. We'll test the singleton behavior too.
 
 describe("LogEvent types", () => {
   test("LEVEL_ORDER has correct numeric ordering", async () => {
-    const { LEVEL_ORDER } = await import("../../src/util/log-event.ts");
+    const { LEVEL_ORDER } = await import("../../src/util/logger.ts");
     expect(LEVEL_ORDER.debug).toBeLessThan(LEVEL_ORDER.info);
     expect(LEVEL_ORDER.info).toBeLessThan(LEVEL_ORDER.warn);
     expect(LEVEL_ORDER.warn).toBeLessThan(LEVEL_ORDER.error);
@@ -18,7 +18,7 @@ describe("LogEmitter", () => {
   let emitter: Awaited<ReturnType<typeof getEmitter>>;
 
   async function getEmitter() {
-    const mod = await import("../../src/util/log-emitter.ts");
+    const mod = await import("../../src/util/logger.ts");
     mod.logEmitter.clearBuffer();
     mod.logEmitter.removeAllListeners("log");
     return mod.logEmitter;

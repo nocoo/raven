@@ -12,7 +12,7 @@ import type { SSEMessage } from "hono/streaming";
 
 import type { Strategy } from "../core/strategy";
 import { isInlineStreamError } from "./support/inline-stream-error";
-import { emitUpstreamRawSse } from "../util/emit-upstream-raw";
+import { emitUpstreamRawSse } from "../util/logger";
 import type { ServerSentEvent } from "../util/sse";
 import { HTTPError } from "../lib/error";
 import type { CopilotNativeClient, NativeMessagesOptions } from "../upstream/copilot-native";

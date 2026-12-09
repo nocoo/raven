@@ -3,10 +3,10 @@ import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
 import { state } from "../../src/lib/state";
-import type { Model, ModelsResponse } from "../../src/services/copilot/get-models";
+import type { Model, ModelsResponse } from "../../src/services/github";
 import { installTestRouting, routingHarness } from "../helpers/routing";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 // ---------------------------------------------------------------------------
 // Helpers

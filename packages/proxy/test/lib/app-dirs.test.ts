@@ -9,7 +9,7 @@ import {
   getDefaultDbPath,
   DIR_MODE,
   FILE_MODE,
-} from "../../src/lib/app-dirs";
+} from "../../src/lib/paths";
 
 // Save original env and platform
 const originalEnv = { ...process.env };

@@ -1,9 +1,9 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
-import { getCopilotToken } from "../../src/services/github/get-copilot-token";
-import { getCopilotUsage } from "../../src/services/github/get-copilot-usage";
-import { getDeviceCode } from "../../src/services/github/get-device-code";
-import { getGitHubUser } from "../../src/services/github/get-user";
-import { getVSCodeVersion } from "../../src/services/get-vscode-version";
+import { getCopilotToken } from "../../src/services/github";
+import { getCopilotUsage } from "../../src/services/github";
+import { getDeviceCode } from "../../src/services/github";
+import { getGitHubUser } from "../../src/services/github";
+import { getVSCodeVersion } from "../../src/services/versions";
 import { state } from "../../src/lib/state";
 
 // ---------------------------------------------------------------------------

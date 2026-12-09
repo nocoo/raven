@@ -12,8 +12,8 @@ import type {
   AnthropicResponse,
 } from "../../src/protocols/anthropic/types";
 import type { ServerToolContext } from "../../src/protocols/anthropic/preprocess";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { state } from "../../src/lib/state";
 
 function makePayload(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {

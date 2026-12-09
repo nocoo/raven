@@ -4,8 +4,8 @@ import { runUpstreamDiagnostic } from "../../src/composition/diagnostic";
 import * as strategyRegistry from "../../src/composition/strategy-registry";
 import { createProvider } from "../../src/db/providers";
 import { forwardError } from "../../src/lib/error";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import type { ServerSentEvent } from "../../src/util/sse";
 import { NOW, providerInput, routingFixture } from "../db/routing-fixture";
 

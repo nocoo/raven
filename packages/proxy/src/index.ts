@@ -4,19 +4,17 @@ import { Database } from "bun:sqlite";
 import { loadConfig } from "./config";
 import { logger, setLogLevel } from "./util/logger";
 import { createApp } from "./app";
-import { ensurePaths } from "./lib/paths";
-import { runMigrations } from "./lib/migration";
-import { DIR_MODE } from "./lib/app-dirs";
-import { state } from "./lib/state";
-import { setupGitHubToken, setupCopilotToken } from "./lib/token";
+import { DIR_MODE, ensurePaths } from "./lib/paths";
 import {
-  cacheVersions,
+  cacheCorsSettings,
+  cacheIPWhitelist,
   cacheOptimizations,
   cacheServerTools,
-  cacheIPWhitelist,
-  cacheCorsSettings,
   cacheSocks5Settings,
-} from "./lib/utils";
+  cacheVersions,
+  state,
+} from "./lib/state";
+import { setupGitHubToken, setupCopilotToken } from "./lib/token";
 import { startBridge, stopBridge } from "./lib/socks5-bridge";
 import { initDatabase } from "./db/requests";
 import { startRequestSink } from "./db/request-sink";
@@ -26,8 +24,8 @@ import { initRouting } from "./db/routing-migration";
 import { restoreCopilotCatalog, startCopilotCatalogRefresh } from "./composition/catalog";
 import { checkManagementAccess } from "./middleware";
 import { wsHandler, type WsData } from "./ws/logs";
-import type { LogLevel } from "./util/log-event";
-import { LEVEL_ORDER } from "./util/log-event";
+import type { LogLevel } from "./util/logger";
+import { LEVEL_ORDER } from "./util/logger";
 
 // ---------------------------------------------------------------------------
 // Bootstrap
@@ -35,9 +33,6 @@ import { LEVEL_ORDER } from "./util/log-event";
 
 const config = loadConfig();
 setLogLevel(config.logLevel);
-
-// 0. Migrate legacy ./data/ files to platform-aware user directories
-await runMigrations();
 
 // 1. Ensure config dir + token file exist before anything reads them
 await ensurePaths();

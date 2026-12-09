@@ -7,13 +7,6 @@ import { state } from "../../src/lib/state";
 import { HTTPError } from "../../src/lib/error";
 import type { TimerFactory } from "../../src/lib/token";
 
-const cacheModelsMock = vi.fn();
-
-// ---------------------------------------------------------------------------
-// Mock ~/lib/paths to redirect token file to temp dir.
-// This module is not imported by any other test file → no poisoning risk.
-// ---------------------------------------------------------------------------
-
 let tmpDir: string;
 let tmpTokenPath: string;
 
@@ -37,41 +30,30 @@ vi.mock("../../src/lib/paths", () => ({
   },
 }));
 
-vi.mock("../../src/lib/utils", () => ({
-  cacheModels: cacheModelsMock,
-  sleep: () => Promise.resolve(),
-  isNullish: (v: unknown) => v === null || v === undefined,
-}));
-
-// Import AFTER mock is registered
 const { setupGitHubToken, setupCopilotToken, stopCopilotTokenSentinel } = await import(
   "../../src/lib/token"
 );
 
-// ---------------------------------------------------------------------------
-// State save/restore + fetch spy
-// ---------------------------------------------------------------------------
-
 const savedGithubToken = state.githubToken;
 const savedCopilotToken = state.copilotToken;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
+let sleepSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   state.githubToken = null;
   state.copilotToken = null;
   state.vsCodeVersion = "1.90.0";
   state.accountType = "individual";
-  cacheModelsMock.mockReset();
   fetchSpy = vi.spyOn(globalThis, "fetch");
+  sleepSpy = vi.spyOn(Bun, "sleep").mockResolvedValue();
 });
 
 afterEach(() => {
-  // Stop sentinel if previous test started one — keeps module-global state
-  // clean for the next test.
   stopCopilotTokenSentinel();
   state.githubToken = savedGithubToken;
   state.copilotToken = savedCopilotToken;
   fetchSpy.mockRestore();
+  sleepSpy.mockRestore();
 });
 
 // ---------------------------------------------------------------------------
@@ -95,15 +77,6 @@ function createFakeTimers(): TimerFactory & {
 
   return {
     timers,
-    setInterval: ((cb: (...args: unknown[]) => unknown, ms: number) => {
-      const id = nextId++;
-      timers.push({ callback: cb, ms, id, type: "interval", cleared: false });
-      return id as unknown as ReturnType<typeof globalThis.setInterval>;
-    }) as typeof globalThis.setInterval,
-    clearInterval: ((id: number) => {
-      const t = timers.find((t) => t.id === id);
-      if (t) t.cleared = true;
-    }) as typeof globalThis.clearInterval,
     setTimeout: ((cb: (...args: unknown[]) => unknown, ms: number) => {
       const id = nextId++;
       timers.push({ callback: cb, ms, id, type: "timeout", cleared: false });

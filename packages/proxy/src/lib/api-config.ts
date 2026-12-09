@@ -1,26 +1,16 @@
 import { randomUUID } from "node:crypto";
-
+import type { UpstreamRecord } from "../core/routing-types";
 import type { State } from "./state";
+
+export const VSCODE_VERSION_FALLBACK = "1.117.0";
+export const COPILOT_CHAT_VERSION_FALLBACK = "0.45.1";
+const API_VERSION = "2025-10-01";
+const GHE_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$/;
 
 export const standardHeaders = () => ({
   "content-type": "application/json",
   accept: "application/json",
 });
-
-const COPILOT_VERSION_FALLBACK = "0.45.1";
-const API_VERSION = "2025-10-01";
-
-function getCopilotVersion(state: State): string {
-  return state.copilotChatVersion ?? COPILOT_VERSION_FALLBACK;
-}
-
-function editorPluginVersion(state: State): string {
-  return `copilot-chat/${getCopilotVersion(state)}`;
-}
-
-function userAgent(state: State): string {
-  return `GitHubCopilotChat/${getCopilotVersion(state)}`;
-}
 
 export interface GitHubEndpoints {
   host: string;
@@ -30,7 +20,17 @@ export interface GitHubEndpoints {
   isEnterprise: boolean;
 }
 
-const GHE_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$/;
+export function isPlainHttpsOrigin(url: URL): boolean {
+  return (
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash
+  );
+}
 
 export function resolveGitHubEndpoints(value?: string): GitHubEndpoints {
   const configured = value?.trim();
@@ -43,29 +43,17 @@ export function resolveGitHubEndpoints(value?: string): GitHubEndpoints {
       isEnterprise: false,
     };
   }
-
   let url: URL;
   try {
     url = new URL(configured.includes("://") ? configured : `https://${configured}`);
   } catch {
     throw new Error("RAVEN_GITHUB_HOST must be github.com or a SUBDOMAIN.ghe.com hostname");
   }
-
   const host = url.hostname.toLowerCase();
-  const validOrigin =
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    url.pathname === "/" &&
-    !url.search &&
-    !url.hash;
-  if (!validOrigin || (host !== "github.com" && !GHE_HOST_PATTERN.test(host))) {
+  if (!isPlainHttpsOrigin(url) || (host !== "github.com" && !GHE_HOST_PATTERN.test(host))) {
     throw new Error("RAVEN_GITHUB_HOST must be github.com or a SUBDOMAIN.ghe.com hostname");
   }
-
   if (host === "github.com") return resolveGitHubEndpoints();
-
   return {
     host,
     webBaseUrl: `https://${host}`,
@@ -76,66 +64,69 @@ export function resolveGitHubEndpoints(value?: string): GitHubEndpoints {
 }
 
 export const GITHUB_ENDPOINTS = resolveGitHubEndpoints(process.env.RAVEN_GITHUB_HOST);
+export const GITHUB_API_BASE_URL = GITHUB_ENDPOINTS.apiBaseUrl;
+export const GITHUB_BASE_URL = GITHUB_ENDPOINTS.webBaseUrl;
+export const GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98";
+export const GITHUB_APP_SCOPES = "read:user";
 
-export const copilotBaseUrl = (state: State, endpoints: GitHubEndpoints = GITHUB_ENDPOINTS) => {
-  if (state.copilotApiBaseUrl) return state.copilotApiBaseUrl;
-  if (endpoints.isEnterprise) return endpoints.copilotApiBaseUrl;
-  return state.accountType === "individual"
-    ? endpoints.copilotApiBaseUrl
-    : `https://api.${state.accountType}.githubcopilot.com`;
-};
-
-/**
- * Build Copilot upstream headers using a caller-supplied token.
- *
- * Used by snapshotAuth() to atomically pair "the token captured for this
- * request" with the Authorization header — preventing the race where
- * state.copilotToken changes between getToken() and getHeaders() reads.
- *
- * Behaviour notes:
- *   - Accepts string | null to match state.copilotToken's type, so the thin
- *     wrapper `copilotHeaders(state, vision)` can forward without an
- *     extra null-guard.
- *   - Internally uses `token ?? ""` to avoid the literal "Bearer null"
- *     string. The legacy `copilotHeaders(state)` would render
- *     "Bearer null" when state.copilotToken is null; the new path renders
- *     "Bearer " instead — both are unusable, but the latter doesn't ship
- *     the literal "null" upstream. Normal-token behaviour is unchanged.
- */
-export const copilotHeadersForToken = (state: State, token: string | null, vision = false) => {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token ?? ""}`,
-    "content-type": standardHeaders()["content-type"],
-    "copilot-integration-id": "vscode-chat",
+const editorMetaHeaders = (state: State) => {
+  const ver = state.copilotChatVersion ?? COPILOT_CHAT_VERSION_FALLBACK;
+  return {
     "editor-version": `vscode/${state.vsCodeVersion}`,
-    "editor-plugin-version": editorPluginVersion(state),
-    "user-agent": userAgent(state),
-    "openai-intent": "conversation-panel",
+    "editor-plugin-version": `copilot-chat/${ver}`,
+    "user-agent": `GitHubCopilotChat/${ver}`,
     "x-github-api-version": API_VERSION,
-    "x-interaction-type": "conversation-panel",
-    "x-request-id": randomUUID(),
     "x-vscode-user-agent-library-version": "electron-fetch",
   };
-
-  if (vision) headers["copilot-vision-request"] = "true";
-
-  return headers;
 };
+
+export const copilotBaseUrl = (state: State, endpoints: GitHubEndpoints = GITHUB_ENDPOINTS) =>
+  state.copilotApiBaseUrl ??
+  (endpoints.isEnterprise || state.accountType === "individual"
+    ? endpoints.copilotApiBaseUrl
+    : `https://api.${state.accountType}.githubcopilot.com`);
+
+export const copilotHeadersForToken = (state: State, token: string | null, vision = false) => ({
+  Authorization: `Bearer ${token ?? ""}`,
+  "content-type": "application/json",
+  "copilot-integration-id": "vscode-chat",
+  "openai-intent": "conversation-panel",
+  "x-interaction-type": "conversation-panel",
+  "x-request-id": randomUUID(),
+  ...editorMetaHeaders(state),
+  ...(vision ? { "copilot-vision-request": "true" } : {}),
+});
 
 export const copilotHeaders = (state: State, vision = false) =>
   copilotHeadersForToken(state, state.copilotToken, vision);
 
-export const GITHUB_API_BASE_URL = GITHUB_ENDPOINTS.apiBaseUrl;
 export const githubHeaders = (state: State) => ({
   ...standardHeaders(),
   authorization: `token ${state.githubToken}`,
-  "editor-version": `vscode/${state.vsCodeVersion}`,
-  "editor-plugin-version": editorPluginVersion(state),
-  "user-agent": userAgent(state),
-  "x-github-api-version": API_VERSION,
-  "x-vscode-user-agent-library-version": "electron-fetch",
+  ...editorMetaHeaders(state),
 });
 
-export const GITHUB_BASE_URL = GITHUB_ENDPOINTS.webBaseUrl;
-export const GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98";
-export const GITHUB_APP_SCOPES = ["read:user"].join(" ");
+export type AuthStyle = "bearer" | "x-api-key";
+
+export function buildAuthHeaders(apiKey: string, style: AuthStyle): Record<string, string> {
+  return style === "bearer"
+    ? { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }
+    : {
+        "x-api-key": apiKey,
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+      };
+}
+
+export function buildProviderAuthHeaders(
+  provider: Pick<UpstreamRecord, "format" | "api_key" | "auth_style">,
+): Record<string, string> {
+  if (provider.auth_style) return buildAuthHeaders(provider.api_key, provider.auth_style);
+  if (provider.format === "anthropic_messages") {
+    return {
+      ...buildAuthHeaders(provider.api_key, "x-api-key"),
+      Authorization: `Bearer ${provider.api_key}`,
+    };
+  }
+  return buildAuthHeaders(provider.api_key, "bearer");
+}

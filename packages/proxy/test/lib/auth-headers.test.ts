@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { buildProviderAuthHeaders, buildAuthHeaders } from "../../src/lib/auth-headers";
+import { buildProviderAuthHeaders, buildAuthHeaders } from "../../src/lib/api-config";
 
 describe("buildAuthHeaders", () => {
   test("bearer style emits Authorization", () => {

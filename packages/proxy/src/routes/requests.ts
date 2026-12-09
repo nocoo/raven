@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { queryRequests, type QueryParams } from "../db/requests.ts";
 import { parseAnalyticsFilters, buildWhereClause } from "../db/analytics-filters.ts";
-import { safeParseInt } from "../util/params.ts";
+import { safeParseInt } from "../util/id.ts";
 
 /**
  * Create the /requests query route with filtering, sorting, pagination.

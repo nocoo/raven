@@ -14,7 +14,7 @@
 import type { Context } from "hono";
 
 import { state } from "../../lib/state";
-import { logEmitter } from "../../util/log-emitter";
+import { logEmitter } from "../../util/logger";
 import { searchTavily, TavilyError } from "../../lib/server-tools/tavily";
 import {
   HTTPError,

@@ -34,7 +34,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 // Now import the module under test
 const { detectLocalVSCodeVersion, detectLocalCopilotVersion } = await import(
-  "../../src/services/detect-local-versions.ts"
+  "../../src/services/versions.ts"
 );
 
 beforeEach(() => {

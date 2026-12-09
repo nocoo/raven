@@ -1,17 +1,14 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { checkRateLimit } from "../../src/lib/rate-limit";
 import type { State } from "../../src/lib/state";
 
-// ---------------------------------------------------------------------------
-// Mock sleep → instant resolve (eliminates ~1s real wait in the wait branch)
-// ---------------------------------------------------------------------------
-
-vi.mock("../../src/lib/utils", () => ({
-  sleep: () => Promise.resolve(),
-  isNullish: (v: unknown) => v === null || v === undefined,
-}));
-
-// Import AFTER mock so checkRateLimit's sleep binding is replaced
-const { checkRateLimit } = await import("../../src/lib/rate-limit");
+let sleepSpy: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  sleepSpy = vi.spyOn(Bun, "sleep").mockResolvedValue();
+});
+afterEach(() => {
+  sleepSpy.mockRestore();
+});
 
 // ---------------------------------------------------------------------------
 // Helper: minimal State with rate-limit-relevant fields

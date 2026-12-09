@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { projectCatalog } from "../../db/catalog";
 import { buildContext } from "../../core/context";
 import { extractErrorDetails, forwardError } from "../../lib/error";
-import { logEmitter } from "../../util/log-emitter";
+import { logEmitter } from "../../util/logger";
 
 export const modelRoutes = new Hono();
 

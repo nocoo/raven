@@ -11,7 +11,7 @@ import {
   queryPercentiles,
 } from "../db/requests.ts";
 import { parseAnalyticsFilters, buildWhereClause } from "../db/analytics-filters.ts";
-import { safeParseInt } from "../util/params.ts";
+import { safeParseInt } from "../util/id.ts";
 
 /**
  * Create stats API routes under /stats/*

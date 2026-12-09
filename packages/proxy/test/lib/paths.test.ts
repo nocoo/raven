@@ -2,7 +2,7 @@ import { describe, expect, test, afterAll } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DIR_MODE, FILE_MODE } from "../../src/lib/app-dirs";
+import { DIR_MODE, FILE_MODE } from "../../src/lib/paths";
 
 // ---------------------------------------------------------------------------
 // Set env BEFORE importing anything that uses app-dirs

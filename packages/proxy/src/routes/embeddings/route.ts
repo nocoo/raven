@@ -4,7 +4,7 @@ import { buildContext } from "../../core/context";
 import { logRequestError, logRequestStart, requestIdentity } from "../../core/request-log";
 import { routingLog } from "../../core/routing-log";
 import { ClientInputError, forwardError } from "../../lib/error";
-import { logEmitter } from "../../util/log-emitter";
+import { logEmitter } from "../../util/logger";
 import type { EmbeddingRequest } from "../../upstream/copilot-embeddings";
 
 export const embeddingRoutes = new Hono();

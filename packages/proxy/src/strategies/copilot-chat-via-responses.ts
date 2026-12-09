@@ -11,7 +11,7 @@ import type { Strategy } from "../core/strategy";
 import type { ChatCompletionResponse } from "../upstream/copilot-openai";
 import type { CopilotResponsesClient } from "../upstream/copilot-responses";
 import type { ServerSentEvent } from "../util/sse";
-import { emitUpstreamRawSse } from "../util/emit-upstream-raw";
+import { emitUpstreamRawSse } from "../util/logger";
 import {
   assertChatViaResponsesSupported,
   chatRequestToResponses,

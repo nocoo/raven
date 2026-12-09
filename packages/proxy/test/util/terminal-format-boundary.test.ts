@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { LogEvent } from "../../src/util/log-event";
+import type { LogEvent } from "../../src/util/logger";
 
 afterEach(() => {
   vi.unstubAllEnvs();

@@ -8,8 +8,8 @@ import { startRequestSink } from "../../src/db/request-sink";
 import { createRoutingRule } from "../../src/db/routing-rules";
 import { parseRules } from "../../src/lib/ip-access";
 import { state } from "../../src/lib/state";
-import type { LogEvent } from "../../src/util/log-event";
-import { logEmitter } from "../../src/util/log-emitter";
+import type { LogEvent } from "../../src/util/logger";
+import { logEmitter } from "../../src/util/logger";
 import { quotaPolicy, ruleInput } from "../db/routing-fixture";
 import { jsonResponse, routingHarness } from "../helpers/routing";
 

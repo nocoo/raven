@@ -14,7 +14,6 @@ import {
 } from "../../src/upstream/copilot-openai";
 import { upstreamCharacterisations } from "./__characterisation__/upstream-fixtures";
 import { bootstrap as sentinelBootstrap, type SentinelHandle } from "../../src/lib/token-sentinel";
-import { _resetTokenSignalForTest, tokenSignal } from "../../src/lib/token-signal";
 
 interface CapturedRequest {
   url: string;
@@ -218,7 +217,6 @@ describe("CopilotOpenAIClient — 401 retry matrix", () => {
     // captureFetch in outer beforeEach already mocked fetch; this block uses
     // bespoke mocks per test so restore first.
     spy.mockRestore();
-    _resetTokenSignalForTest();
     state.copilotToken = "stale-jwt";
     state.vsCodeVersion = "1.117.0";
     state.copilotChatVersion = "0.45.1";
@@ -292,8 +290,6 @@ describe("CopilotOpenAIClient — 401 retry matrix", () => {
 
     const client = createDefaultCopilotOpenAIClient();
     await client.send({ model: "gpt-4o", messages: [{ role: "user", content: "x" }] });
-
-    expect(tokenSignal.readScore()).toBe(0);
     // Only one chat call, no token refresh
     expect(calls.filter((c) => c.url.includes("/chat/completions"))).toHaveLength(1);
     expect(calls.filter((c) => c.url.includes("/copilot_internal/v2/token"))).toHaveLength(0);
@@ -311,7 +307,6 @@ describe("CopilotOpenAIClient — 401 retry matrix", () => {
       client.send({ model: "gpt-4o", messages: [{ role: "user", content: "x" }] }),
     ).rejects.toThrow("Failed to create chat completions");
 
-    expect(tokenSignal.readScore()).toBe(1); // other-401
     expect(calls.filter((c) => c.url.includes("/chat/completions"))).toHaveLength(1);
     expect(calls.filter((c) => c.url.includes("/copilot_internal/v2/token"))).toHaveLength(0);
     fetchSpy.mockRestore();
@@ -341,7 +336,6 @@ describe("CopilotOpenAIClient — 401 retry matrix", () => {
     expect(chatCalls[0]!.auth).toBe("Bearer stale-jwt");
     expect(chatCalls[1]!.auth).toBe("Bearer fresh-jwt");
     expect(state.copilotToken).toBe("fresh-jwt");
-    expect(tokenSignal.readScore()).toBe(3); // token-expired
     vi.useRealTimers();
     fetchSpy.mockRestore();
   });

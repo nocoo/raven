@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach, vi } from "vitest";
 import type { ServerWebSocket } from "bun";
-import type { LogEvent } from "../../src/util/log-event.ts";
-import { logEmitter } from "../../src/util/log-emitter.ts";
+import type { LogEvent } from "../../src/util/logger.ts";
+import { logEmitter } from "../../src/util/logger.ts";
 import { wsHandler, type WsData } from "../../src/ws/logs.ts";
 
 // ---------------------------------------------------------------------------

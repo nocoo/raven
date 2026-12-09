@@ -7,8 +7,8 @@ import {
   adjustEffortInPayload,
   logEffortFallback,
 } from "../../src/strategies/support/effort-fallback";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { state } from "../../src/lib/state";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 

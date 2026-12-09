@@ -6,8 +6,8 @@ import * as tavilyModule from "../../src/lib/server-tools/tavily";
 import { state } from "../../src/lib/state";
 import { handleCompletion } from "../../src/routes/messages/handler";
 import * as copilotOpenAIModule from "../../src/upstream/copilot-openai";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import type { ServerSentEvent } from "../../src/util/sse";
 import { installTestRouting, routingHarness } from "../helpers/routing";
 

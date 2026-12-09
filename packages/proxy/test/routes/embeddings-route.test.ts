@@ -3,8 +3,8 @@ import { COPILOT_UPSTREAM_ID } from "../../src/core/routing-types";
 import { updateProvider } from "../../src/db/providers";
 import { getQuotaStatus } from "../../src/db/quota";
 import { state } from "../../src/lib/state";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { NOW, quotaPolicy } from "../db/routing-fixture";
 import { jsonResponse, routingHarness } from "../helpers/routing";
 

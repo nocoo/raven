@@ -6,7 +6,7 @@ import type { UpstreamRecord } from "../core/routing-types";
 import type { AnthropicMessagesPayload, AnthropicResponse } from "../protocols/anthropic/types";
 import { events, type ServerSentEvent } from "../util/sse";
 import { HTTPError } from "../lib/error";
-import { buildProviderAuthHeaders } from "../lib/auth-headers";
+import { buildProviderAuthHeaders } from "../lib/api-config";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";
 import type { UpstreamClient, UpstreamResult } from "./interface";

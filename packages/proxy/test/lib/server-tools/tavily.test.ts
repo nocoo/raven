@@ -173,7 +173,6 @@ describe("tavily", () => {
           },
         ],
         answer: "AI summary",
-        response_time: 0.5,
       };
 
       fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify(mockResponse), { status: 200 }));
@@ -286,7 +285,6 @@ describe("tavily", () => {
             score: 0.8,
           },
         ],
-        response_time: 0.5,
       };
 
       const result = formatWebSearchResult(tavilyResponse);
@@ -324,7 +322,6 @@ describe("tavily", () => {
           },
         ],
         answer: "This is an AI-generated summary",
-        response_time: 0.5,
       };
 
       const result = formatWebSearchResult(tavilyResponse);
@@ -337,7 +334,6 @@ describe("tavily", () => {
       const tavilyResponse: TavilySearchResponse = {
         query: "test",
         results: [],
-        response_time: 0.5,
       };
 
       const result = formatWebSearchResult(tavilyResponse);
@@ -357,7 +353,6 @@ describe("tavily", () => {
             score: 0.9,
           },
         ],
-        response_time: 0.5,
       };
 
       const result = formatWebSearchResult(tavilyResponse);
@@ -379,7 +374,6 @@ describe("tavily", () => {
             published_date: "March 27, 2026",
           },
         ],
-        response_time: 0.5,
       };
 
       const result = formatWebSearchResult(tavilyResponse);

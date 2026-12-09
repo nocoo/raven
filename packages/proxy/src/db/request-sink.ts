@@ -10,8 +10,8 @@
 // ---------------------------------------------------------------------------
 
 import type { Database } from "bun:sqlite";
-import { logEmitter } from "../util/log-emitter.ts";
-import type { LogEvent } from "../util/log-event.ts";
+import { logEmitter } from "../util/logger.ts";
+import type { LogEvent } from "../util/logger.ts";
 import { insertRequest, type RequestRecord } from "./requests.ts";
 
 /**

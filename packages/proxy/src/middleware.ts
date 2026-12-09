@@ -6,7 +6,7 @@ import { state } from "./lib/state.ts";
 import { COPILOT_RULE_ID } from "./core/routing-types.ts";
 import { allowsIP, isLoopback, normalizeIP, parseRules, resolveClientIP } from "./lib/ip-access";
 import { readIPPolicy } from "./db/ip-policy";
-import { logEmitter } from "./util/log-emitter";
+import { logEmitter } from "./util/logger";
 import { generateRequestId } from "./util/id";
 
 declare module "hono" {

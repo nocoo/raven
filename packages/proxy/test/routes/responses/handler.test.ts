@@ -2,8 +2,8 @@ import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 
 import { state } from "../../../src/lib/state";
-import { logEmitter } from "../../../src/util/log-emitter";
-import type { LogEvent } from "../../../src/util/log-event";
+import { logEmitter } from "../../../src/util/logger";
+import type { LogEvent } from "../../../src/util/logger";
 import { handleResponses } from "../../../src/routes/responses/handler";
 import { installTestRouting, routingHarness } from "../../helpers/routing";
 

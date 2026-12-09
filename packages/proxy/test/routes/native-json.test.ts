@@ -8,8 +8,8 @@ import { writeIPPolicy } from "../../src/db/ip-policy";
 import { startRequestSink } from "../../src/db/request-sink";
 import { state } from "../../src/lib/state";
 import { parseRules } from "../../src/lib/ip-access";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { quotaPolicy, ruleInput } from "../db/routing-fixture";
 import { jsonResponse, routingHarness } from "../helpers/routing";
 

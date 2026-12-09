@@ -2,8 +2,8 @@ import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { Database } from "bun:sqlite";
 import { initDatabase, type RequestRecord } from "../../src/db/requests.ts";
 import { startRequestSink } from "../../src/db/request-sink.ts";
-import { logEmitter } from "../../src/util/log-emitter.ts";
-import type { LogEvent } from "../../src/util/log-event.ts";
+import { logEmitter } from "../../src/util/logger.ts";
+import type { LogEvent } from "../../src/util/logger.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers

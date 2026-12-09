@@ -1,80 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { LayerCard } from "@nocoo/basalt";
+import useSWR from "swr";
+import { Badge, LayerCard, Progress, Skeleton } from "@nocoo/basalt";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
-import { useRingBuffer } from "@/hooks/use-ring-buffer";
-import { derive401Slices, deriveRetryStacks } from "@/lib/sentinel-derive";
 import type { SentinelStatus } from "@/lib/types";
-import { OccurrencesDonut } from "./sentinel/occurrences-donut";
-import { RetryBar } from "./sentinel/retry-bar";
-import { LiveState } from "./sentinel/live-state";
-import { Skeleton } from "@/components/layout/page-skeleton";
 
-// ---------------------------------------------------------------------------
-// SentinelStatusPanel — orchestrator
-//
-// Polls /api/sentinel-status every 5 s, feeds derived data into three
-// pure-render subcomponents (donut / bar / live state). Keeps a ring
-// buffer of recent signalScore values so the LiveState panel can show
-// an inline sparkline of the last ~5 minutes.
-// ---------------------------------------------------------------------------
+const MAX_COOLDOWN_MS = 5 * 60_000;
 
-const POLL_INTERVAL_MS = 5_000;
-const SIGNAL_HISTORY_LEN = 60; // ~5 minutes at 5 s poll
-
-function PanelShell({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <LayerCard padding="none" className="h-full flex flex-col">
-      <LayerCard.Header>
-        <span className="text-sm font-semibold text-basalt-foreground">{title}</span>
-      </LayerCard.Header>
-      <LayerCard.Body className="flex-1 min-h-0 flex flex-col">{children}</LayerCard.Body>
-    </LayerCard>
-  );
+async function fetchSentinel(url: string): Promise<SentinelStatus> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as SentinelStatus;
 }
 
-interface SentinelStatusPanelProps {
+function formatAge(ts: number): string {
+  if (!ts) return "never";
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  return `${Math.floor(sec / 3600)}h ago`;
+}
+
+export function SentinelStatusPanel({
+  initialData = null,
+}: {
   initialData?: SentinelStatus | null;
-}
-
-export function SentinelStatusPanel({ initialData = null }: SentinelStatusPanelProps) {
-  const [data, setData] = useState<SentinelStatus | null>(initialData);
-  const [error, setError] = useState<string | null>(null);
-  const signal = useRingBuffer<number>(SIGNAL_HISTORY_LEN);
-
-  useEffect(() => {
-    let alive = true;
-    async function poll() {
-      try {
-        const res = await fetch("/api/sentinel-status");
-        if (!res.ok) {
-          if (alive) setError(`HTTP ${res.status}`);
-          return;
-        }
-        const body = (await res.json()) as SentinelStatus;
-        if (alive) {
-          setData(body);
-          setError(null);
-          signal.push(body.signalScore);
-        }
-      } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
-      }
-    }
-    void poll();
-    const id = setInterval(poll, POLL_INTERVAL_MS);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [signal]);
+}) {
+  const { data, error } = useSWR<SentinelStatus>("/api/sentinel-status", fetchSentinel, {
+    refreshInterval: 5_000,
+    ...(initialData ? { fallbackData: initialData } : {}),
+  });
 
   if (error && !data) {
     return (
       <SectionRule title="Token Refresh Sentinel">
         <LayerCard>
-          <p className="text-meta text-basalt-destructive">Failed to load: {error}</p>
+          <p className="text-meta text-basalt-destructive">
+            Failed to load: {String(error.message ?? error)}
+          </p>
         </LayerCard>
       </SectionRule>
     );
@@ -83,57 +46,70 @@ export function SentinelStatusPanel({ initialData = null }: SentinelStatusPanelP
   if (!data) {
     return (
       <SectionRule title="Token Refresh Sentinel">
-        <div
+        <LayerCard
           role="status"
           aria-label="Loading Token Refresh Sentinel"
           aria-busy="true"
-          className="grid grid-cols-1 gap-3 @min-[48rem]/page:grid-cols-3"
+          className="space-y-3"
         >
-          {["occurrences", "retry", "state"].map((key) => (
-            <LayerCard key={key} aria-hidden="true" className="space-y-4">
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-40 w-full" />
-            </LayerCard>
-          ))}
-        </div>
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-16 w-full" />
+        </LayerCard>
       </SectionRule>
     );
   }
 
   const c = data.counters;
-  const slices = derive401Slices(c);
-  const retry = deriveRetryStacks(c);
-
-  const bgRefreshOk =
-    c.refreshSucceededTokenUpdatedByReason.scheduled +
-    c.refreshSucceededTokenUpdatedByReason.sentinel401 +
-    c.refreshSucceededTokenUpdatedByReason.manual;
-  const bgRefreshFailed =
-    c.refreshFailedByReason.scheduled +
-    c.refreshFailedByReason.sentinel401 +
-    c.refreshFailedByReason.manual;
+  const inCooldown = data.cooldownRemainingMs > 0;
+  const total401 = c.llm401TokenExpired + c.llm401Other + c.cacheModels401;
+  const stats = [
+    { label: "Status", value: data.active ? "Active" : "Idle" },
+    { label: "Last Refresh", value: formatAge(data.lastSuccessAt) },
+    { label: "Updated", value: String(c.refreshSucceededTokenUpdated) },
+    { label: "401 Handled", value: String(total401) },
+    { label: "Failures", value: String(c.refreshFailed) },
+    { label: "Upstream Calls", value: String(c.refreshUpstreamCalls) },
+  ];
 
   return (
     <SectionRule title="Token Refresh Sentinel">
-      {error && <p className="text-meta text-basalt-destructive">Stale: {error}</p>}
-      <div className="grid grid-cols-1 @min-[48rem]/page:grid-cols-3 gap-3 items-stretch">
-        <PanelShell title="401 Occurrences">
-          <OccurrencesDonut slices={slices} />
-        </PanelShell>
-
-        <PanelShell title="LLM-401 Auto Retry">
-          <RetryBar stacks={retry} />
-        </PanelShell>
-
-        <PanelShell title="Live State">
-          <LiveState
-            status={data}
-            signalHistory={signal.snapshot()}
-            bgRefreshOk={bgRefreshOk}
-            bgRefreshFailed={bgRefreshFailed}
-          />
-        </PanelShell>
-      </div>
+      {error && (
+        <p className="text-meta text-basalt-destructive">Stale: {String(error.message ?? error)}</p>
+      )}
+      <LayerCard padding="none">
+        <LayerCard.Header className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-basalt-foreground">
+            Copilot Token Lifecycle
+          </span>
+          <div className="flex items-center gap-2">
+            {data.hasInflight && <Badge tone="info">Refreshing</Badge>}
+            <Badge tone={inCooldown ? "warning" : data.active ? "success" : "neutral"}>
+              {inCooldown
+                ? `Cooldown ${Math.ceil(data.cooldownRemainingMs / 1000)}s`
+                : data.active
+                  ? "Steady"
+                  : "Inactive"}
+            </Badge>
+          </div>
+        </LayerCard.Header>
+        <LayerCard.Body className="space-y-4">
+          {inCooldown && (
+            <Progress
+              value={Math.min(100, Math.round((data.cooldownRemainingMs / MAX_COOLDOWN_MS) * 100))}
+            />
+          )}
+          <dl className="grid grid-cols-2 gap-3 @min-[36rem]/page:grid-cols-3 @min-[54rem]/page:grid-cols-6">
+            {stats.map((item) => (
+              <div key={item.label} className="space-y-1">
+                <dt className="text-xs text-basalt-muted-foreground">{item.label}</dt>
+                <dd className="text-sm font-semibold tabular-nums text-basalt-foreground">
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </LayerCard.Body>
+      </LayerCard>
     </SectionRule>
   );
 }

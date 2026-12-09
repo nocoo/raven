@@ -8,7 +8,7 @@ import { SocksClient } from "socks";
 import { state } from "../../src/lib/state";
 import { initSettings, setSetting, getSetting } from "../../src/db/settings";
 import { initProviders } from "../../src/db/providers";
-import { cacheSocks5Settings } from "../../src/lib/utils";
+import { cacheSocks5Settings } from "../../src/lib/state";
 import { createSocks5SettingsRoute } from "../../src/routes/settings-socks5";
 import * as socks5Bridge from "../../src/lib/socks5-bridge";
 

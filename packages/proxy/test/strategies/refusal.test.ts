@@ -22,8 +22,8 @@ import {
   type ChatCompletionResponse,
 } from "../../src/upstream/copilot-openai";
 import { CustomOpenAIClient } from "../../src/upstream/custom-openai";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { events } from "../../src/util/sse";
 
 const config = {

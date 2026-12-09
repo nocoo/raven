@@ -9,8 +9,7 @@ import { copilotBaseUrl, copilotHeaders, copilotHeadersForToken } from "../lib/a
 import { HTTPError } from "../lib/error";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";
-import { refreshNow, noteLlm401 } from "../lib/token-sentinel";
-import { tokenSignal, isTokenExpiredBody } from "../lib/token-signal";
+import { isTokenExpiredBody, noteLlm401, refreshNow } from "../lib/token-sentinel";
 import { getModelCapabilities } from "../strategies/support/model-capabilities";
 import type { AnthropicMessagesPayload, AnthropicResponse } from "../protocols/anthropic/types";
 import type { UpstreamClient, UpstreamResult } from "./interface";
@@ -116,7 +115,6 @@ export class CopilotNativeClient
       const respBody = await response.text().catch(() => "");
       signal?.throwIfAborted();
       const tokenExpired = isTokenExpiredBody(401, respBody);
-      tokenSignal.reportAuthFailure(tokenExpired ? "token-expired" : "other-401");
       noteLlm401(tokenExpired ? "token-expired" : "other-401");
 
       if (!tokenExpired) {

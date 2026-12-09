@@ -8,7 +8,7 @@ import type { SSEMessage } from "hono/streaming";
 import type { Strategy } from "../core/strategy";
 import { isInlineStreamError } from "./support/inline-stream-error";
 import type { ServerSentEvent } from "../util/sse";
-import { emitUpstreamRawSse } from "../util/emit-upstream-raw";
+import { emitUpstreamRawSse } from "../util/logger";
 import type { CopilotResponsesClient, ResponsesPayload } from "../upstream/copilot-responses";
 import { sanitizeCopilotResponsesSampling } from "../protocols/responses/sampling";
 import { normalizeCopilotItemIds } from "../protocols/responses/copilot-item-ids";

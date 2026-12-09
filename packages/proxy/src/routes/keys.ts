@@ -4,7 +4,7 @@ import {
   readGlobalIPPolicy,
   writeGlobalIPPolicy,
 } from "../db/ip-policy";
-import { cacheIPWhitelist } from "../lib/utils";
+import { cacheIPWhitelist } from "../lib/state";
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import { RoutingError } from "../core/routing-types.ts";

@@ -5,7 +5,7 @@ import {
   type UpstreamRecord,
 } from "../core/routing-types";
 import { copilotBaseUrl, copilotHeaders } from "../lib/api-config";
-import { buildProviderAuthHeaders } from "../lib/auth-headers";
+import { buildProviderAuthHeaders } from "../lib/api-config";
 import { HTTPError } from "../lib/error";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";

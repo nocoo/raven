@@ -6,10 +6,8 @@ import { Database } from "bun:sqlite";
 // (AUR pkgbuild) and the filesystem (~/.vscode/extensions), which races
 // vitest's default 5s test timeout on slow CI runners and trips
 // "Cannot use a closed database" when the deferred work outlives afterEach.
-vi.mock("../../src/services/get-vscode-version", () => ({
+vi.mock("../../src/services/versions", () => ({
   getVSCodeVersion: () => Promise.resolve(undefined),
-}));
-vi.mock("../../src/services/detect-local-versions", () => ({
   detectLocalVSCodeVersion: () => Promise.resolve(null),
   detectLocalCopilotVersion: () => Promise.resolve(null),
 }));
@@ -17,7 +15,7 @@ vi.mock("../../src/services/detect-local-versions", () => ({
 const { createSettingsRoute } = await import("../../src/routes/settings.ts");
 const { initSettings, getSetting, setSetting } = await import("../../src/db/settings.ts");
 const { cacheServerTools, cacheOptimizations, cacheCorsSettings } = await import(
-  "../../src/lib/utils.ts"
+  "../../src/lib/state.ts"
 );
 const { state } = await import("../../src/lib/state.ts");
 

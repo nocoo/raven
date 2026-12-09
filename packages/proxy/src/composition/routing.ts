@@ -7,7 +7,7 @@ import { getRoutingRule } from "../db/routing-rules";
 import { getQuotaStatus, recoverQuotaSettlements, settleQuota } from "../db/quota";
 import type { UsageProtocol } from "../core/usage";
 import { observeModelFetch } from "./usage-observer";
-import { logEmitter } from "../util/log-emitter";
+import { logEmitter } from "../util/logger";
 
 export function resolveRouting(
   c: Context,

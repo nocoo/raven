@@ -1,7 +1,7 @@
 import type { UpstreamRecord } from "../core/routing-types";
 import type { ResponsesPayload } from "./copilot-responses";
 import { HTTPError } from "../lib/error";
-import { buildProviderAuthHeaders } from "../lib/auth-headers";
+import { buildProviderAuthHeaders } from "../lib/api-config";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";
 import { events, type ServerSentEvent } from "../util/sse";

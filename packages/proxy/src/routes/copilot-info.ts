@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 
 import { state } from "../lib/state";
-import { getCopilotUsage } from "./../services/github/get-copilot-usage";
+import { getCopilotUsage } from "./../services/github";
 
 // ---------------------------------------------------------------------------
 // Copilot info routes — cached models + user subscription data

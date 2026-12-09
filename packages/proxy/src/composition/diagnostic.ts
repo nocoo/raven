@@ -14,7 +14,7 @@ import { logRequestError, logRequestStart, requestIdentity } from "../core/reque
 import { routingLog } from "../core/routing-log";
 import { getProviderRecord } from "../db/providers";
 import { getQuotaStatus, recoverQuotaSettlements } from "../db/quota";
-import { logEmitter } from "../util/log-emitter";
+import { logEmitter } from "../util/logger";
 import { ClientInputError, HTTPError } from "../lib/error";
 import { Socks5BridgeUnavailableError } from "../lib/socks5-bridge";
 import { captureOperationFetch, redactUpstreamText } from "../lib/upstream-operation";

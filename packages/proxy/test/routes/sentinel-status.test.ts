@@ -40,56 +40,30 @@ describe("GET /api/sentinel-status", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
 
-    // Top-level live state
     expect(body).toHaveProperty("generation");
-    expect(body).toHaveProperty("mode");
+    expect(body).toHaveProperty("active");
     expect(body).toHaveProperty("cooldownRemainingMs");
     expect(body).toHaveProperty("consecutiveFailures");
-    expect(body).toHaveProperty("forceSteadyAfterCooldown");
     expect(body).toHaveProperty("lastRefreshInSeconds");
     expect(body).toHaveProperty("lastSuccessAt");
     expect(body).toHaveProperty("hasInflight");
     expect(body).toHaveProperty("pendingTimer");
-    expect(body).toHaveProperty("signalScore");
 
-    // Counters
     const counters = body.counters as Record<string, unknown>;
-    expect(counters).toBeDefined();
-    expect(counters).toHaveProperty("refreshRequested");
-    expect(counters).toHaveProperty("refreshUpstreamCalls");
-    expect(counters).toHaveProperty("refreshSucceededTokenUpdated");
-    expect(counters).toHaveProperty("refreshSucceededTokenUpdatedByReason");
-    expect(counters).toHaveProperty("refreshFailed");
-    expect(counters).toHaveProperty("refreshFailedByReason");
-    expect(counters).toHaveProperty("refreshBlockedByCooldownByReason");
-    expect(counters).toHaveProperty("refreshShortCircuitByReason");
-    expect(counters).toHaveProperty("llm401TokenExpired");
-    expect(counters).toHaveProperty("llm401Other");
-    expect(counters).toHaveProperty("cacheModels401");
-    expect(counters).toHaveProperty("probingEntered");
-
-    const requested = counters.refreshRequested as Record<string, unknown>;
-    expect(requested).toEqual(
-      expect.objectContaining({
+    expect(counters).toMatchObject({
+      refreshRequested: {
         llm401: expect.any(Number),
         sentinel401: expect.any(Number),
         scheduled: expect.any(Number),
         manual: expect.any(Number),
-      }),
-    );
-
-    const successByReason = counters.refreshSucceededTokenUpdatedByReason as Record<
-      string,
-      unknown
-    >;
-    expect(successByReason).toEqual(
-      expect.objectContaining({
-        llm401: expect.any(Number),
-        sentinel401: expect.any(Number),
-        scheduled: expect.any(Number),
-        manual: expect.any(Number),
-      }),
-    );
+      },
+      refreshUpstreamCalls: expect.any(Number),
+      refreshSucceededTokenUpdated: expect.any(Number),
+      refreshFailed: expect.any(Number),
+      llm401TokenExpired: expect.any(Number),
+      llm401Other: expect.any(Number),
+      cacheModels401: expect.any(Number),
+    });
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 

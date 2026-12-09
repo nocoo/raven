@@ -15,8 +15,8 @@ import { makeCopilotResponses } from "../../src/strategies/copilot-responses";
 import { makeCopilotChatViaResponses } from "../../src/strategies/copilot-chat-via-responses";
 import { makeCustomAnthropic } from "../../src/strategies/custom-anthropic";
 import { makeCustomOpenAI } from "../../src/strategies/custom-openai";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 const config = {
   getToken: () => "synthetic-token",

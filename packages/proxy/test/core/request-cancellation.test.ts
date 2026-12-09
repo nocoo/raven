@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { RequestContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";
 import type { Strategy } from "../../src/core/strategy";
-import { logEmitter } from "../../src/util/log-emitter";
+import { logEmitter } from "../../src/util/logger";
 import { events, type ServerSentEvent } from "../../src/util/sse";
 
 const context: RequestContext = {

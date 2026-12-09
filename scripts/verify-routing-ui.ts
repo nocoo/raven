@@ -13,7 +13,7 @@ import { COPILOT_UPSTREAM_ID } from "../packages/proxy/src/core/routing-types";
 import { restoreCopilotCatalog } from "../packages/proxy/src/composition/catalog";
 import { state } from "../packages/proxy/src/lib/state";
 import { wsHandler, type WsData } from "../packages/proxy/src/ws/logs";
-import { LEVEL_ORDER, type LogLevel } from "../packages/proxy/src/util/log-event";
+import { LEVEL_ORDER, type LogLevel } from "../packages/proxy/src/util/logger";
 import { chatResponse, responsesResponse } from "../packages/proxy/test/helpers/routing";
 import {
   runRoutingBrowser,

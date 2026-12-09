@@ -1,23 +1,8 @@
-import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
-import type { DeviceCodeResponse } from "../../src/services/github/get-device-code";
-
-// ---------------------------------------------------------------------------
-// Mock sleep → instant resolve (eliminates ~1s real wait per retry)
-// ---------------------------------------------------------------------------
-
-vi.mock("../../src/lib/utils", () => ({
-  sleep: () => Promise.resolve(),
-  isNullish: (v: unknown) => v === null || v === undefined,
-}));
-
-// Import AFTER mock
-const { pollAccessToken } = await import("../../src/services/github/poll-access-token");
-
-// ---------------------------------------------------------------------------
-// Setup / teardown
-// ---------------------------------------------------------------------------
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { pollAccessToken, type DeviceCodeResponse } from "../../src/services/github";
 
 let fetchSpy: ReturnType<typeof vi.spyOn>;
+let sleepSpy: ReturnType<typeof vi.spyOn>;
 
 const deviceCode: DeviceCodeResponse = {
   device_code: "dc-test",
@@ -29,47 +14,32 @@ const deviceCode: DeviceCodeResponse = {
 
 beforeEach(() => {
   fetchSpy = vi.spyOn(globalThis, "fetch");
+  sleepSpy = vi.spyOn(Bun, "sleep").mockResolvedValue();
 });
 
 afterEach(() => {
   fetchSpy.mockRestore();
+  sleepSpy.mockRestore();
 });
-
-// ===========================================================================
-// pollAccessToken
-// ===========================================================================
 
 describe("pollAccessToken", () => {
   test("returns access_token on first success", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ access_token: "gho_abc123", token_type: "bearer", scope: "read:user" }),
-        { status: 200, headers: { "content-type": "application/json" } },
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
       ),
     );
-
-    const token = await pollAccessToken(deviceCode);
-    expect(token).toBe("gho_abc123");
+    expect(await pollAccessToken(deviceCode)).toBe("gho_abc123");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  test("retries on HTTP non-ok, then succeeds", async () => {
+  test("retries on HTTP non-ok and pending responses, then succeeds", async () => {
     fetchSpy
       .mockResolvedValueOnce(new Response("server error", { status: 500 }))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ access_token: "gho_retry", token_type: "bearer", scope: "" }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      );
-
-    const token = await pollAccessToken(deviceCode);
-    expect(token).toBe("gho_retry");
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-  });
-
-  test("retries when ok but no access_token, then succeeds", async () => {
-    fetchSpy
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ error: "authorization_pending" }), {
           status: 200,
@@ -78,13 +48,14 @@ describe("pollAccessToken", () => {
       )
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ access_token: "gho_delayed", token_type: "bearer", scope: "" }),
-          { status: 200, headers: { "content-type": "application/json" } },
+          JSON.stringify({ access_token: "gho_retry", token_type: "bearer", scope: "" }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
         ),
       );
-
-    const token = await pollAccessToken(deviceCode);
-    expect(token).toBe("gho_delayed");
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(await pollAccessToken(deviceCode)).toBe("gho_retry");
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });

@@ -9,8 +9,8 @@ import type {
   ChatCompletionResponse,
 } from "../../src/upstream/copilot-openai";
 import type { ServerSentEvent } from "../../src/util/sse";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 function makeCtx(): RequestContext {
   return {

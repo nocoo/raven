@@ -5,7 +5,7 @@ import {
   logger,
   setLogLevel,
 } from "../../src/util/logger";
-import { logEmitter } from "../../src/util/log-emitter";
+import { logEmitter } from "../../src/util/logger";
 
 // ===========================================================================
 // Terminal sink

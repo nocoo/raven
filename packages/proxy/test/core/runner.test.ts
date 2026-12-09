@@ -5,8 +5,8 @@ import type { SSEMessage } from "hono/streaming";
 import { execute } from "../../src/core/runner";
 import type { Strategy } from "../../src/core/strategy";
 import type { RequestContext } from "../../src/core/context";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import { HTTPError } from "../../src/lib/error";
 
 interface FakeReq {

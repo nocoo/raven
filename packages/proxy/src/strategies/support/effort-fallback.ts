@@ -5,7 +5,7 @@
  * effort is not supported, we automatically retry with a fallback effort.
  */
 
-import { logEmitter } from "../../util/log-emitter";
+import { logEmitter } from "../../util/logger";
 import { getModelCapabilities } from "./model-capabilities";
 import type { AnthropicMessagesPayload } from "../../protocols/anthropic/types";
 

@@ -14,8 +14,8 @@ import type {
 } from "../../src/protocols/anthropic/types";
 import type { ServerSentEvent } from "../../src/util/sse";
 import { HTTPError } from "../../src/lib/error";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 
 function makeCtx(): RequestContext {
   return {

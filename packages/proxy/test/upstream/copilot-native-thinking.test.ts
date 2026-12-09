@@ -18,7 +18,7 @@ import {
   type CopilotNativeRequest,
 } from "../../src/upstream/copilot-native";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
-import type { ModelsResponse } from "../../src/services/copilot/get-models";
+import type { ModelsResponse } from "../../src/services/github";
 
 interface CapturedRequest {
   url: string;

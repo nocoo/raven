@@ -19,7 +19,7 @@ import type { RequestContext } from "./context";
 import type { DispatchResult, Strategy } from "./strategy";
 import { computeStreamTimings } from "./stream-runner";
 import { extractErrorDetails, normalizeRequestError, RequestCancelledError } from "../lib/error";
-import { logEmitter } from "../util/log-emitter";
+import { logEmitter } from "../util/logger";
 import { routingLog } from "./routing-log";
 import { logRequestError } from "./request-log";
 

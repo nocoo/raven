@@ -7,8 +7,8 @@ import { ClientInputError } from "../../src/lib/error";
 import { state } from "../../src/lib/state";
 import { handleCompletion } from "../../src/routes/chat-completions/handler";
 import type { CopilotResponsesClient } from "../../src/upstream/copilot-responses";
-import { logEmitter } from "../../src/util/log-emitter";
-import type { LogEvent } from "../../src/util/log-event";
+import { logEmitter } from "../../src/util/logger";
+import type { LogEvent } from "../../src/util/logger";
 import type { ServerSentEvent } from "../../src/util/sse";
 import { installTestRouting, routingHarness } from "../helpers/routing";
 

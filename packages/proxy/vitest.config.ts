@@ -25,8 +25,6 @@ export default defineConfig({
         // baseline.enforcement.allowUntestedFiles so the coverage
         // aggregate doesn't double-count them as regressions.
         "src/index.ts",
-        "src/lib/migration.ts",
-        "src/lib/paths.ts",
         "src/upstream/interface.ts",
       ],
       thresholds: {

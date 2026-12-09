@@ -11,12 +11,11 @@ import {
 } from "../../src/upstream/copilot-responses";
 import { upstreamCharacterisations } from "./__characterisation__/upstream-fixtures";
 import {
+  getSentinelStatus,
   bootstrap as sentinelBootstrap,
   refreshNow,
-  _debugSnapshot,
   type SentinelHandle,
 } from "../../src/lib/token-sentinel";
-import { _resetTokenSignalForTest, tokenSignal } from "../../src/lib/token-signal";
 
 interface CapturedRequest {
   url: string;
@@ -202,7 +201,6 @@ describe("CopilotResponsesClient — 401 retry matrix", () => {
 
   beforeEach(() => {
     spy.mockRestore();
-    _resetTokenSignalForTest();
     state.copilotToken = "stale-jwt";
     state.vsCodeVersion = "1.117.0";
     state.copilotChatVersion = "0.45.1";
@@ -264,7 +262,6 @@ describe("CopilotResponsesClient — 401 retry matrix", () => {
     const client = createDefaultCopilotResponsesClient();
     await client.send({ model: "gpt-5", input: "hi" });
     expect(state.copilotToken).toBe("fresh-jwt");
-    expect(tokenSignal.readScore()).toBe(3);
 
     vi.useRealTimers();
     fetchSpy.mockRestore();
@@ -281,7 +278,6 @@ describe("CopilotResponsesClient — 401 retry matrix", () => {
       "Failed to create responses",
     );
     expect(state.copilotToken).toBe("stale-jwt");
-    expect(tokenSignal.readScore()).toBe(1);
     fetchSpy.mockRestore();
   });
 
@@ -312,7 +308,7 @@ describe("CopilotResponsesClient — 401 retry matrix", () => {
         Promise.resolve(new Response("fail", { status: 500 }))) as unknown as typeof fetch);
     await refreshNow("llm-401");
     firstSpy.mockRestore();
-    expect(_debugSnapshot().cooldownRemaining).toBeGreaterThan(0);
+    expect(getSentinelStatus().cooldownRemainingMs).toBeGreaterThan(0);
 
     const fetchSpy = mockScript({
       responses: [new Response("token expired", { status: 401 })],

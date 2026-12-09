@@ -19,7 +19,7 @@ import type { ImageEndpoint, NativeJsonPayload } from "../protocols/native-json"
 import type { GeminiPayload } from "../protocols/gemini/request";
 import { buildStrategy, type BuildStrategyDeps } from "./strategy-registry";
 import { accountedFetch, resolveRouting } from "./routing";
-import { logEmitter } from "../util/log-emitter";
+import { logEmitter } from "../util/logger";
 
 export type GenerationPayload =
   | AnthropicMessagesPayload
