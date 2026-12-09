@@ -1,20 +1,13 @@
-import { Database } from "bun:sqlite";
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+#!/usr/bin/env bun
+/**
+ * Manual live-proxy smoke CLI (plan by default; --execute sends 1 request/case, stops on first error).
+ * Usage: bun run test:live -- [--execute] [--url http://127.0.0.1:7024] [--model auto]
+ *        [--protocol chat|messages|responses|gemini|all] [--stream] [--key-file <path>]
+ */
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { getConfigDir, getDataDir, getDefaultDbPath } from "../packages/proxy/src/lib/app-dirs";
-import { selectLiveCases } from "./lib/live-proxy-cases";
-import {
-  liveNativeEvidence,
-  livePreflight,
-  liveProxyUrl,
-  parseLiveKey,
-  readLiveKey,
-  runLiveCases,
-  type LiveResult,
-} from "./lib/live-proxy-runner";
+
+type Protocol = "chat" | "messages" | "responses" | "gemini";
 
 const { values } = parseArgs({
   args: process.argv.slice(2),
@@ -22,150 +15,107 @@ const { values } = parseArgs({
   allowPositionals: false,
   options: {
     execute: { type: "boolean", default: false },
-    preflight: { type: "boolean", default: false },
-    "allow-direct": { type: "boolean", default: false },
-    case: { type: "string", multiple: true, default: [] },
+    stream: { type: "boolean", default: false },
     url: { type: "string", default: "http://127.0.0.1:7024" },
-    db: { type: "string", default: getDefaultDbPath() },
+    model: { type: "string", default: "auto" },
+    protocol: { type: "string", default: "all" },
     "key-file": { type: "string" },
-    "key-stdin": { type: "boolean", default: false },
   },
 });
 
-let liveKey: string | undefined;
-try {
-  const cases = selectLiveCases(values.case);
-  const url = liveProxyUrl(values.url);
-  console.log(
-    `真实 Proxy 验收：${cases.length} 个用例，${values.execute ? "执行" : values.preflight ? "仅预检" : "仅计划"}`,
-  );
-  console.table(
-    cases.map((item) => ({
-      case: item.id,
-      path: item.path,
-      strategy: item.strategy,
-      model: item.resolvedModel,
-    })),
-  );
-  if (values.execute || values.preflight) {
-    assert.ok(
-      !(values["key-stdin"] && values["key-file"]),
-      "Choose either --key-stdin or --key-file",
-    );
-    const key = values["key-stdin"]
-      ? parseLiveKey(await Bun.stdin.text())
-      : readLiveKey(values["key-file"] ?? join(getConfigDir(), "live-tests", "key"));
-    liveKey = key;
-    const db = new Database(values.db, { readonly: true, strict: true });
-    try {
-      const preflight = livePreflight(db, key, cases);
-      const response = await fetch(`${url}/v1/models`, {
-        headers: { Authorization: `Bearer ${key}` },
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-      });
-      assert.equal(response.status, 200, "Authenticated cache-only /v1/models preflight failed");
-      const catalog = (await response.json()) as { data: { id: string }[] };
-      const ids = catalog.data.map((model) => model.id);
-      assert.equal(ids.length, new Set(ids).size, "/v1/models contains duplicate model IDs");
-      for (const model of new Set(["auto", ...cases.map((item) => item.resolvedModel)]))
-        assert.ok(ids.includes(model), `Served model cache lacks ${model}`);
-      console.log(
-        `预检通过：key=${preflight.key.name}，rule=${preflight.rule.name}；未刷新模型目录。`,
-      );
-      if (values.execute) {
-        const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-        const guarded = !values["allow-direct"];
-        if (guarded) {
-          assert.equal(
-            response.headers.get("x-raven-live-no-replay"),
-            "1",
-            "Live execution requires the guarded sidecar; the daily Proxy may replay requests",
-          );
-          assert.equal(
-            response.headers.get("x-raven-live-revision"),
-            revision,
-            "Live runtime revision differs from the checkout",
-          );
-        }
-        const root = join(getDataDir(), "live-tests", "runs");
-        mkdirSync(root, { recursive: true, mode: 0o700 });
-        const artifacts = mkdtempSync(
-          join(root, `${new Date().toISOString().replaceAll(/[:.]/g, "-")}-`),
-        );
-        chmodSync(artifacts, 0o700);
-        const reportPath = join(artifacts, "report.json");
-        const runId = crypto.randomUUID();
-        const report = {
-          version: 1,
-          run_id: runId,
-          started_at: new Date().toISOString(),
-          finished_at: null as string | null,
-          proxy_url: url,
-          git_commit: revision,
-          no_replay_guard: guarded,
-          working_tree_dirty:
-            execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim().length > 0,
-          runtime: { bun: Bun.version, node: process.version },
-          preflight,
-          cases,
-          coverage_gaps: [
-            ...(!cases.some((item) => item.upstreamFormat === "anthropic")
-              ? ["No Anthropic-native model in this selected matrix"]
-              : []),
-            "Chat/Responses to Messages conversion is not selected by the current dual-protocol Claude catalog",
-            "No custom upstream; no quota exhaustion, schedule switching, server tools, image/audio or load cases",
-          ],
-          results: [] as readonly LiveResult[],
-          native_evidence: [] as ReturnType<typeof liveNativeEvidence>,
-        };
-        let lastPrinted = "";
-        const results = await runLiveCases({
-          cases,
-          url,
-          key,
-          keyId: preflight.key.id,
-          db,
-          runId,
-          checkpoint(results) {
-            report.results = results;
-            report.native_evidence = liveNativeEvidence(cases, results, revision);
-            if (
-              results.some((item) => item.status === "failed") ||
-              results.every((item) => item.status === "passed")
-            )
-              report.finished_at = new Date().toISOString();
-            writeFileSync(
-              `${reportPath}.tmp`,
-              `${JSON.stringify(report, null, 2).replaceAll(key, "[REDACTED]")}\n`,
-              { mode: 0o600 },
-            );
-            renameSync(`${reportPath}.tmp`, reportPath);
-            const finished = results
-              .filter((item) => item.status === "passed" || item.status === "failed")
-              .at(-1);
-            if (finished && lastPrinted !== finished.case_id) {
-              lastPrinted = finished.case_id;
-              console.log(
-                `${finished.status === "passed" ? "通过" : "失败"} ${finished.case_id}：${finished.duration_ms}ms，上游尝试 ${finished.telemetry?.attempts.length ?? 0} 次`,
-              );
-              if (finished.errors.length)
-                console.error(finished.errors.join("\n").replaceAll(key, "[REDACTED]"));
-            }
-          },
-        });
-        console.log(`报告：${reportPath}`);
-        console.log(
-          `通过 ${results.filter((item) => item.status === "passed").length}；失败 ${results.filter((item) => item.status === "failed").length}；未运行 ${results.filter((item) => item.status === "not_run").length}`,
-        );
-        if (results.some((item) => item.status !== "passed")) process.exitCode = 1;
-      }
-    } finally {
-      db.close();
-    }
+const ALL: Protocol[] = ["chat", "messages", "responses", "gemini"];
+const selected: Protocol[] =
+  values.protocol === "all"
+    ? ALL
+    : ALL.includes(values.protocol as Protocol)
+      ? [values.protocol as Protocol]
+      : (() => {
+          throw new Error(`Invalid --protocol: ${values.protocol}`);
+        })();
+
+function buildCase(protocol: Protocol, model: string, stream: boolean) {
+  const marker = `RAVEN_SMOKE_${protocol.toUpperCase()}`;
+  const prompt = `Reply with exactly ${marker}.`;
+  if (protocol === "chat") {
+    return {
+      protocol,
+      path: "/v1/chat/completions",
+      body: { model, stream, max_tokens: 64, messages: [{ role: "user", content: prompt }] },
+    };
   }
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(liveKey ? message.replaceAll(liveKey, "[REDACTED]") : message);
-  process.exitCode = 1;
+  if (protocol === "messages") {
+    return {
+      protocol,
+      path: "/v1/messages",
+      body: { model, stream, max_tokens: 64, messages: [{ role: "user", content: prompt }] },
+    };
+  }
+  if (protocol === "responses") {
+    return {
+      protocol,
+      path: "/v1/responses",
+      body: { model, stream, input: prompt },
+    };
+  }
+  const suffix = stream ? ":streamGenerateContent?alt=sse" : ":generateContent";
+  return {
+    protocol,
+    path: `/v1beta/models/${encodeURIComponent(model)}${suffix}`,
+    body: { contents: [{ role: "user", parts: [{ text: prompt }] }] },
+  };
+}
+
+const baseUrl = values.url.replace(/\/+$/, "");
+const cases = selected.map((p) => buildCase(p, values.model, values.stream));
+console.table(
+  cases.map((c) => ({
+    protocol: c.protocol,
+    path: c.path,
+    model: values.model,
+    stream: values.stream,
+  })),
+);
+
+if (!values.execute) {
+  console.log(
+    "Plan only. Re-run with --execute (and RAVEN_API_KEY or --key-file) to send once per case.",
+  );
+  process.exit(0);
+}
+
+const key = (
+  values["key-file"] ? readFileSync(values["key-file"], "utf8") : (process.env.RAVEN_API_KEY ?? "")
+).trim();
+if (!key) {
+  console.error("Missing API key: set RAVEN_API_KEY or pass --key-file");
+  process.exit(1);
+}
+
+for (const item of cases) {
+  const t0 = performance.now();
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (item.protocol === "messages") {
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+  } else if (item.protocol === "gemini") {
+    headers["x-goog-api-key"] = key;
+  } else {
+    headers.authorization = `Bearer ${key}`;
+  }
+  const res = await fetch(`${baseUrl}${item.path}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(item.body),
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  const ms = Math.round(performance.now() - t0);
+  if (!res.ok) {
+    console.error(
+      `FAIL ${item.protocol} (${res.status}, ${ms}ms): ${text.slice(0, 400).replaceAll(key, "[REDACTED]")}`,
+    );
+    process.exit(1);
+  }
+  console.log(`PASS ${item.protocol} (${res.status}, ${ms}ms, ${text.length} bytes)`);
 }

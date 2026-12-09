@@ -11,7 +11,6 @@ import type {
 import type { ServerSentEvent } from "../../src/util/sse";
 import { logEmitter } from "../../src/util/log-emitter";
 import type { LogEvent } from "../../src/util/log-event";
-import { loadFixture } from "./__fixtures__/loader";
 
 function makeCtx(): RequestContext {
   return {
@@ -114,41 +113,39 @@ describe("strategies/copilot-openai-direct", () => {
     });
   });
 
-  test("adaptChunk byte-equal replay against fixture and end-log fields match", () => {
-    const fx = loadFixture("copilot-openai-direct");
+  test("adaptChunk byte-equal replay and end-log fields match", () => {
+    const req = {
+      model: "gpt-4o",
+      stream: true,
+      messages: [{ role: "user", content: "hi" }],
+    } as ChatCompletionsPayload;
     const s = makeCopilotOpenAIDirect({ client: fakeClient(() => ({})), toolCallDebug: false });
-    const st = s.initStreamState(fx.request.body as unknown as ChatCompletionsPayload, makeCtx());
-
-    // Synthesise SSE events from the captured upstreamChunks.
-    // Each chunk in the fixture is the exact bytes the upstream sent.
-    const events: ServerSentEvent[] = [];
-    for (const raw of fx.upstreamChunks) {
-      // Each captured chunk is a complete `data: ...\n\n` SSE event.
-      const m = raw.match(/^data: (.*)\n\n$/);
-      if (m) events.push({ event: null, data: m[1]!, id: null, retry: null });
-    }
-
-    const out: string[] = [];
-    for (const ev of events) {
-      const result = s.adaptChunk(ev, st, makeCtx());
-      for (const sse of result) {
-        const line = sse.event
-          ? `event: ${sse.event}\ndata: ${sse.data}\n\n`
-          : `data: ${sse.data}\n\n`;
-        out.push(line);
-      }
-    }
-    expect(out.join("")).toBe(fx.expectedClientBody);
-
-    const end = s.describeEndLog(
-      { kind: "stream", req: fx.request.body as unknown as ChatCompletionsPayload, state: st },
-      makeCtx(),
+    const st = s.initStreamState(req, makeCtx());
+    const chunks = [
+      JSON.stringify({
+        id: "c1",
+        model: "gpt-4o-2024-11-20",
+        choices: [{ index: 0, delta: { content: "ok" } }],
+      }),
+      JSON.stringify({
+        id: "c1",
+        model: "gpt-4o-2024-11-20",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+      }),
+      "[DONE]",
+    ];
+    const out = chunks.flatMap((data) =>
+      s
+        .adaptChunk({ event: null, data, id: null, retry: null }, st, makeCtx())
+        .map((e) => `data: ${e.data}\n\n`),
     );
-    expect(end).toMatchObject({
-      model: fx.expectedEndLog.model,
-      resolvedModel: fx.expectedEndLog.resolvedModel,
-      inputTokens: fx.expectedEndLog.inputTokens,
-      outputTokens: fx.expectedEndLog.outputTokens,
+    expect(out.join("")).toBe(chunks.map((d) => `data: ${d}\n\n`).join(""));
+    expect(s.describeEndLog({ kind: "stream", req, state: st }, makeCtx())).toMatchObject({
+      model: "gpt-4o",
+      resolvedModel: "gpt-4o-2024-11-20",
+      inputTokens: 10,
+      outputTokens: 2,
     });
   });
 

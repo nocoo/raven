@@ -14,9 +14,7 @@
 			"!**/.next",
 			"!**/coverage",
 			"!**/data",
-			"!**/*.min.js",
-			"!**/__golden__",
-			"!**/e2e/refactor/__golden__"
+			"!**/*.min.js"
 		]
 	},
 	"formatter": {

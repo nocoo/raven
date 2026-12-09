@@ -1,7 +1,9 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { getCopilotToken } from "../../src/services/github/get-copilot-token";
+import { getCopilotUsage } from "../../src/services/github/get-copilot-usage";
 import { getDeviceCode } from "../../src/services/github/get-device-code";
 import { getGitHubUser } from "../../src/services/github/get-user";
+import { getVSCodeVersion } from "../../src/services/get-vscode-version";
 import { state } from "../../src/lib/state";
 
 // ---------------------------------------------------------------------------
@@ -29,6 +31,7 @@ afterEach(() => {
   else state.githubToken = null;
   state.copilotApiBaseUrl = savedCopilotApiBaseUrl;
   fetchSpy.mockRestore();
+  vi.useRealTimers();
 });
 
 // ===========================================================================
@@ -137,5 +140,49 @@ describe("getGitHubUser", () => {
     } catch (err) {
       expect((err as Error).message).toBe("Failed to get GitHub user");
     }
+  });
+});
+
+describe("getCopilotUsage", () => {
+  test("returns parsed usage response and throws on non-ok", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ access_type_sku: "pro", copilot_plan: "pro", chat_enabled: true }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+    );
+    expect((await getCopilotUsage()).copilot_plan).toBe("pro");
+
+    fetchSpy.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    await expect(getCopilotUsage()).rejects.toThrow("Failed to get Copilot usage");
+  });
+});
+
+describe("getVSCodeVersion", () => {
+  test("parses pkgver, falls back on mismatch/error, and aborts after 5s", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response("pkgver=1.96.2\n", { status: 200 }));
+    expect(await getVSCodeVersion()).toBe("1.96.2");
+
+    fetchSpy.mockResolvedValueOnce(new Response("no match", { status: 200 }));
+    expect(await getVSCodeVersion()).toBe("1.117.0");
+
+    fetchSpy.mockRejectedValueOnce(new Error("network"));
+    expect(await getVSCodeVersion()).toBe("1.117.0");
+
+    vi.useFakeTimers();
+    let signal: AbortSignal | null | undefined;
+    fetchSpy.mockImplementationOnce((_input: string | URL | Request, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>((_res, rej) => {
+        signal?.addEventListener("abort", () => rej(signal?.reason), { once: true });
+      });
+    });
+    const lookup = getVSCodeVersion();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(signal?.aborted).toBe(true);
+    expect(await lookup).toBe("1.117.0");
   });
 });
