@@ -10,9 +10,8 @@ import {
   getChartColor,
   RESPONSIVE_CONTAINER_PROPS,
 } from "@/lib/chart-config";
-import { keyIdentity, keyLabel, type UsageDimension } from "@/lib/monitor";
+import { keyIdentity, keyLabel, type UsageDimension, usageDistribution } from "@/lib/monitor";
 import type { BreakdownEntry } from "@/lib/types";
-import { usageDistribution } from "@/lib/usage-distribution";
 import { MonitorPanel } from "./monitor-panels";
 import { IdentityHint } from "@/components/identity-hint";
 

@@ -1,8 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { Settings2, Check } from "@nocoo/basalt/icons";
-import { Button } from "@nocoo/basalt";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@nocoo/basalt";
+import { Settings2 } from "@nocoo/basalt/icons";
 
 export interface ColumnDef {
   key: string;
@@ -10,7 +16,6 @@ export interface ColumnDef {
   defaultVisible: boolean;
 }
 
-/** All available columns for the request table. */
 export const ALL_COLUMNS: ColumnDef[] = [
   { key: "timestamp", label: "Time", defaultVisible: true },
   { key: "model", label: "Model", defaultVisible: true },
@@ -22,7 +27,6 @@ export const ALL_COLUMNS: ColumnDef[] = [
   { key: "tokens", label: "Tokens", defaultVisible: true },
   { key: "stream", label: "Stream", defaultVisible: false },
   { key: "path", label: "Path", defaultVisible: false },
-  // Extended columns (hidden by default)
   { key: "client_format", label: "Format", defaultVisible: false },
   { key: "strategy", label: "Strategy", defaultVisible: false },
   { key: "upstream", label: "Upstream", defaultVisible: false },
@@ -41,54 +45,37 @@ export function getDefaultVisibleColumns(): Set<string> {
   return new Set(ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key));
 }
 
-interface ColumnConfigProps {
+export function ColumnConfig({
+  visibleColumns,
+  onToggle,
+}: {
   visibleColumns: Set<string>;
   onToggle: (key: string) => void;
-}
-
-export function ColumnConfig({ visibleColumns, onToggle }: ColumnConfigProps) {
-  const [open, setOpen] = useState(false);
-
+}) {
   return (
-    <div className="relative">
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(!open)}
-        aria-label="Configure columns"
-        aria-expanded={open}
-      >
-        <Settings2 className="size-3.5 mr-1.5" />
-        Columns
-      </Button>
-
-      {open && (
-        <>
-          {/* Backdrop */}
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
-          {/* Dropdown */}
-          <div className="absolute right-0 top-full mt-1 z-50 w-56 rounded-md border bg-basalt-popover p-1 shadow-md">
-            <div className="px-2 py-1.5 text-xs font-medium text-basalt-muted-foreground">
-              Toggle columns
-            </div>
-            {ALL_COLUMNS.map((col) => (
-              <button
-                type="button"
-                key={col.key}
-                onClick={() => onToggle(col.key)}
-                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs hover:bg-basalt-accent transition-colors"
-                role="menuitemcheckbox"
-                aria-checked={visibleColumns.has(col.key)}
-              >
-                <span className="size-3.5 flex items-center justify-center">
-                  {visibleColumns.has(col.key) && <Check className="size-3" />}
-                </span>
-                {col.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" aria-label="Configure columns">
+          <Settings2 className="size-3.5 mr-1.5" />
+          Columns
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel className="text-xs">Toggle columns</DropdownMenuLabel>
+        {ALL_COLUMNS.map((col) => (
+          <DropdownMenuCheckboxItem
+            key={col.key}
+            checked={visibleColumns.has(col.key)}
+            onSelect={(e) => {
+              e.preventDefault();
+              onToggle(col.key);
+            }}
+            className="text-xs"
+          >
+            {col.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

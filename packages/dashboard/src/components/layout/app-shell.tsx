@@ -3,22 +3,17 @@
 import { ContentIsland, SidebarDrawer } from "@nocoo/basalt";
 import { AppHeader, AppHeaderMenuButton } from "@nocoo/basalt/components/app-header";
 import { AppMain, AppSkipLink, AppShell as Shell } from "@nocoo/basalt/components/app-shell";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useAppPathname } from "@/lib/app-navigation";
 import { LogsDock } from "@/components/logs/logs-dock";
 import { SetupWizard } from "@/components/setup-wizard";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { HeaderActions } from "./header-actions";
-import { MobileNavProvider, useMobileNav } from "./mobile-nav-context";
 import { NAV_GROUPS, PersistedSidebarProvider, Sidebar } from "./sidebar";
 
-interface AppShellProps {
-  children: React.ReactNode;
-}
-
-function AppShellInner({ children }: AppShellProps) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const isMobile = useIsMobile();
-  const { mobileOpen, setMobileOpen } = useMobileNav();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = useAppPathname();
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawerId = useId();
@@ -34,7 +29,7 @@ function AppShellInner({ children }: AppShellProps) {
   useEffect(() => {
     void pathname;
     setMobileOpen(false);
-  }, [pathname, setMobileOpen]);
+  }, [pathname]);
 
   if (pathname === "/login") return children;
 
@@ -97,13 +92,5 @@ function AppShellInner({ children }: AppShellProps) {
         </div>
       </AppMain>
     </Shell>
-  );
-}
-
-export function AppShell({ children }: AppShellProps) {
-  return (
-    <MobileNavProvider>
-      <AppShellInner>{children}</AppShellInner>
-    </MobileNavProvider>
   );
 }

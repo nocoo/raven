@@ -2,10 +2,6 @@ import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import { isAuthEnabled } from "@/lib/auth-mode";
 
-// ---------------------------------------------------------------------------
-// Local mode — no authentication required
-// ---------------------------------------------------------------------------
-
 if (!isAuthEnabled) {
   console.info(
     "[auth] Local mode — authentication disabled. " +
@@ -13,22 +9,12 @@ if (!isAuthEnabled) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Local mode stubs
-// ---------------------------------------------------------------------------
-
-// localAuth: compatible with NextAuth middleware wrapper signature.
-// Accepts a handler function, returns a function that calls it with
-// the original request object + auth: null.
 // biome-ignore lint/suspicious/noExplicitAny: NextAuth middleware wrapper signature is untyped
 function localAuth(handler: (req: any) => any) {
   // biome-ignore lint/suspicious/noExplicitAny: NextAuth passes an untyped request object
   return (req: any) => handler(Object.assign(Object.create(req), { auth: null }));
 }
 
-// Session endpoint: NextAuth's fetchData() returns res.json() directly.
-// SessionProvider sets status = session ? "authenticated" : "unauthenticated".
-// Returning JSON null ensures session is falsy → status = "unauthenticated".
 const LOCAL_SESSION_RESPONSE = new Response("null", {
   status: 200,
   headers: { "Content-Type": "application/json" },
@@ -38,10 +24,6 @@ const localHandlers = {
   GET: () => LOCAL_SESSION_RESPONSE.clone(),
   POST: () => LOCAL_SESSION_RESPONSE.clone(),
 };
-
-// ---------------------------------------------------------------------------
-// Auth mode — Google OAuth
-// ---------------------------------------------------------------------------
 
 function createGoogleAuth() {
   const allowedEmails = (process.env.ALLOWED_EMAILS ?? "")
@@ -56,11 +38,15 @@ function createGoogleAuth() {
     );
   }
 
-  // For reverse proxy environments with HTTPS, we need secure cookies
-  const useSecureCookies =
+  const secure =
     process.env.NODE_ENV === "production" ||
     process.env.NEXTAUTH_URL?.startsWith("https://") ||
     process.env.USE_SECURE_COOKIES === "true";
+
+  const cookie = (name: string, prefix: "__Secure-" | "__Host-" = "__Secure-") => ({
+    name: secure ? `${prefix}${name}` : name,
+    options: { httpOnly: true, sameSite: "lax" as const, path: "/", secure },
+  });
 
   return NextAuth({
     trustHost: true,
@@ -70,72 +56,23 @@ function createGoogleAuth() {
         clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
       }),
     ],
-    pages: {
-      signIn: "/login",
-      error: "/login",
-    },
+    pages: { signIn: "/login", error: "/login" },
     cookies: {
-      pkceCodeVerifier: {
-        name: useSecureCookies ? "__Secure-authjs.pkce.code_verifier" : "authjs.pkce.code_verifier",
-        options: {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          secure: useSecureCookies,
-        },
-      },
-      state: {
-        name: useSecureCookies ? "__Secure-authjs.state" : "authjs.state",
-        options: {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          secure: useSecureCookies,
-        },
-      },
-      callbackUrl: {
-        name: useSecureCookies ? "__Secure-authjs.callback-url" : "authjs.callback-url",
-        options: {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          secure: useSecureCookies,
-        },
-      },
-      sessionToken: {
-        name: useSecureCookies ? "__Secure-authjs.session-token" : "authjs.session-token",
-        options: {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          secure: useSecureCookies,
-        },
-      },
-      csrfToken: {
-        name: useSecureCookies ? "__Host-authjs.csrf-token" : "authjs.csrf-token",
-        options: {
-          httpOnly: true,
-          sameSite: "lax",
-          path: "/",
-          secure: useSecureCookies,
-        },
-      },
+      pkceCodeVerifier: cookie("authjs.pkce.code_verifier"),
+      state: cookie("authjs.state"),
+      callbackUrl: cookie("authjs.callback-url"),
+      sessionToken: cookie("authjs.session-token"),
+      csrfToken: cookie("authjs.csrf-token", "__Host-"),
     },
     callbacks: {
       async signIn({ user }) {
         const email = user.email?.toLowerCase();
         if (!email) return false;
-        // If no allowlist is configured, permit any authenticated Google account
-        if (allowedEmails.length === 0) return true;
-        return allowedEmails.includes(email);
+        return allowedEmails.length === 0 || allowedEmails.includes(email);
       },
     },
   });
 }
-
-// ---------------------------------------------------------------------------
-// Conditional init — always export the same 4 symbols
-// ---------------------------------------------------------------------------
 
 const authExports = isAuthEnabled
   ? createGoogleAuth()

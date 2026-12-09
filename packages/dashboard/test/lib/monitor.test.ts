@@ -17,6 +17,7 @@ import {
   requestProtocolRoute,
   tokenSeries,
   trafficSeries,
+  usageDistribution,
 } from "@/lib/monitor";
 import {
   filterLabel,
@@ -24,7 +25,7 @@ import {
   filtersToSearchParams,
   searchParamsToFilters,
 } from "@/lib/analytics-filters";
-import { bucket, request } from "../helpers/monitor-fixtures";
+import { bucket, entry, request } from "../helpers/monitor-fixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -397,5 +398,28 @@ describe("monitor timelines", () => {
     expect(formatMonitorTime(timestamp)).toBe(expected);
     expect(formatAxisTime(timestamp, 3_600_000)).toBe(expected.slice(11));
     expect(formatAxisTime(timestamp, 7 * 86_400_000)).toBe(expected.slice(5, 10));
+  });
+
+  it("computes usageDistribution with top-5 slices and remainder", () => {
+    const entries = [50, 40, 30, 20, 10, 5].map((count, index) => entry(`key-${index}`, { count }));
+    expect(usageDistribution(entries, 200)).toEqual({
+      total: 200,
+      slices: [
+        { key: "key-0", count: 50 },
+        { key: "key-1", count: 40 },
+        { key: "key-2", count: 30 },
+        { key: "key-3", count: 20 },
+        { key: "key-4", count: 10 },
+        { key: null, count: 50 },
+      ],
+    });
+    expect(usageDistribution([entry("A", { count: 3 }), entry("B", { count: 2 })], null)).toEqual({
+      total: 5,
+      slices: [
+        { key: "A", count: 3 },
+        { key: "B", count: 2 },
+      ],
+    });
+    expect(usageDistribution([], 12)).toEqual({ total: 12, slices: [{ key: null, count: 12 }] });
   });
 });

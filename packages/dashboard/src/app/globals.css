@@ -145,28 +145,6 @@ button[role="combobox"][aria-controls^="radix-"] > svg {
   }
 }
 
-@utility stagger-1 {
-  animation-delay: 0ms;
-}
-@utility stagger-2 {
-  animation-delay: 60ms;
-}
-@utility stagger-3 {
-  animation-delay: 120ms;
-}
-@utility stagger-4 {
-  animation-delay: 180ms;
-}
-@utility stagger-5 {
-  animation-delay: 240ms;
-}
-@utility stagger-6 {
-  animation-delay: 300ms;
-}
-@utility stagger-7 {
-  animation-delay: 360ms;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

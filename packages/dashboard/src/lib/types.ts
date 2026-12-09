@@ -1,68 +1,18 @@
-/**
- * TypeScript interfaces for proxy API responses.
- * These mirror the types in packages/proxy/src/db/requests.ts
- */
+import type { RetentionDays } from "../../../proxy/src/core/history-retention";
 
-export interface OverviewStats {
-  total_requests: number;
-  total_tokens: number;
-  error_count: number;
-  avg_latency_ms: number;
-}
-
-export interface TimeseriesBucket {
-  bucket: number; // unix ms start of bucket
-  count: number;
-  total_tokens: number;
-  avg_latency_ms: number;
-}
-
-export interface ModelStats {
-  model: string;
-  count: number;
-  total_tokens: number;
-  avg_latency_ms: number;
-}
-
-export interface RequestRecord {
-  client_ip?: string | null;
-  peer_ip?: string | null;
-  ip_source?: string | null;
-  id: string;
-  timestamp: number;
-  path: string;
-  client_format: string;
-  model: string;
-  resolved_model: string | null;
-  stream: number;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cache_read_tokens: number | null;
-  cache_write_tokens: number | null;
-  latency_ms: number;
-  ttft_ms: number | null;
-  status: string;
-  status_code: number;
-  upstream_status: number | null;
-  error_message: string | null;
-  account_name: string;
-  session_id: string;
-  client_name: string;
-  client_version: string | null;
-}
-
-export interface PaginatedRequests {
-  data: RequestRecord[];
-  next_cursor?: string;
-  has_more: boolean;
-  total?: number;
-}
-
-// ---------------------------------------------------------------------------
-// Enhanced analytics types (matching proxy /stats/* endpoints)
-// ---------------------------------------------------------------------------
-
-export type ProtocolMode = "native" | "translated" | "unknown";
+export type {
+  ApiKeyCreated,
+  ApiKeyPublic,
+  BreakdownEntry,
+  GroupedTimeseriesResult as GroupedTimeseries,
+  PercentilesResult as Percentiles,
+  ProtocolMode,
+  RequestRecord,
+  RequestRoutingDetails as RequestRouting,
+  RequestRow as ExtendedRequestRecord,
+  SummaryResult as SummaryStats,
+  TimeseriesBucket as ExtendedTimeseriesBucket,
+} from "../../../proxy/src/core/api-types";
 
 export interface ProtocolCounts {
   native_count: number;
@@ -70,109 +20,12 @@ export interface ProtocolCounts {
   unknown_count: number;
 }
 
-export interface SummaryStats extends ProtocolCounts {
-  total_requests: number;
-  total_tokens: number;
-  total_input_tokens: number;
-  total_output_tokens: number;
-  total_cache_read_tokens: number;
-  total_cache_write_tokens: number;
-  total_observed_input_tokens: number;
-  error_count: number;
-  error_rate: number;
-  avg_latency_ms: number;
-  avg_ttft_ms: number | null;
-  avg_processing_ms: number | null;
-  stream_count: number;
-  sync_count: number;
+export interface PaginatedRequests {
+  data: import("../../../proxy/src/core/api-types").RequestRecord[];
+  next_cursor?: string;
+  has_more: boolean;
+  total?: number;
 }
-
-export interface GroupedTimeseries {
-  keys: string[];
-  points: Array<{ bucket: number } & Record<string, number>>;
-}
-
-export interface ExtendedTimeseriesBucket {
-  bucket: number;
-  count: number;
-  success_count: number;
-  error_count: number;
-  stream_count: number;
-  sync_count: number;
-  total_tokens: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  observed_input_tokens: number;
-  avg_latency_ms: number;
-  p95_latency_ms: number;
-  p99_latency_ms: number;
-  avg_ttft_ms: number | null;
-  p95_ttft_ms: number | null;
-  avg_processing_ms: number | null;
-  status_codes: Record<string, number>;
-}
-
-export interface BreakdownEntry extends ProtocolCounts {
-  key: string;
-  count: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  observed_input_tokens: number;
-  total_tokens: number;
-  avg_latency_ms: number;
-  p95_latency_ms: number;
-  avg_ttft_ms: number | null;
-  error_count: number;
-  error_rate: number;
-  first_seen: number;
-  last_seen: number;
-  // Session breakdown extras
-  client_name?: string;
-  account_name?: string;
-  client_version?: string | null;
-}
-
-export interface Percentiles {
-  p50: number;
-  p75: number;
-  p90: number;
-  p95: number;
-  p99: number;
-  min: number;
-  max: number;
-  count: number;
-}
-
-// ---------------------------------------------------------------------------
-// Extended RequestRecord (with new fields from analytics enhancement)
-// ---------------------------------------------------------------------------
-
-export type RequestRouting = import("../../../proxy/src/core/api-types").RequestRoutingDetails;
-
-export interface ExtendedRequestRecord extends RequestRecord {
-  routing?: RequestRouting;
-  api_key_id: string;
-  key_id: string;
-  protocol_mode: ProtocolMode;
-  server_tools_used: number;
-  processing_ms: number | null;
-  strategy: string;
-  upstream: string;
-  upstream_format: string;
-  translated_model: string;
-  copilot_model: string;
-  routing_path: string;
-  stop_reason: string;
-  tool_call_count: number;
-}
-
-// ---------------------------------------------------------------------------
-// Copilot API types (from api.githubcopilot.com/models)
-// ---------------------------------------------------------------------------
 
 export interface CopilotModelCapabilities {
   family?: string;
@@ -185,11 +38,6 @@ export interface CopilotModelCapabilities {
   };
 }
 
-export interface CopilotModelPolicy {
-  type: string;
-  terms?: string;
-}
-
 export interface CopilotModel {
   id: string;
   name?: string;
@@ -199,7 +47,7 @@ export interface CopilotModel {
   preview_state?: string;
   supported_endpoints?: string[];
   capabilities?: CopilotModelCapabilities;
-  policy?: CopilotModelPolicy;
+  policy?: { type: string; terms?: string };
   vendor?: string;
 }
 
@@ -207,10 +55,6 @@ export interface CopilotModelList {
   object: string;
   data: CopilotModel[];
 }
-
-// ---------------------------------------------------------------------------
-// Copilot user/subscription info (from api.github.com/copilot_internal/user)
-// ---------------------------------------------------------------------------
 
 export interface CopilotQuotaSnapshot {
   quota_id: string;
@@ -224,19 +68,6 @@ export interface CopilotQuotaSnapshot {
   timestamp_utc?: string;
 }
 
-export interface CopilotEndpoints {
-  api?: string;
-  proxy?: string;
-  telemetry?: string;
-  "origin-tracker"?: string;
-  [key: string]: string | undefined;
-}
-
-export interface CopilotOrganization {
-  login: string;
-  name?: string;
-}
-
 export interface CopilotUser {
   login?: string;
   copilot_plan?: string;
@@ -248,36 +79,14 @@ export interface CopilotUser {
   can_signup_for_limited?: boolean;
   assigned_date?: string;
   organization_login_list?: string[];
-  organization_list?: CopilotOrganization[];
-  endpoints?: CopilotEndpoints;
+  organization_list?: Array<{ login: string; name?: string }>;
+  endpoints?: Record<string, string | undefined>;
   quota_snapshots?: Record<string, CopilotQuotaSnapshot>;
   quota_reset_date?: string;
   quota_reset_date_utc?: string;
   analytics_tracking_id?: string;
   [key: string]: unknown;
 }
-
-// ---------------------------------------------------------------------------
-// API Key types
-// ---------------------------------------------------------------------------
-
-export interface ApiKeyPublic {
-  id: string;
-  name: string;
-  key_prefix: string;
-  rule_id: string;
-  created_at: number;
-  last_used_at: number | null;
-  revoked_at: number | null;
-}
-
-export interface ApiKeyCreated extends ApiKeyPublic {
-  key: string;
-}
-
-// ---------------------------------------------------------------------------
-// Connection info types
-// ---------------------------------------------------------------------------
 
 export interface ModelInfo {
   id: string;
@@ -294,12 +103,8 @@ export interface ConnectionInfo {
     embeddings: string;
   };
   models: string[];
-  model_list?: ModelInfo[]; // new: with owned_by for grouping
+  model_list?: ModelInfo[];
 }
-
-// ---------------------------------------------------------------------------
-// Settings types
-// ---------------------------------------------------------------------------
 
 export interface SettingInfo {
   effective: string;
@@ -329,7 +134,7 @@ export interface CorsInfo {
 }
 
 export interface SettingsData {
-  history_retention_days: import("../../../proxy/src/core/history-retention").RetentionDays;
+  history_retention_days: RetentionDays;
   vscode_version: SettingInfo;
   copilot_chat_version: SettingInfo;
   optimizations: Record<string, OptimizationInfo>;
@@ -339,36 +144,13 @@ export interface SettingsData {
   cors: CorsInfo;
 }
 
-// ---------------------------------------------------------------------------
-// Provider types
-// ---------------------------------------------------------------------------
-
-export type { ProviderPublic, CreateProviderInput, UpdateProviderInput } from "./routing-types";
-
-// ---------------------------------------------------------------------------
-// SentinelStatus — token-refresh observability (see docs/23-token-sentinel.md)
-// ---------------------------------------------------------------------------
+export type { CreateProviderInput, ProviderPublic, UpdateProviderInput } from "./routing-types";
 
 export interface SentinelReasonBuckets {
   llm401: number;
   sentinel401: number;
   scheduled: number;
   manual: number;
-}
-
-export interface SentinelCounters {
-  refreshRequested: SentinelReasonBuckets;
-  refreshShortCircuit: number;
-  refreshBlockedByCooldown: number;
-  refreshBlockedByMinInterval: number;
-  refreshUpstreamCalls: number;
-  refreshSucceededTokenUpdated: number;
-  refreshSucceededTokenSame: number;
-  refreshFailed: number;
-  refreshDiscardedStale: number;
-  llm401TokenExpired: number;
-  llm401Other: number;
-  cacheModels401: number;
 }
 
 export interface SentinelStatus {
@@ -380,5 +162,18 @@ export interface SentinelStatus {
   lastSuccessAt: number;
   hasInflight: boolean;
   pendingTimer: boolean;
-  counters: SentinelCounters;
+  counters: {
+    refreshRequested: SentinelReasonBuckets;
+    refreshShortCircuit: number;
+    refreshBlockedByCooldown: number;
+    refreshBlockedByMinInterval: number;
+    refreshUpstreamCalls: number;
+    refreshSucceededTokenUpdated: number;
+    refreshSucceededTokenSame: number;
+    refreshFailed: number;
+    refreshDiscardedStale: number;
+    llm401TokenExpired: number;
+    llm401Other: number;
+    cacheModels401: number;
+  };
 }

@@ -3,7 +3,7 @@
 import { LinkProvider, ThemeProvider, Toaster, TooltipProvider } from "@nocoo/basalt";
 import Link from "next/link";
 import type { AnchorHTMLAttributes, ComponentPropsWithoutRef, ReactNode } from "react";
-import { AuthProvider } from "@/components/auth-provider";
+import { SessionProvider } from "next-auth/react";
 import { LogDockProvider } from "@/components/logs/log-dock-context";
 
 type AppLinkProps = Omit<ComponentPropsWithoutRef<typeof Link>, "href"> & {
@@ -30,12 +30,12 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <ThemeProvider>
       <LinkProvider render={AppLink}>
         <TooltipProvider>
-          <AuthProvider>
+          <SessionProvider>
             <LogDockProvider>
               <Toaster />
               {children}
             </LogDockProvider>
-          </AuthProvider>
+          </SessionProvider>
         </TooltipProvider>
       </LinkProvider>
     </ThemeProvider>
