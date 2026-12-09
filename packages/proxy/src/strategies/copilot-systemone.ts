@@ -1,7 +1,7 @@
 import type { SSEMessage } from "hono/streaming";
 import type { Strategy } from "../core/strategy";
 import { normalizeUsage } from "../core/usage";
-import { isRecord, type SystemonePayload } from "../protocols/systemone";
+import { isRecord, type SystemonePayload } from "../protocols/native-json";
 import type { CopilotSystemoneClient, SystemoneResult } from "../upstream/copilot-systemone";
 
 export function makeCopilotSystemone(deps: {

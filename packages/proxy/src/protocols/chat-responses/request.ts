@@ -1,42 +1,75 @@
 import { ClientInputError } from "../../lib/error";
+import type { ChatCompletionsPayload, Message } from "../../upstream/copilot-openai";
 import type { ResponsesPayload } from "../../upstream/copilot-responses";
-import { sanitizeCopilotResponsesSampling } from "../responses/sampling";
-import type { ChatViaResponsesClientReq } from "./types";
+import { sanitizeCopilotResponsesSampling } from "../responses/copilot-compat";
+import { isRecord } from "../shared";
 
-/** Only fields present on official Responses create schema. */
+export interface ChatViaResponsesClientReq {
+  model: string;
+  messages: Message[];
+  stream?: boolean | null;
+  stream_options?: { include_usage?: boolean } | null;
+  max_tokens?: number | null;
+  max_completion_tokens?: number | null;
+  n?: number | null;
+  stop?: string | string[] | null;
+  temperature?: number | null;
+  top_p?: number | null;
+  user?: string | null;
+  tools?: Array<{
+    type: "function";
+    function: {
+      name: string;
+      description?: string | null;
+      parameters?: Record<string, unknown>;
+      strict?: boolean;
+    };
+  }> | null;
+  tool_choice?: ChatCompletionsPayload["tool_choice"];
+  response_format?:
+    | { type: "text" }
+    | { type: "json_object" }
+    | { type: "json_schema"; json_schema: Record<string, unknown> }
+    | null;
+  reasoning_effort?: ChatCompletionsPayload["reasoning_effort"];
+  [key: string]: unknown;
+}
+
+export interface ChatViaResponsesUpReq {
+  originalChat: ChatViaResponsesClientReq;
+  includeUsage: boolean;
+  responsesPayload: ResponsesPayload;
+}
+
+export type ChatFinishReason = "stop" | "length" | "tool_calls" | "content_filter";
+
 const PASSTHROUGH_KEYS = ["temperature", "top_p", "user"] as const;
 
-/** Local rejects — must be called from strategy.dispatch (Runner try). */
 export function assertChatViaResponsesSupported(chat: ChatViaResponsesClientReq): void {
-  if (chat.n != null && chat.n !== 1) {
+  if (chat.n != null && chat.n !== 1)
     throw new ClientInputError(
       `n=${chat.n} is not supported on chat-via-responses shim; only n=1 is allowed`,
     );
-  }
-  if (chat.stop != null) {
-    const empty =
+  if (
+    chat.stop != null &&
+    !(
       (typeof chat.stop === "string" && chat.stop.length === 0) ||
-      (Array.isArray(chat.stop) && chat.stop.length === 0);
-    if (!empty) {
-      throw new ClientInputError("stop is not supported on chat-via-responses shim");
-    }
+      (Array.isArray(chat.stop) && chat.stop.length === 0)
+    )
+  ) {
+    throw new ClientInputError("stop is not supported on chat-via-responses shim");
   }
 }
 
 export function chatRequestToResponses(chat: ChatViaResponsesClientReq): ResponsesPayload {
   const maxOut = chat.max_completion_tokens ?? chat.max_tokens ?? undefined;
-
   const payload: ResponsesPayload = {
     model: chat.model,
     input: messagesToInput(chat.messages),
     stream: !!chat.stream,
   };
-
-  if (maxOut != null) {
-    payload.max_output_tokens = maxOut;
-  }
-
-  if (chat.tools && chat.tools.length > 0) {
+  if (maxOut != null) payload.max_output_tokens = maxOut;
+  if (chat.tools?.length) {
     payload.tools = chat.tools.map((t) => ({
       type: "function" as const,
       name: t.function.name,
@@ -45,52 +78,28 @@ export function chatRequestToResponses(chat: ChatViaResponsesClientReq): Respons
       strict: t.function.strict ?? false,
     }));
   }
-
   if (chat.tool_choice != null) {
-    payload.tool_choice = mapToolChoice(chat.tool_choice);
+    const tc = chat.tool_choice;
+    payload.tool_choice =
+      isRecord(tc) && tc.type === "function" && isRecord(tc.function) && tc.function.name
+        ? { type: "function", name: tc.function.name }
+        : tc;
   }
-
   if (chat.response_format != null) {
-    payload.text = mapResponseFormat(chat.response_format);
+    const rf = chat.response_format;
+    payload.text =
+      rf.type === "json_schema"
+        ? { format: { type: "json_schema", ...(("json_schema" in rf && rf.json_schema) || {}) } }
+        : { format: { type: rf.type } };
   }
-
-  if (chat.reasoning_effort != null) {
-    payload.reasoning = { effort: chat.reasoning_effort };
-  }
-
+  if (chat.reasoning_effort != null) payload.reasoning = { effort: chat.reasoning_effort };
   for (const k of PASSTHROUGH_KEYS) {
-    const v = chat[k];
-    if (v !== undefined && v !== null) {
-      payload[k] = v;
-    }
+    if (chat[k] != null) payload[k] = chat[k];
   }
-
   return sanitizeCopilotResponsesSampling(payload);
 }
 
-function mapToolChoice(tc: NonNullable<ChatViaResponsesClientReq["tool_choice"]>): unknown {
-  if (typeof tc === "string") return tc;
-  if (typeof tc === "object" && tc !== null && tc.type === "function" && tc.function?.name) {
-    return { type: "function", name: tc.function.name };
-  }
-  return tc;
-}
-
-function mapResponseFormat(rf: NonNullable<ChatViaResponsesClientReq["response_format"]>): {
-  format: Record<string, unknown>;
-} {
-  if (rf.type === "json_schema") {
-    return {
-      format: {
-        type: "json_schema",
-        ...(("json_schema" in rf && rf.json_schema) || {}),
-      },
-    };
-  }
-  return { format: { type: rf.type } };
-}
-
-function messagesToInput(messages: ChatViaResponsesClientReq["messages"]): unknown[] {
+function messagesToInput(messages: Message[]): unknown[] {
   const input: unknown[] = [];
   for (const msg of messages) {
     if (msg.role === "tool") {
@@ -99,36 +108,20 @@ function messagesToInput(messages: ChatViaResponsesClientReq["messages"]): unkno
         call_id: msg.tool_call_id ?? "",
         output: contentToString(msg.content),
       });
-      continue;
-    }
-
-    if (msg.role === "assistant") {
-      // EasyInputMessage content parts use input_text (not output_text), even for
-      // prior assistant turns fed back as input. See OpenAI migrate-to-responses.
-      if (msg.content != null && msg.content !== "") {
+    } else if (msg.role === "assistant") {
+      if (msg.content != null && msg.content !== "")
+        input.push({ role: "assistant", content: contentToInputParts(msg.content) });
+      for (const tc of msg.tool_calls ?? []) {
         input.push({
-          role: "assistant",
-          content: contentToInputParts(msg.content, "input_text"),
+          type: "function_call",
+          call_id: tc.id,
+          name: tc.function.name,
+          arguments: tc.function.arguments,
         });
       }
-      if (msg.tool_calls) {
-        for (const tc of msg.tool_calls) {
-          input.push({
-            type: "function_call",
-            call_id: tc.id,
-            name: tc.function.name,
-            arguments: tc.function.arguments,
-          });
-        }
-      }
-      continue;
+    } else {
+      input.push({ role: msg.role, content: contentToInputParts(msg.content) });
     }
-
-    // system | developer | user
-    input.push({
-      role: msg.role,
-      content: contentToInputParts(msg.content, "input_text"),
-    });
   }
   return input;
 }
@@ -137,44 +130,31 @@ function contentToString(content: unknown): string {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return String(content);
-  return content
-    .map((p) =>
-      typeof p === "object" && p && "text" in p ? String((p as { text?: unknown }).text ?? "") : "",
-    )
-    .join("");
+  return content.map((p) => (isRecord(p) && "text" in p ? String(p.text ?? "") : "")).join("");
 }
 
-function contentToInputParts(content: unknown, textType: "input_text" | "output_text"): unknown {
+function contentToInputParts(content: unknown): unknown {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return String(content);
-
   const parts: unknown[] = [];
   for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const p = part as {
-      type?: string;
-      text?: string;
-      image_url?: { url?: string } | string;
-    };
-    if (p.type === "text" || p.text != null) {
-      parts.push({ type: textType, text: p.text ?? "" });
-    } else if (p.type === "image_url") {
-      const url = typeof p.image_url === "string" ? p.image_url : p.image_url?.url;
-      if (url) {
-        parts.push({ type: "input_image", image_url: url });
-      }
+    if (!isRecord(part)) continue;
+    if (part.type === "text" || part.text != null) {
+      parts.push({ type: "input_text", text: typeof part.text === "string" ? part.text : "" });
+    } else if (part.type === "image_url") {
+      const url =
+        typeof part.image_url === "string"
+          ? part.image_url
+          : isRecord(part.image_url) && typeof part.image_url.url === "string"
+            ? part.image_url.url
+            : undefined;
+      if (url) parts.push({ type: "input_image", image_url: url });
     }
   }
   if (parts.length === 0) return "";
-  if (
-    parts.length === 1 &&
-    typeof content[0] === "object" &&
-    content[0] !== null &&
-    (content[0] as { type?: string }).type === "text"
-  ) {
-    const only = parts[0] as { text?: string };
-    return only.text ?? "";
+  if (parts.length === 1 && isRecord(content[0]) && content[0].type === "text") {
+    return (parts[0] as { text?: string }).text ?? "";
   }
   return parts;
 }

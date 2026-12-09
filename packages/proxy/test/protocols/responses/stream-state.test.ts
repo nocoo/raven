@@ -4,7 +4,7 @@ import {
   extractResolvedModel,
   extractUsage,
   isTerminalResponseEvent,
-} from "../../../src/protocols/responses/stream-state";
+} from "../../../src/protocols/responses/copilot-compat";
 
 describe("isTerminalResponseEvent", () => {
   test("recognises terminal events", () => {

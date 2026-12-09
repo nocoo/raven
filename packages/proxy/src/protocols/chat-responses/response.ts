@@ -1,6 +1,6 @@
-import type { ChatCompletionResponse } from "../../upstream/copilot-openai";
-import { isResponsesFailure, responsesFailureMessage } from "./errors";
-import { mapResponsesFinishReason } from "./finish-reason";
+import type { ChatCompletionResponse, ToolCall } from "../../upstream/copilot-openai";
+import { isRecord } from "../shared";
+import type { ChatFinishReason } from "./request";
 
 export class ResponsesProtocolError extends Error {
   constructor(message: string) {
@@ -9,46 +9,63 @@ export class ResponsesProtocolError extends Error {
   }
 }
 
+export function isResponsesFailure(body: unknown): boolean {
+  if (!isRecord(body)) return false;
+  return body.status === "failed" || body.error != null;
+}
+
+export function responsesFailureMessage(body: unknown): string {
+  if (!isRecord(body)) return "Responses upstream failed";
+  if (isRecord(body.error) && typeof body.error.message === "string" && body.error.message)
+    return body.error.message;
+  if (typeof body.error === "string" && body.error) return body.error;
+  return `Responses upstream failed (status=${String(body.status ?? "unknown")})`;
+}
+
+export function mapIncompleteReason(reason: unknown): ChatFinishReason | null {
+  const s = typeof reason === "string" ? reason.toLowerCase() : "";
+  if (s.includes("max_output") || s.includes("max_token") || s === "length") return "length";
+  if (s.includes("content_filter")) return "content_filter";
+  return null;
+}
+
+export function mapResponsesFinishReason(body: {
+  status?: unknown;
+  incomplete_details?: { reason?: unknown } | null;
+  output?: unknown;
+}): ChatFinishReason {
+  if (
+    Array.isArray(body.output) &&
+    body.output.some((item) => isRecord(item) && item.type === "function_call")
+  )
+    return "tool_calls";
+  if (body.status === "incomplete")
+    return mapIncompleteReason(body.incomplete_details?.reason) ?? "stop";
+  return "stop";
+}
+
 export function responsesJsonToChatCompletion(
   body: unknown,
   fallbackModel: string,
 ): ChatCompletionResponse {
-  if (isResponsesFailure(body)) {
-    throw new ResponsesProtocolError(responsesFailureMessage(body));
-  }
-
-  const b = (body && typeof body === "object" ? body : {}) as {
-    id?: unknown;
-    model?: unknown;
-    created_at?: unknown;
-    output?: unknown;
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      total_tokens?: number;
-    } | null;
-    status?: unknown;
-    incomplete_details?: { reason?: unknown } | null;
-  };
-
-  const model = typeof b.model === "string" && b.model.length > 0 ? b.model : fallbackModel;
-  const id = typeof b.id === "string" && b.id.length > 0 ? b.id : `resp_unknown`;
+  if (isResponsesFailure(body)) throw new ResponsesProtocolError(responsesFailureMessage(body));
+  const b = isRecord(body) ? body : {};
+  const model = typeof b.model === "string" && b.model ? b.model : fallbackModel;
+  const id = typeof b.id === "string" && b.id ? b.id : "resp_unknown";
   const created =
     typeof b.created_at === "number" ? Math.floor(b.created_at) : Math.floor(Date.now() / 1000);
-
   const { content, toolCalls, refusal } = extractOutput(b.output);
   const finish_reason = mapResponsesFinishReason(b);
-
-  const prompt_tokens = b.usage?.input_tokens ?? 0;
-  const completion_tokens = b.usage?.output_tokens ?? 0;
-  const total_tokens = b.usage?.total_tokens ?? prompt_tokens + completion_tokens;
-
-  const hasTools = toolCalls != null && toolCalls.length > 0;
-  let messageContent: string | null =
-    hasTools && (content === "" || content == null) ? null : content;
-  if (refusal && !hasTools && (messageContent === "" || messageContent == null)) {
-    messageContent = null;
-  }
+  const usage = isRecord(b.usage) ? b.usage : null;
+  const prompt_tokens = typeof usage?.input_tokens === "number" ? usage.input_tokens : 0;
+  const completion_tokens = typeof usage?.output_tokens === "number" ? usage.output_tokens : 0;
+  const total_tokens =
+    typeof usage?.total_tokens === "number"
+      ? usage.total_tokens
+      : prompt_tokens + completion_tokens;
+  const hasTools = toolCalls !== null && toolCalls.length > 0;
+  const messageContent =
+    (hasTools || refusal) && (content === "" || content == null) ? null : content;
 
   return {
     id,
@@ -69,120 +86,78 @@ export function responsesJsonToChatCompletion(
         finish_reason,
       },
     ],
-    usage: b.usage
-      ? {
-          prompt_tokens,
-          completion_tokens,
-          total_tokens,
-          prompt_tokens_details: null,
-        }
+    usage: usage
+      ? { prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details: null }
       : null,
   };
 }
 
 function extractOutput(output: unknown): {
   content: string | null;
-  toolCalls: Array<{
-    id: string;
-    type: "function";
-    function: { name: string; arguments: string };
-  }> | null;
+  toolCalls: ToolCall[] | null;
   refusal: string | null;
 } {
-  if (!Array.isArray(output)) {
-    return { content: null, toolCalls: null, refusal: null };
-  }
-
+  if (!Array.isArray(output)) return { content: null, toolCalls: null, refusal: null };
   const textParts: string[] = [];
   const refusalParts: string[] = [];
-  const toolCalls: Array<{
-    id: string;
-    type: "function";
-    function: { name: string; arguments: string };
-  }> = [];
+  const toolCalls: ToolCall[] = [];
 
   for (const item of output) {
-    if (!item || typeof item !== "object") continue;
-    const it = item as {
-      type?: string;
-      call_id?: string;
-      name?: string;
-      arguments?: string;
-      content?: unknown;
-      refusal?: unknown;
-    };
-
-    if (it.type === "function_call") {
-      const callId = typeof it.call_id === "string" ? it.call_id : "";
-      if (!callId) {
+    if (!isRecord(item)) continue;
+    if (item.type === "function_call") {
+      const callId = typeof item.call_id === "string" ? item.call_id : "";
+      if (!callId)
         throw new ResponsesProtocolError(
           "function_call missing call_id; cannot map to chat tool_calls[].id",
         );
-      }
-      const name = typeof it.name === "string" ? it.name : "";
-      if (!name) {
+      const name = typeof item.name === "string" ? item.name : "";
+      if (!name)
         throw new ResponsesProtocolError(
           "function_call missing name; cannot map to chat tool_calls",
         );
-      }
       toolCalls.push({
         id: callId,
         type: "function",
         function: {
           name,
           arguments:
-            typeof it.arguments === "string" ? it.arguments : JSON.stringify(it.arguments ?? {}),
+            typeof item.arguments === "string"
+              ? item.arguments
+              : JSON.stringify(item.arguments ?? {}),
         },
       });
       continue;
     }
-
-    if (typeof it.refusal === "string" && it.refusal.length > 0) {
-      refusalParts.push(it.refusal);
-    }
-
-    if (it.type === "message" || it.content != null) {
-      collectTextAndRefusal(it.content, textParts, refusalParts);
+    if (typeof item.refusal === "string" && item.refusal) refusalParts.push(item.refusal);
+    if (item.type === "message" || item.content != null) {
+      if (typeof item.content === "string") textParts.push(item.content);
+      else if (Array.isArray(item.content)) {
+        for (const p of item.content) {
+          if (!isRecord(p)) continue;
+          if (p.type === "refusal" && typeof p.refusal === "string") {
+            refusalParts.push(p.refusal);
+            continue;
+          }
+          if (typeof p.refusal === "string" && p.refusal) refusalParts.push(p.refusal);
+          if (
+            (p.type === "output_text" || p.type === "text" || p.text != null) &&
+            typeof p.text === "string" &&
+            p.type !== "refusal"
+          ) {
+            textParts.push(p.text);
+          }
+        }
+      }
     }
   }
 
-  const content =
-    textParts.length > 0
-      ? textParts.join("")
-      : toolCalls.length > 0
-        ? null
-        : refusalParts.length > 0
-          ? null
-          : "";
   return {
-    content,
-    toolCalls: toolCalls.length > 0 ? toolCalls : null,
-    refusal: refusalParts.length > 0 ? refusalParts.join("") : null,
+    content: textParts.length
+      ? textParts.join("")
+      : toolCalls.length || refusalParts.length
+        ? null
+        : "",
+    toolCalls: toolCalls.length ? toolCalls : null,
+    refusal: refusalParts.length ? refusalParts.join("") : null,
   };
-}
-
-function collectTextAndRefusal(content: unknown, textOut: string[], refusalOut: string[]): void {
-  if (typeof content === "string") {
-    textOut.push(content);
-    return;
-  }
-  if (!Array.isArray(content)) return;
-  for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const p = part as { type?: string; text?: string; refusal?: string };
-    if (p.type === "refusal" && typeof p.refusal === "string") {
-      refusalOut.push(p.refusal);
-      continue;
-    }
-    if (typeof p.refusal === "string" && p.refusal.length > 0) {
-      refusalOut.push(p.refusal);
-    }
-    if (
-      (p.type === "output_text" || p.type === "text" || p.text != null) &&
-      typeof p.text === "string" &&
-      p.type !== "refusal"
-    ) {
-      textOut.push(p.text);
-    }
-  }
 }

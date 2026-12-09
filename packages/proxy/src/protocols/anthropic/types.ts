@@ -1,13 +1,9 @@
-// Anthropic API Types
-
 export interface AnthropicMessagesPayload {
   model: string;
   messages: Array<AnthropicMessage>;
   max_tokens: number;
   system: string | Array<AnthropicTextBlock> | null;
-  metadata: {
-    user_id: string | null;
-  } | null;
+  metadata: { user_id: string | null } | null;
   stop_sequences: Array<string> | null;
   stream: boolean | null;
   temperature: number | null;
@@ -15,25 +11,11 @@ export interface AnthropicMessagesPayload {
   top_k: number | null;
   tools: Array<AnthropicTool> | null;
   tool_choice: AnthropicToolChoice | null;
-  thinking: {
-    type: "enabled" | "adaptive" | "disabled";
-    budget_tokens?: number | null;
-  } | null;
+  thinking: { type: "enabled" | "adaptive" | "disabled"; budget_tokens?: number | null } | null;
   service_tier: "auto" | "standard_only" | null;
-  /**
-   * Output configuration for reasoning effort.
-   * Used by Copilot native path for Claude models with adaptive thinking.
-   */
-  output_config?: {
-    effort?: "max" | "xhigh" | "high" | "medium" | "low";
-  } | null;
+  output_config?: { effort?: "max" | "xhigh" | "high" | "medium" | "low" } | null;
 }
 
-/**
- * Anthropic tool_choice type.
- * - `{ type: "auto" }` or `{ type: "any" }` or `{ type: "none" }`: no name field
- * - `{ type: "tool", name: "..." }`: requires name field
- */
 export type AnthropicToolChoice =
   | { type: "auto" }
   | { type: "any" }
@@ -123,13 +105,9 @@ export interface AnthropicTool {
   name: string;
   description: string | null;
   input_schema: Record<string, unknown>;
-  type?: string; // e.g. "custom", "web_search_20260209", "code_execution_20250522"
+  type?: string;
 }
 
-/**
- * Server-side tools have a type suffix like "web_search_20260209".
- * Custom tools have type "custom" or no type field at all.
- */
 const SERVER_SIDE_TOOL_TYPE_RE = /^\w+_\d{8}$/;
 
 export function isServerSideTool(tool: AnthropicTool): boolean {
@@ -159,91 +137,53 @@ export interface AnthropicResponse {
     cache_creation_input_tokens: number | null;
     cache_read_input_tokens: number | null;
     service_tier: "standard" | "priority" | "batch" | null;
-    server_tool_use?: {
-      web_search_requests: number;
-    } | null;
+    server_tool_use?: { web_search_requests: number } | null;
   };
 }
 
 export type AnthropicResponseContentBlock = AnthropicAssistantContentBlock;
 
-// Anthropic Stream Event Types
-export interface AnthropicMessageStartEvent {
-  type: "message_start";
-  message: Omit<AnthropicResponse, "content" | "stop_reason" | "stop_sequence"> & {
-    content: [];
-    stop_reason: null;
-    stop_sequence: null;
-  };
-}
-
-export interface AnthropicContentBlockStartEvent {
-  type: "content_block_start";
-  index: number;
-  content_block:
-    | { type: "text"; text: string }
-    | (Omit<AnthropicToolUseBlock, "input"> & {
-        input: Record<string, unknown>;
-      })
-    | { type: "thinking"; thinking: string };
-}
-
-export interface AnthropicContentBlockDeltaEvent {
-  type: "content_block_delta";
-  index: number;
-  delta:
-    | { type: "text_delta"; text: string }
-    | { type: "input_json_delta"; partial_json: string }
-    | { type: "thinking_delta"; thinking: string }
-    | { type: "signature_delta"; signature: string };
-}
-
-export interface AnthropicContentBlockStopEvent {
-  type: "content_block_stop";
-  index: number;
-}
-
-export interface AnthropicMessageDeltaEvent {
-  type: "message_delta";
-  delta: {
-    stop_reason: AnthropicResponse["stop_reason"] | null;
-    stop_sequence: string | null;
-  };
-  usage: {
-    input_tokens: number | null;
-    output_tokens: number;
-    cache_creation_input_tokens: number | null;
-    cache_read_input_tokens: number | null;
-  } | null;
-}
-
-export interface AnthropicMessageStopEvent {
-  type: "message_stop";
-}
-
-export interface AnthropicPingEvent {
-  type: "ping";
-}
-
-export interface AnthropicErrorEvent {
-  type: "error";
-  error: {
-    type: string;
-    message: string;
-  };
-}
-
 export type AnthropicStreamEventData =
-  | AnthropicMessageStartEvent
-  | AnthropicContentBlockStartEvent
-  | AnthropicContentBlockDeltaEvent
-  | AnthropicContentBlockStopEvent
-  | AnthropicMessageDeltaEvent
-  | AnthropicMessageStopEvent
-  | AnthropicPingEvent
-  | AnthropicErrorEvent;
+  | {
+      type: "message_start";
+      message: Omit<AnthropicResponse, "content" | "stop_reason" | "stop_sequence"> & {
+        content: [];
+        stop_reason: null;
+        stop_sequence: null;
+      };
+    }
+  | {
+      type: "content_block_start";
+      index: number;
+      content_block:
+        | { type: "text"; text: string }
+        | (Omit<AnthropicToolUseBlock, "input"> & { input: Record<string, unknown> })
+        | { type: "thinking"; thinking: string };
+    }
+  | {
+      type: "content_block_delta";
+      index: number;
+      delta:
+        | { type: "text_delta"; text: string }
+        | { type: "input_json_delta"; partial_json: string }
+        | { type: "thinking_delta"; thinking: string }
+        | { type: "signature_delta"; signature: string };
+    }
+  | { type: "content_block_stop"; index: number }
+  | {
+      type: "message_delta";
+      delta: { stop_reason: AnthropicResponse["stop_reason"] | null; stop_sequence: string | null };
+      usage: {
+        input_tokens: number | null;
+        output_tokens: number;
+        cache_creation_input_tokens: number | null;
+        cache_read_input_tokens: number | null;
+      } | null;
+    }
+  | { type: "message_stop" }
+  | { type: "ping" }
+  | { type: "error"; error: { type: string; message: string } };
 
-// State for streaming translation
 export interface AnthropicStreamState {
   refusalSeen: boolean;
   messageStartSent: boolean;

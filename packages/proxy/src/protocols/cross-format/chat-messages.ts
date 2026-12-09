@@ -1,6 +1,11 @@
 import type { SSEMessage } from "hono/streaming";
-
 import { ClientInputError } from "../../lib/error";
+import type {
+  ChatCompletionResponse,
+  ChatCompletionsPayload,
+  Message,
+  ToolCall,
+} from "../../upstream/copilot-openai";
 import type {
   AnthropicMessage,
   AnthropicMessagesPayload,
@@ -8,28 +13,19 @@ import type {
   AnthropicStreamEventData,
   AnthropicTool,
 } from "../anthropic/types";
-import type {
-  ChatCompletionResponse,
-  ChatCompletionsPayload,
-  Message,
-  ToolCall,
-} from "../../upstream/copilot-openai";
+import { buildChatChunk, buildChatUsageChunk, isRecord, parseJsonObject, sseJson } from "../shared";
 import { rejectUnsupportedChat } from "./reject";
 
-/** Anthropic requires max_tokens. Used only when the caller omitted every output cap. */
 const DEFAULT_MESSAGES_MAX_TOKENS = 1024;
 
 export function chatRequestToMessages(chat: ChatCompletionsPayload): AnthropicMessagesPayload {
   rejectUnsupportedChat(chat);
-  const maxTokens = chat.max_completion_tokens ?? chat.max_tokens ?? DEFAULT_MESSAGES_MAX_TOKENS;
   const messages: AnthropicMessage[] = [];
   const systemParts: string[] = [];
   for (const message of chat.messages) {
     if (message.role === "system" || message.role === "developer") {
       systemParts.push(textOf(message.content));
-      continue;
-    }
-    if (message.role === "tool") {
+    } else if (message.role === "tool") {
       messages.push({
         role: "user",
         content: [
@@ -41,9 +37,7 @@ export function chatRequestToMessages(chat: ChatCompletionsPayload): AnthropicMe
           },
         ],
       });
-      continue;
-    }
-    if (message.role === "assistant") {
+    } else if (message.role === "assistant") {
       const blocks: Array<
         | { type: "text"; text: string }
         | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
@@ -51,30 +45,36 @@ export function chatRequestToMessages(chat: ChatCompletionsPayload): AnthropicMe
       const text = textOf(message.content);
       if (text) blocks.push({ type: "text", text });
       for (const call of message.tool_calls ?? []) {
-        blocks.push({
-          type: "tool_use",
-          id: call.id,
-          name: call.function.name,
-          input: parseToolInput(call.function.arguments),
-        });
+        const parsed = parseJsonObject(call.function.arguments);
+        if (!parsed) throw new ClientInputError("tool call arguments must be a JSON object");
+        blocks.push({ type: "tool_use", id: call.id, name: call.function.name, input: parsed });
       }
       messages.push({ role: "assistant", content: blocks });
-      continue;
+    } else {
+      messages.push({ role: "user", content: userContent(message) });
     }
-    messages.push({ role: "user", content: userContent(message) });
   }
   return {
     model: chat.model,
     messages,
-    max_tokens: maxTokens,
+    max_tokens: chat.max_completion_tokens ?? chat.max_tokens ?? DEFAULT_MESSAGES_MAX_TOKENS,
     system: systemParts.length > 0 ? systemParts.join("\n\n") : null,
     metadata: chat.user ? { user_id: chat.user } : null,
-    stop_sequences: stopOf(chat.stop),
+    stop_sequences: chat.stop == null ? null : Array.isArray(chat.stop) ? chat.stop : [chat.stop],
     stream: chat.stream ?? null,
     temperature: chat.temperature ?? null,
     top_p: chat.top_p ?? null,
     top_k: null,
-    tools: chat.tools && chat.tools.length > 0 ? chat.tools.map(toAnthropicTool) : null,
+    tools: chat.tools?.length
+      ? chat.tools.map(
+          (t): AnthropicTool => ({
+            name: t.function.name,
+            description: t.function.description ?? null,
+            input_schema: t.function.parameters ?? {},
+            type: "custom",
+          }),
+        )
+      : null,
     tool_choice: toAnthropicToolChoice(chat.tool_choice),
     thinking: null,
     service_tier: null,
@@ -86,18 +86,16 @@ export function anthropicResponseToChat(response: AnthropicResponse): ChatComple
   const toolCalls: ToolCall[] = [];
   for (const block of response.content) {
     if (block.type === "text") text.push(block.text);
-    if (block.type === "tool_use") {
+    else if (block.type === "tool_use")
       toolCalls.push({
         id: block.id,
         type: "function",
         function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) },
       });
-    }
   }
   const cacheRead = response.usage.cache_read_input_tokens ?? 0;
   const prompt = response.usage.input_tokens + cacheRead;
   const completion = response.usage.output_tokens;
-  const finish = anthropicStopToChat(response.stop_reason, toolCalls.length > 0);
   return {
     id: response.id,
     object: "chat.completion",
@@ -113,7 +111,7 @@ export function anthropicResponseToChat(response: AnthropicResponse): ChatComple
           tool_calls: toolCalls.length > 0 ? toolCalls : null,
         },
         logprobs: null,
-        finish_reason: finish,
+        finish_reason: anthropicStopToChat(response.stop_reason, toolCalls.length > 0),
       },
     ],
     usage: {
@@ -156,6 +154,12 @@ export function initAnthropicToChatStreamState(model: string): AnthropicToChatSt
   };
 }
 
+const chunkSse = (
+  state: AnthropicToChatStreamState,
+  delta: Record<string, unknown>,
+  finish: string | null = null,
+): SSEMessage => sseJson(buildChatChunk(state, delta, finish, false));
+
 export function adaptAnthropicEventToChatSse(
   event: AnthropicStreamEventData,
   state: AnthropicToChatStreamState,
@@ -167,14 +171,13 @@ export function adaptAnthropicEventToChatSse(
     state.cacheReadTokens = event.message.usage.cache_read_input_tokens ?? 0;
     state.cacheCreationTokens = event.message.usage.cache_creation_input_tokens ?? 0;
     state.roleSent = true;
-    return [chatChunk(state, { role: "assistant", content: "" })];
+    return [chunkSse(state, { role: "assistant", content: "" })];
   }
   if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
-    const index = state.toolIndex;
-    state.toolIndex += 1;
+    const index = state.toolIndex++;
     state.finishReason = "tool_calls";
     return [
-      chatChunk(state, {
+      chunkSse(state, {
         tool_calls: [
           {
             index,
@@ -186,40 +189,38 @@ export function adaptAnthropicEventToChatSse(
       }),
     ];
   }
-  if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-    return [chatChunk(state, { content: event.delta.text })];
-  }
-  if (event.type === "content_block_delta" && event.delta.type === "input_json_delta") {
-    const index = Math.max(0, state.toolIndex - 1);
+  if (event.type === "content_block_delta" && event.delta.type === "text_delta")
+    return [chunkSse(state, { content: event.delta.text })];
+  if (event.type === "content_block_delta" && event.delta.type === "input_json_delta")
     return [
-      chatChunk(state, {
-        tool_calls: [{ index, function: { arguments: event.delta.partial_json } }],
+      chunkSse(state, {
+        tool_calls: [
+          {
+            index: Math.max(0, state.toolIndex - 1),
+            function: { arguments: event.delta.partial_json },
+          },
+        ],
       }),
     ];
-  }
   if (event.type === "message_delta") {
     state.outputTokens = event.usage?.output_tokens ?? state.outputTokens;
-    if (event.usage?.cache_read_input_tokens != null) {
+    if (event.usage?.cache_read_input_tokens != null)
       state.cacheReadTokens = event.usage.cache_read_input_tokens;
-    }
-    if (event.usage?.cache_creation_input_tokens != null) {
+    if (event.usage?.cache_creation_input_tokens != null)
       state.cacheCreationTokens = event.usage.cache_creation_input_tokens;
-    }
     const reason = anthropicStopToChat(
       event.delta.stop_reason,
       state.finishReason === "tool_calls",
     );
     state.finishReason = reason;
-    return [chatChunk(state, {}, reason)];
+    return [chunkSse(state, {}, reason)];
   }
   if (event.type === "error") {
     state.inlineFailed = true;
     return [
-      {
-        data: JSON.stringify({
-          error: { message: event.error.message, type: event.error.type, code: "stream_error" },
-        }),
-      },
+      sseJson({
+        error: { message: event.error.message, type: event.error.type, code: "stream_error" },
+      }),
     ];
   }
   return [];
@@ -230,40 +231,21 @@ export function finalizeAnthropicToChatStream(
   includeUsage = true,
 ): SSEMessage[] {
   if (state.inlineFailed) return [];
-  if (!state.finishReason) {
-    throw new Error("Truncated stream: message_delta was not received");
-  }
+  if (!state.finishReason) throw new Error("Truncated stream: message_delta was not received");
   const out: SSEMessage[] = [];
-  const prompt = state.inputTokens + state.cacheReadTokens;
   if (includeUsage)
-    out.push({
-      data: JSON.stringify({
-        id: state.id || "chatcmpl-pending",
-        object: "chat.completion.chunk",
-        created: state.created,
-        model: state.model,
-        choices: [],
-        usage: {
-          prompt_tokens: prompt,
-          completion_tokens: state.outputTokens,
-          total_tokens: prompt + state.outputTokens,
-          prompt_tokens_details: { cached_tokens: state.cacheReadTokens },
-        },
-      }),
-    });
+    out.push(
+      sseJson(
+        buildChatUsageChunk(
+          state,
+          state.inputTokens + state.cacheReadTokens,
+          state.outputTokens,
+          state.cacheReadTokens,
+        ),
+      ),
+    );
   out.push({ data: "[DONE]" });
   return out;
-}
-
-function toAnthropicTool(
-  tool: NonNullable<ChatCompletionsPayload["tools"]>[number],
-): AnthropicTool {
-  return {
-    name: tool.function.name,
-    description: tool.function.description ?? null,
-    input_schema: tool.function.parameters ?? {},
-    type: "custom",
-  };
 }
 
 function toAnthropicToolChoice(
@@ -272,26 +254,22 @@ function toAnthropicToolChoice(
   if (choice == null) return null;
   if (choice === "auto" || choice === "none") return { type: choice };
   if (choice === "required") return { type: "any" };
-  if (typeof choice === "object" && choice.type === "function") {
-    if (!choice.function?.name) {
+  if (isRecord(choice) && choice.type === "function") {
+    const fn = isRecord(choice.function) ? choice.function : null;
+    if (typeof fn?.name !== "string" || !fn.name)
       throw new ClientInputError("tool_choice function requires a name");
-    }
-    return { type: "tool", name: choice.function.name };
+    return { type: "tool", name: fn.name };
   }
   return null;
 }
 
 function userContent(message: Message): Extract<AnthropicMessage, { role: "user" }>["content"] {
-  if (typeof message.content === "string" || message.content == null) {
-    return message.content ?? "";
-  }
+  if (typeof message.content === "string" || message.content == null) return message.content ?? "";
   return message.content.map((part) => {
     if (part.type === "text") return { type: "text" as const, text: part.text };
-    const url = part.image_url.url;
-    const dataUrl = /^data:([^;]+);base64,(.+)$/.exec(url);
-    if (!dataUrl) {
+    const dataUrl = /^data:([^;]+);base64,(.+)$/.exec(part.image_url.url);
+    if (!dataUrl)
       throw new ClientInputError("only base64 image urls are supported on chat-to-messages");
-    }
     return {
       type: "image" as const,
       source: {
@@ -307,26 +285,9 @@ function textOf(content: Message["content"]): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
+    .filter((p) => p.type === "text")
+    .map((p) => p.text)
     .join("");
-}
-
-function stopOf(stop: ChatCompletionsPayload["stop"]): string[] | null {
-  if (stop == null) return null;
-  return Array.isArray(stop) ? stop : [stop];
-}
-
-function parseToolInput(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    throw new ClientInputError("tool call arguments must be a JSON object");
-  }
-  throw new ClientInputError("tool call arguments must be a JSON object");
 }
 
 function anthropicStopToChat(
@@ -339,29 +300,7 @@ function anthropicStopToChat(
   return "stop";
 }
 
-function chatChunk(
-  state: AnthropicToChatStreamState,
-  delta: Record<string, unknown>,
-  finish: ChatCompletionResponse["choices"][0]["finish_reason"] | null = null,
-): SSEMessage {
-  return {
-    data: JSON.stringify({
-      id: state.id || "chatcmpl-pending",
-      object: "chat.completion.chunk",
-      created: state.created,
-      model: state.model,
-      choices: [{ index: 0, delta, finish_reason: finish }],
-    }),
-  };
-}
-
 export function parseAnthropicSseData(data: string): AnthropicStreamEventData | null {
-  if (!data || data === "[DONE]") return null;
-  try {
-    const parsed = JSON.parse(data) as AnthropicStreamEventData;
-    if (!parsed || typeof parsed !== "object" || !("type" in parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  const parsed = parseJsonObject(data);
+  return parsed && "type" in parsed ? (parsed as unknown as AnthropicStreamEventData) : null;
 }

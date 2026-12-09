@@ -3,12 +3,13 @@ import { dispatch, type ClientProtocol, type GenerationPayload } from "../compos
 import { buildContext } from "../core/context";
 import { logRequestError, logRequestStart } from "../core/request-log";
 import { ClientInputError, forwardError } from "../lib/error";
-import { parseSystemoneJson, systemoneInputError } from "../protocols/systemone";
 import {
   decisionsInputError,
   imagesInputError,
   parseImageEdits,
   parseNativeJson,
+  parseSystemoneJson,
+  systemoneInputError,
   type ImageEndpoint,
 } from "../protocols/native-json";
 

@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vitest";
 import {
-  isResponsesFailure,
-  responsesFailureMessage,
-} from "../../../src/protocols/chat-responses/errors";
-import { chatRequestToResponses } from "../../../src/protocols/chat-responses/request";
+  chatRequestToResponses,
+  type ChatViaResponsesClientReq,
+} from "../../../src/protocols/chat-responses/request";
 import {
+  isResponsesFailure,
+  mapResponsesFinishReason,
+  responsesFailureMessage,
   ResponsesProtocolError,
   responsesJsonToChatCompletion,
 } from "../../../src/protocols/chat-responses/response";
-import type { ChatViaResponsesClientReq } from "../../../src/protocols/chat-responses/types";
-import { mapResponsesFinishReason } from "../../../src/protocols/chat-responses/finish-reason";
 
 describe("Responses failure envelope compatibility", () => {
   test.each([null, undefined, false, 42, "not an object"])(

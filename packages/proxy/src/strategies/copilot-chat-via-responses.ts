@@ -15,23 +15,24 @@ import { emitUpstreamRawSse } from "../util/logger";
 import {
   assertChatViaResponsesSupported,
   chatRequestToResponses,
+  type ChatViaResponsesClientReq,
+  type ChatViaResponsesUpReq,
 } from "../protocols/chat-responses/request";
 import {
+  mapResponsesFinishReason,
   ResponsesProtocolError,
   responsesJsonToChatCompletion,
 } from "../protocols/chat-responses/response";
-import { mapResponsesFinishReason } from "../protocols/chat-responses/finish-reason";
 import {
-  ResponsesStreamFailedError,
   adaptResponsesEventToChatChunks,
+  type ChatViaResponsesStreamState,
   initChatViaResponsesStreamState,
+  ResponsesStreamFailedError,
 } from "../protocols/chat-responses/stream";
-import type {
-  ChatViaResponsesClientReq,
-  ChatViaResponsesStreamState,
-  ChatViaResponsesUpReq,
-} from "../protocols/chat-responses/types";
-import { extractNonStreamingMeta, nonCachedInputTokens } from "../protocols/responses/stream-state";
+import {
+  extractNonStreamingMeta,
+  nonCachedInputTokens,
+} from "../protocols/responses/copilot-compat";
 
 export interface CopilotChatViaResponsesDeps {
   client: Pick<CopilotResponsesClient, "send">;

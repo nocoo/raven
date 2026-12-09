@@ -10,19 +10,17 @@ import { isInlineStreamError } from "./support/inline-stream-error";
 import type { ServerSentEvent } from "../util/sse";
 import { emitUpstreamRawSse } from "../util/logger";
 import type { CopilotResponsesClient, ResponsesPayload } from "../upstream/copilot-responses";
-import { sanitizeCopilotResponsesSampling } from "../protocols/responses/sampling";
-import { normalizeCopilotItemIds } from "../protocols/responses/copilot-item-ids";
 import {
   type AgentArgumentState,
   type AgentToolAliases,
-  markPlaintextAgentArguments,
-  preparePlaintextAgentTasks,
-} from "../protocols/responses/agent-arguments";
-import {
   extractNonStreamingMeta,
   isTerminalResponseEvent,
+  markPlaintextAgentArguments,
   nonCachedInputTokens,
-} from "../protocols/responses/stream-state";
+  normalizeCopilotItemIds,
+  preparePlaintextAgentTasks,
+  sanitizeCopilotResponsesSampling,
+} from "../protocols/responses/copilot-compat";
 
 export interface CopilotResponsesDeps {
   client: CopilotResponsesClient;

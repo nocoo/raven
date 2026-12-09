@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { sanitizeCopilotResponsesSampling } from "../../../src/protocols/responses/sampling";
+import { sanitizeCopilotResponsesSampling } from "../../../src/protocols/responses/copilot-compat";
 import type { ResponsesPayload } from "../../../src/upstream/copilot-responses";
 
 function req(over: Record<string, unknown> = {}): ResponsesPayload {

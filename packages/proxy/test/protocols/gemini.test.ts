@@ -2,18 +2,16 @@ import { expect, test } from "vitest";
 import { ClientInputError } from "../../src/lib/error";
 import { geminiSchema, geminiToChat, parseGeminiRequest } from "../../src/protocols/gemini/request";
 import {
+  chatChunkToGemini,
   chatToGemini,
+  createGeminiStream,
+  finishGeminiStream,
   geminiError,
   geminiFinish,
   geminiFunctionCall,
   geminiUsage,
   GeminiUpstreamError,
 } from "../../src/protocols/gemini/response";
-import {
-  chatChunkToGemini,
-  createGeminiStream,
-  finishGeminiStream,
-} from "../../src/protocols/gemini/stream";
 import { chatResponse } from "../helpers/routing";
 
 const contents = [{ role: "user", parts: [{ text: "Hello" }] }];

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { isResponsesFailure } from "../../../src/protocols/chat-responses/errors";
 import {
+  isResponsesFailure,
   ResponsesProtocolError,
   responsesJsonToChatCompletion,
 } from "../../../src/protocols/chat-responses/response";

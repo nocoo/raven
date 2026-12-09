@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { normalizeCopilotItemIds } from "../../../src/protocols/responses/copilot-item-ids";
+import { normalizeCopilotItemIds } from "../../../src/protocols/responses/copilot-compat";
 
 describe("Copilot Responses item IDs", () => {
   test.each([

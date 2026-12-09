@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mapOpenAIStopReasonToAnthropic } from "../../../src/protocols/translate/stop-reason";
+import { mapOpenAIStopReasonToAnthropic } from "../../../src/protocols/translate/non-stream-translation";
 
 describe("mapOpenAIStopReasonToAnthropic", () => {
   test("stop → end_turn", () => {

@@ -1,15 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
   UNSUPPORTED_CONTENT_TYPES,
-  BLOCK_METADATA_TO_STRIP,
-  TOOL_USE_FIELDS_TO_STRIP,
-  TOOL_SCHEMA_FIELDS_TO_STRIP,
   filterContentBlocks,
   stripBlockMetadata,
   stripToolUseFields,
   sanitizeToolDefinitions,
+  translateToOpenAI,
 } from "../../src/protocols/translate/non-stream-translation";
-import { translateToOpenAI } from "../../src/protocols/translate/non-stream-translation";
 import type {
   AnthropicMessagesPayload,
   AnthropicTool,
@@ -319,7 +316,7 @@ describe("sanitizeToolDefinitions", () => {
       },
     ];
     sanitizeToolDefinitions(tools);
-    for (const field of TOOL_SCHEMA_FIELDS_TO_STRIP) {
+    for (const field of ["cache_control", "defer_loading", "strict", "eager_input_streaming"]) {
       expect(tools[0]).not.toHaveProperty(field);
     }
   });
@@ -624,21 +621,5 @@ describe("sanitization constants completeness", () => {
     for (const type of expectedTypes) {
       expect(UNSUPPORTED_CONTENT_TYPES.has(type)).toBe(true);
     }
-  });
-
-  test("BLOCK_METADATA_TO_STRIP contains expected fields", () => {
-    expect(BLOCK_METADATA_TO_STRIP).toContain("cache_control");
-    expect(BLOCK_METADATA_TO_STRIP).toContain("citations");
-  });
-
-  test("TOOL_USE_FIELDS_TO_STRIP contains expected fields", () => {
-    expect(TOOL_USE_FIELDS_TO_STRIP).toContain("caller");
-  });
-
-  test("TOOL_SCHEMA_FIELDS_TO_STRIP contains expected fields", () => {
-    expect(TOOL_SCHEMA_FIELDS_TO_STRIP).toContain("cache_control");
-    expect(TOOL_SCHEMA_FIELDS_TO_STRIP).toContain("defer_loading");
-    expect(TOOL_SCHEMA_FIELDS_TO_STRIP).toContain("strict");
-    expect(TOOL_SCHEMA_FIELDS_TO_STRIP).toContain("eager_input_streaming");
   });
 });

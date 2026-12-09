@@ -1,7 +1,5 @@
 import type { SSEMessage } from "hono/streaming";
-
 import { ClientInputError } from "../../lib/error";
-import { responsesJsonToChatCompletion } from "../chat-responses/response";
 import type {
   ChatCompletionChunk,
   ChatCompletionResponse,
@@ -10,6 +8,7 @@ import type {
   ToolCall,
 } from "../../upstream/copilot-openai";
 import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import { isRecord, parseJsonObject, sseJson } from "../shared";
 import { rejectUnsupportedResponses } from "./reject";
 
 export function responsesRequestToChat(payload: ResponsesPayload): ChatCompletionsPayload {
@@ -19,19 +18,29 @@ export function responsesRequestToChat(payload: ResponsesPayload): ChatCompletio
     typeof payload.input === "string"
       ? [{ role: "user", content: payload.input }]
       : ((payload.input as unknown[] | undefined) ?? []);
-  for (const item of items) {
-    appendResponsesItem(messages, item);
-  }
+  for (const item of items) appendResponsesItem(messages, item);
   const chat: ChatCompletionsPayload = { model: payload.model, messages };
   if (payload.stream === true) chat.stream = true;
   if (typeof payload.max_output_tokens === "number") chat.max_tokens = payload.max_output_tokens;
   if (typeof payload.temperature === "number") chat.temperature = payload.temperature;
   if (typeof payload.top_p === "number") chat.top_p = payload.top_p;
   if (typeof payload.user === "string") chat.user = payload.user;
-  const tools = responsesTools(payload.tools);
-  if (tools) chat.tools = tools;
-  const toolChoice = responsesToolChoice(payload.tool_choice);
-  if (toolChoice !== undefined) chat.tool_choice = toolChoice;
+  if (Array.isArray(payload.tools) && payload.tools.length) {
+    chat.tools = payload.tools.map((tool) => {
+      const rec = isRecord(tool) ? tool : {};
+      const fn = isRecord(rec.function) ? rec.function : rec;
+      return {
+        type: "function" as const,
+        function: {
+          name: String(fn.name ?? rec.name ?? ""),
+          description: typeof fn.description === "string" ? fn.description : null,
+          parameters: (fn.parameters as Record<string, unknown>) ?? {},
+        },
+      };
+    });
+  }
+  const tc = responsesToolChoice(payload.tool_choice);
+  if (tc !== undefined) chat.tool_choice = tc;
   return chat;
 }
 
@@ -39,13 +48,8 @@ export function chatJsonToResponses(body: ChatCompletionResponse): Record<string
   const choice = body.choices[0];
   const output: unknown[] = [];
   const text = choice?.message.content;
-  if (typeof text === "string" && text.length > 0) {
-    output.push({
-      type: "message",
-      role: "assistant",
-      content: [{ type: "output_text", text }],
-    });
-  }
+  if (typeof text === "string" && text)
+    output.push({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
   for (const call of choice?.message.tool_calls ?? []) {
     output.push({
       type: "function_call",
@@ -70,10 +74,6 @@ export function chatJsonToResponses(body: ChatCompletionResponse): Record<string
         }
       : null,
   };
-}
-
-export function responsesJsonToChat(body: unknown, fallbackModel: string): ChatCompletionResponse {
-  return responsesJsonToChatCompletion(body, fallbackModel);
 }
 
 export interface ChatToResponsesStreamState {
@@ -131,15 +131,65 @@ export function initChatToResponsesStreamState(model: string): ChatToResponsesSt
   };
 }
 
+const ev = (
+  state: ChatToResponsesStreamState,
+  event: string,
+  body: Record<string, unknown>,
+): SSEMessage => sseJson({ type: event, sequence_number: state.sequence++, ...body }, event);
+
+const textPart = (text: string) => ({ type: "output_text", text, annotations: [], logprobs: [] });
+const textLoc = (state: ChatToResponsesStreamState) => ({
+  item_id: `msg_${state.id}`,
+  output_index: state.textIndex,
+  content_index: 0,
+});
+const msgItem = (state: ChatToResponsesStreamState, status: string, content: unknown[]) => ({
+  id: `msg_${state.id}`,
+  type: "message",
+  role: "assistant",
+  status,
+  content,
+});
+
+function streamResponse(state: ChatToResponsesStreamState, status: string, output: unknown[]) {
+  const u = state.usage;
+  return {
+    id: state.id,
+    object: "response",
+    created_at: state.created,
+    model: state.model,
+    status,
+    output,
+    error: null,
+    incomplete_details:
+      status === "incomplete"
+        ? { reason: state.finishReason === "length" ? "max_output_tokens" : "content_filter" }
+        : null,
+    usage: u
+      ? {
+          input_tokens: u.prompt_tokens,
+          output_tokens: u.completion_tokens,
+          total_tokens: u.total_tokens,
+          input_tokens_details: { cached_tokens: u.prompt_tokens_details?.cached_tokens ?? 0 },
+        }
+      : null,
+  };
+}
+
 export function adaptChatChunkToResponsesSse(
   chunk: ChatCompletionChunk,
   state: ChatToResponsesStreamState,
 ): SSEMessage[] {
   if (state.finalized || state.inlineFailed) return [];
   state.lastFrame = chunk.choices?.length ? "choices" : chunk.usage ? "usage" : "other";
-  if (isChatErrorChunk(chunk)) {
+  const errObj = (chunk as { error?: unknown }).error;
+  if (errObj != null) {
     state.inlineFailed = true;
-    return [responsesEvent(state, "error", { message: chatErrorMessage(chunk) })];
+    const msg =
+      isRecord(errObj) && typeof errObj.message === "string"
+        ? errObj.message
+        : "Upstream stream failed";
+    return [ev(state, "error", { message: msg })];
   }
   if (chunk.usage) {
     state.usage = chunk.usage;
@@ -154,31 +204,28 @@ export function adaptChatChunkToResponsesSse(
     state.model = chunk.model || state.model;
     state.created = chunk.created ?? state.created;
     const response = streamResponse(state, "in_progress", []);
-    out.push(responsesEvent(state, "response.created", { response }));
-    out.push(responsesEvent(state, "response.in_progress", { response }));
+    out.push(
+      ev(state, "response.created", { response }),
+      ev(state, "response.in_progress", { response }),
+    );
   }
   const choice = chunk.choices?.[0];
   const delta = choice?.delta;
-  if (typeof delta?.content === "string" && delta.content.length > 0) {
+  if (typeof delta?.content === "string" && delta.content) {
     if (state.textIndex === null) {
       state.textIndex = state.itemSeq++;
       out.push(
-        responsesEvent(state, "response.output_item.added", {
+        ev(state, "response.output_item.added", {
           output_index: state.textIndex,
-          item: messageItem(state, "in_progress", []),
+          item: msgItem(state, "in_progress", []),
         }),
-      );
-      out.push(
-        responsesEvent(state, "response.content_part.added", {
-          ...textLocation(state),
-          part: textPart(""),
-        }),
+        ev(state, "response.content_part.added", { ...textLoc(state), part: textPart("") }),
       );
     }
     state.text += delta.content;
     out.push(
-      responsesEvent(state, "response.output_text.delta", {
-        ...textLocation(state),
+      ev(state, "response.output_text.delta", {
+        ...textLoc(state),
         delta: delta.content,
         logprobs: [],
       }),
@@ -203,12 +250,12 @@ export function adaptChatChunkToResponsesSse(
       if (call.id) tool.id = call.id;
       if (call.function?.name) tool.name += call.function.name;
     }
-    const argumentsDelta = call.function?.arguments ?? "";
-    tool.arguments += argumentsDelta;
+    const argsDelta = call.function?.arguments ?? "";
+    tool.arguments += argsDelta;
     if (!tool.opened && tool.id && tool.name) {
       tool.opened = true;
       out.push(
-        responsesEvent(state, "response.output_item.added", {
+        ev(state, "response.output_item.added", {
           output_index: tool.outputIndex,
           item: {
             id: tool.itemId,
@@ -222,18 +269,18 @@ export function adaptChatChunkToResponsesSse(
       );
       if (tool.arguments)
         out.push(
-          responsesEvent(state, "response.function_call_arguments.delta", {
+          ev(state, "response.function_call_arguments.delta", {
             item_id: tool.itemId,
             output_index: tool.outputIndex,
             delta: tool.arguments,
           }),
         );
-    } else if (tool.opened && argumentsDelta) {
+    } else if (tool.opened && argsDelta) {
       out.push(
-        responsesEvent(state, "response.function_call_arguments.delta", {
+        ev(state, "response.function_call_arguments.delta", {
           item_id: tool.itemId,
           output_index: tool.outputIndex,
-          delta: argumentsDelta,
+          delta: argsDelta,
         }),
       );
     }
@@ -245,47 +292,26 @@ export function adaptChatChunkToResponsesSse(
   return out;
 }
 
-function textPart(text: string) {
-  return { type: "output_text", text, annotations: [], logprobs: [] };
+export class MissingChatFinishReasonError extends Error {
+  override name = "MissingChatFinishReasonError";
+  constructor({ upstreamEnd, lastFrame, unparsedFrameSeen }: ChatToResponsesStreamState) {
+    const base = "Truncated stream: terminal response event was not received";
+    super(
+      upstreamEnd
+        ? `${base} (upstream_end=${upstreamEnd}, last_frame=${lastFrame}, unparsed_frame_seen=${unparsedFrameSeen}, usable_finish_reason=false)`
+        : base,
+    );
+  }
 }
 
-function textLocation(state: ChatToResponsesStreamState) {
-  return { item_id: `msg_${state.id}`, output_index: state.textIndex, content_index: 0 };
-}
-
-function messageItem(state: ChatToResponsesStreamState, status: string, content: unknown[]) {
-  return { id: `msg_${state.id}`, type: "message", role: "assistant", status, content };
-}
-
-function streamResponse(state: ChatToResponsesStreamState, status: string, output: unknown[]) {
-  const usage = state.usage;
-  return {
-    id: state.id,
-    object: "response",
-    created_at: state.created,
-    model: state.model,
-    status,
-    output,
-    error: null,
-    incomplete_details:
-      status === "incomplete"
-        ? { reason: state.finishReason === "length" ? "max_output_tokens" : "content_filter" }
-        : null,
-    usage: usage
-      ? {
-          input_tokens: usage.prompt_tokens,
-          output_tokens: usage.completion_tokens,
-          total_tokens: usage.total_tokens,
-          input_tokens_details: { cached_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0 },
-        }
-      : null,
-  };
+export function assertResponsesStreamCompleted(state: ChatToResponsesStreamState): void {
+  if (!state.inlineFailed && !state.done) throw new MissingChatFinishReasonError(state);
 }
 
 export function finalizeChatToResponsesStream(state: ChatToResponsesStreamState): SSEMessage[] {
   if (state.finalized || state.inlineFailed) return [];
   assertResponsesStreamCompleted(state);
-  if ([...state.tools.values()].some((tool) => !tool.opened))
+  if ([...state.tools.values()].some((t) => !t.opened))
     throw new Error("Incomplete tool metadata in Chat stream");
   const status =
     state.finishReason === "length" || state.finishReason === "content_filter"
@@ -295,17 +321,11 @@ export function finalizeChatToResponsesStream(state: ChatToResponsesStreamState)
   const output: unknown[] = [];
   if (state.textIndex !== null) {
     const part = textPart(state.text);
-    const item = messageItem(state, status, [part]);
+    const item = msgItem(state, status, [part]);
     out.push(
-      responsesEvent(state, "response.output_text.done", {
-        ...textLocation(state),
-        text: state.text,
-        logprobs: [],
-      }),
-    );
-    out.push(responsesEvent(state, "response.content_part.done", { ...textLocation(state), part }));
-    out.push(
-      responsesEvent(state, "response.output_item.done", { output_index: state.textIndex, item }),
+      ev(state, "response.output_text.done", { ...textLoc(state), text: state.text, logprobs: [] }),
+      ev(state, "response.content_part.done", { ...textLoc(state), part }),
+      ev(state, "response.output_item.done", { output_index: state.textIndex, item }),
     );
     output[state.textIndex] = item;
   }
@@ -319,63 +339,18 @@ export function finalizeChatToResponsesStream(state: ChatToResponsesStreamState)
       status,
     };
     out.push(
-      responsesEvent(state, "response.function_call_arguments.done", {
+      ev(state, "response.function_call_arguments.done", {
         item_id: tool.itemId,
         output_index: tool.outputIndex,
         arguments: tool.arguments,
       }),
-    );
-    out.push(
-      responsesEvent(state, "response.output_item.done", { output_index: tool.outputIndex, item }),
+      ev(state, "response.output_item.done", { output_index: tool.outputIndex, item }),
     );
     output[tool.outputIndex] = item;
   }
-  out.push(
-    responsesEvent(state, `response.${status}`, {
-      response: streamResponse(state, status, output),
-    }),
-  );
+  out.push(ev(state, `response.${status}`, { response: streamResponse(state, status, output) }));
   state.finalized = true;
   return out;
-}
-
-export class MissingChatFinishReasonError extends Error {
-  override name = "MissingChatFinishReasonError";
-  constructor({ upstreamEnd, lastFrame, unparsedFrameSeen }: ChatToResponsesStreamState) {
-    const message = "Truncated stream: terminal response event was not received";
-    super(
-      upstreamEnd
-        ? `${message} (upstream_end=${upstreamEnd}, last_frame=${lastFrame}, unparsed_frame_seen=${unparsedFrameSeen}, usable_finish_reason=false)`
-        : message,
-    );
-  }
-}
-
-export function assertResponsesStreamCompleted(state: ChatToResponsesStreamState): void {
-  if (state.inlineFailed) return;
-  if (!state.done) {
-    throw new MissingChatFinishReasonError(state);
-  }
-}
-
-function isChatErrorChunk(chunk: ChatCompletionChunk): boolean {
-  return "error" in chunk && (chunk as { error?: unknown }).error != null;
-}
-
-function chatErrorMessage(chunk: ChatCompletionChunk): string {
-  const error = (chunk as { error?: { message?: unknown } }).error;
-  return typeof error?.message === "string" ? error.message : "Upstream stream failed";
-}
-
-function responsesEvent(
-  state: ChatToResponsesStreamState,
-  event: string,
-  body: Record<string, unknown>,
-): SSEMessage {
-  return {
-    event,
-    data: JSON.stringify({ type: event, sequence_number: state.sequence++, ...body }),
-  };
 }
 
 function appendResponsesItem(messages: Message[], item: unknown): void {
@@ -383,102 +358,70 @@ function appendResponsesItem(messages: Message[], item: unknown): void {
     messages.push({ role: "user", content: item });
     return;
   }
-  const record = item as Record<string, unknown>;
-  if (record.type === "function_call") {
+  const rec = item as Record<string, unknown>;
+  if (rec.type === "function_call") {
     const call: ToolCall = {
-      id: String(record.call_id ?? ""),
+      id: String(rec.call_id ?? ""),
       type: "function",
       function: {
-        name: String(record.name ?? ""),
+        name: String(rec.name ?? ""),
         arguments:
-          typeof record.arguments === "string"
-            ? record.arguments
-            : JSON.stringify(record.arguments ?? {}),
+          typeof rec.arguments === "string" ? rec.arguments : JSON.stringify(rec.arguments ?? {}),
       },
     };
-    const last = messages[messages.length - 1];
+    const last = messages.at(-1);
     if (last?.role === "assistant") {
       last.tool_calls = [...(last.tool_calls ?? []), call];
-      return;
+    } else {
+      messages.push({ role: "assistant", content: null, tool_calls: [call] });
     }
-    messages.push({ role: "assistant", content: null, tool_calls: [call] });
     return;
   }
-  if (record.type === "function_call_output") {
+  if (rec.type === "function_call_output") {
     messages.push({
       role: "tool",
-      tool_call_id: String(record.call_id ?? ""),
-      content:
-        typeof record.output === "string" ? record.output : JSON.stringify(record.output ?? ""),
+      tool_call_id: String(rec.call_id ?? ""),
+      content: typeof rec.output === "string" ? rec.output : JSON.stringify(rec.output ?? ""),
     });
     return;
   }
   const role =
-    record.role === "assistant" || record.role === "system" || record.role === "developer"
-      ? record.role
+    rec.role === "assistant" || rec.role === "system" || rec.role === "developer"
+      ? rec.role
       : "user";
-  messages.push({ role, content: responsesContent(record.content) });
+  messages.push({ role, content: responsesContent(rec.content) });
 }
 
 function responsesContent(content: unknown): Message["content"] {
   if (typeof content === "string" || content == null) return content ?? "";
-  if (!Array.isArray(content)) {
+  if (!Array.isArray(content))
     throw new ClientInputError("responses message content is not supported on this conversion");
-  }
   const parts: Array<
     { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
   > = [];
   for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const record = part as Record<string, unknown>;
-    if (record.type === "input_image" && typeof record.image_url === "string") {
-      parts.push({ type: "image_url", image_url: { url: record.image_url } });
-      continue;
+    if (!isRecord(part)) continue;
+    if (part.type === "input_image" && typeof part.image_url === "string") {
+      parts.push({ type: "image_url", image_url: { url: part.image_url } });
+    } else {
+      parts.push({ type: "text", text: typeof part.text === "string" ? part.text : "" });
     }
-    const text = typeof record.text === "string" ? record.text : "";
-    parts.push({ type: "text", text });
   }
-  if (parts.length === 1 && parts[0]?.type === "text") return parts[0].text;
-  return parts;
-}
-
-function responsesTools(tools: unknown): ChatCompletionsPayload["tools"] {
-  if (!Array.isArray(tools) || tools.length === 0) return undefined;
-  return tools.map((tool) => {
-    const record = tool as Record<string, unknown>;
-    const fn = (
-      record.function && typeof record.function === "object" ? record.function : record
-    ) as Record<string, unknown>;
-    return {
-      type: "function" as const,
-      function: {
-        name: String(fn.name ?? record.name ?? ""),
-        description: typeof fn.description === "string" ? fn.description : null,
-        parameters: (fn.parameters as Record<string, unknown>) ?? {},
-      },
-    };
-  });
+  return parts.length === 1 && parts[0]?.type === "text" ? parts[0].text : parts;
 }
 
 function responsesToolChoice(choice: unknown): ChatCompletionsPayload["tool_choice"] {
-  if (choice == null) return undefined;
   if (choice === "auto" || choice === "none" || choice === "required") return choice;
-  if (typeof choice === "object") {
-    const record = choice as { type?: string; name?: string; function?: { name?: string } };
-    if (record.type === "function") {
-      const name = record.function?.name ?? record.name;
-      if (!name) throw new ClientInputError("tool_choice function requires a name");
-      return { type: "function", function: { name } };
-    }
+  if (isRecord(choice) && choice.type === "function") {
+    const fn = isRecord(choice.function) ? choice.function : null;
+    const name =
+      typeof fn?.name === "string" ? fn.name : typeof choice.name === "string" ? choice.name : "";
+    if (!name) throw new ClientInputError("tool_choice function requires a name");
+    return { type: "function", function: { name } };
   }
   return undefined;
 }
 
 export function parseChatChunk(data: string): ChatCompletionChunk | null {
-  if (!data || data === "[DONE]") return null;
-  try {
-    return JSON.parse(data) as ChatCompletionChunk;
-  } catch {
-    return null;
-  }
+  return parseJsonObject(data) as ChatCompletionChunk | null;
 }

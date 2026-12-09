@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   markPlaintextAgentArguments,
   preparePlaintextAgentTasks,
-} from "../../../src/protocols/responses/agent-arguments";
+} from "../../../src/protocols/responses/copilot-compat";
 
 const schema = (name = "spawn_agent", encrypted: unknown = true) => ({
   type: "function",

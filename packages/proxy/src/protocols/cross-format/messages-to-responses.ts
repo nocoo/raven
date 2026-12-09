@@ -1,6 +1,7 @@
 import type { SSEMessage } from "hono/streaming";
-
 import { ClientInputError } from "../../lib/error";
+import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import type { ServerSentEvent } from "../../util/sse";
 import type {
   AnthropicMessagesPayload,
   AnthropicStreamEventData,
@@ -9,16 +10,11 @@ import type {
 import { assertChatViaResponsesSupported, chatRequestToResponses } from "../chat-responses/request";
 import { responsesJsonToChatCompletion } from "../chat-responses/response";
 import {
-  adaptResponsesEventToChatChunks,
+  adaptResponsesEventToChatChunkObjects,
+  type ChatViaResponsesStreamState,
   initChatViaResponsesStreamState,
 } from "../chat-responses/stream";
-import type { ChatViaResponsesStreamState } from "../chat-responses/types";
-import {
-  createAnthropicStreamState,
-  finalizeAnthropicStream,
-  translateChunkToAnthropicEvents,
-  translateErrorToAnthropicErrorEvent,
-} from "../translate/stream-translation";
+import { sseJson } from "../shared";
 import {
   filterContentBlocks,
   sanitizeToolDefinitions,
@@ -26,15 +22,16 @@ import {
   translateToAnthropic,
   translateToOpenAI,
 } from "../translate/non-stream-translation";
-import type { ChatCompletionChunk } from "../../upstream/copilot-openai";
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
-import type { ServerSentEvent } from "../../util/sse";
+import {
+  createAnthropicStreamState,
+  finalizeAnthropicStream,
+  translateChunkToAnthropicEvents,
+  translateErrorToAnthropicErrorEvent,
+} from "../translate/stream-translation";
 import { rejectUnsupportedMessages } from "./reject";
 
 export interface MessagesToResponsesOptions {
-  /** Run Copilot translation sanitizers before validation. */
   copilotSanitize: boolean;
-  /** Keep the caller model id. Custom upstreams require this. */
   exactModel: boolean;
   anthropicBeta?: string | null;
   sanitizeOrphanedToolResults?: boolean;
@@ -54,9 +51,8 @@ export function messagesToResponsesPayload(
     reorderToolResults: options.reorderToolResults ?? false,
   });
   if (options.exactModel) chat.model = payload.model;
-  if (source.stop_sequences != null && source.stop_sequences.length > 0) {
+  if (source.stop_sequences?.length)
     throw new ClientInputError("stop_sequences are not supported on messages-to-responses");
-  }
   const chatReq = chat as unknown as Parameters<typeof chatRequestToResponses>[0];
   assertChatViaResponsesSupported(chatReq);
   return chatRequestToResponses(chatReq);
@@ -82,59 +78,33 @@ export function initMessagesViaResponsesStreamState(
   };
 }
 
+const anthropicSse = (event: AnthropicStreamEventData): SSEMessage => sseJson(event, event.type);
+
 export function adaptResponsesEventToAnthropicSse(
   chunk: ServerSentEvent,
   state: MessagesViaResponsesStreamState,
 ): SSEMessage[] {
   if (chunk.data === "[DONE]") return [];
-  const chatEvents = adaptResponsesEventToChatChunks(chunk, state.chat);
+  const { chunks } = adaptResponsesEventToChatChunkObjects(chunk, state.chat);
   const out: SSEMessage[] = [];
-  for (const event of chatEvents) {
-    if (typeof event.data !== "string" || event.data === "[DONE]") continue;
-    const parsed = JSON.parse(event.data) as ChatCompletionChunk;
-    const anthropicEvents = translateChunkToAnthropicEvents(
-      normalizeChunk(parsed),
+  for (const chatChunk of chunks) {
+    for (const item of translateChunkToAnthropicEvents(
+      chatChunk,
       state.anthropic,
       state.originalModel,
-    );
-    for (const item of anthropicEvents) out.push(anthropicSse(item));
+    )) {
+      out.push(anthropicSse(item));
+    }
   }
   return out;
 }
 
-export function finalizeMessagesViaResponsesStream(
+export const finalizeMessagesViaResponsesStream = (
   state: MessagesViaResponsesStreamState,
-): SSEMessage[] {
-  return finalizeAnthropicStream(state.anthropic).map(anthropicSse);
-}
+): SSEMessage[] => finalizeAnthropicStream(state.anthropic).map(anthropicSse);
 
-export function anthropicStreamErrorEvent(): SSEMessage {
-  const errorEvent = translateErrorToAnthropicErrorEvent();
-  return anthropicSse(errorEvent);
-}
-
-function anthropicSse(event: AnthropicStreamEventData): SSEMessage {
-  return { event: event.type, data: JSON.stringify(event) };
-}
-
-function normalizeChunk(chunk: ChatCompletionChunk): ChatCompletionChunk {
-  return {
-    ...chunk,
-    usage: chunk.usage ?? null,
-    system_fingerprint: chunk.system_fingerprint ?? null,
-    choices: (chunk.choices ?? []).map((choice) => ({
-      ...choice,
-      delta: {
-        content: choice.delta?.content ?? null,
-        role: choice.delta?.role ?? null,
-        refusal: choice.delta?.refusal ?? null,
-        tool_calls: choice.delta?.tool_calls ?? null,
-      },
-      finish_reason: choice.finish_reason ?? null,
-      logprobs: choice.logprobs ?? null,
-    })),
-  };
-}
+export const anthropicStreamErrorEvent = (): SSEMessage =>
+  anthropicSse(translateErrorToAnthropicErrorEvent());
 
 function sanitizeCopilotMessages(payload: AnthropicMessagesPayload): AnthropicMessagesPayload {
   const copy = structuredClone(payload);

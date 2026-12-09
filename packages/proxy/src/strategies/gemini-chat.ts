@@ -4,17 +4,15 @@ import { normalizeUsage } from "../core/usage";
 import { HTTPError } from "../lib/error";
 import { geminiToChat, type GeminiPayload } from "../protocols/gemini/request";
 import {
+  chatChunkToGemini,
   chatToGemini,
+  createGeminiStream,
+  finishGeminiStream,
   geminiError,
+  type GeminiStreamState,
   GeminiUpstreamError,
   object,
 } from "../protocols/gemini/response";
-import {
-  chatChunkToGemini,
-  createGeminiStream,
-  finishGeminiStream,
-  type GeminiStreamState,
-} from "../protocols/gemini/stream";
 import type { ChatCompletionsPayload } from "../upstream/copilot-openai";
 import type { UpstreamResult } from "../upstream/interface";
 import type { ServerSentEvent } from "../util/sse";

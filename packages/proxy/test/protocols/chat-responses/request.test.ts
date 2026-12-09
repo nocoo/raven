@@ -4,8 +4,8 @@ import { ClientInputError } from "../../../src/lib/error";
 import {
   assertChatViaResponsesSupported,
   chatRequestToResponses,
+  type ChatViaResponsesClientReq,
 } from "../../../src/protocols/chat-responses/request";
-import type { ChatViaResponsesClientReq } from "../../../src/protocols/chat-responses/types";
 
 const base = (over: Partial<ChatViaResponsesClientReq> = {}): ChatViaResponsesClientReq => ({
   model: "grok-4.5",

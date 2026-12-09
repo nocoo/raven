@@ -7,15 +7,14 @@ import type { AnthropicMessagesPayload, AnthropicResponse } from "../protocols/a
 import {
   assertChatViaResponsesSupported,
   chatRequestToResponses,
+  type ChatViaResponsesClientReq,
 } from "../protocols/chat-responses/request";
+import { responsesJsonToChatCompletion } from "../protocols/chat-responses/response";
 import {
   adaptResponsesEventToChatChunks,
+  type ChatViaResponsesStreamState,
   initChatViaResponsesStreamState,
 } from "../protocols/chat-responses/stream";
-import type {
-  ChatViaResponsesClientReq,
-  ChatViaResponsesStreamState,
-} from "../protocols/chat-responses/types";
 import {
   adaptAnthropicEventToChatSse,
   anthropicResponseToChat,
@@ -41,7 +40,6 @@ import {
   initChatToResponsesStreamState,
   MissingChatFinishReasonError,
   parseChatChunk,
-  responsesJsonToChat,
   responsesRequestToChat,
   type ChatToResponsesStreamState,
 } from "../protocols/cross-format/responses-chat";
@@ -49,7 +47,7 @@ import {
   extractNonStreamingMeta,
   isTerminalResponseEvent,
   nonCachedInputTokens,
-} from "../protocols/responses/stream-state";
+} from "../protocols/responses/copilot-compat";
 import type { ChatCompletionsPayload, ChatCompletionResponse } from "../upstream/copilot-openai";
 import type { ResponsesPayload } from "../upstream/copilot-responses";
 import type { UpstreamResult } from "../upstream/interface";
@@ -215,7 +213,7 @@ export function makeProtocolConverted(
       if (kind === "responses-passthrough") return resp;
       if (kind === "messages-to-responses") return responsesJsonToAnthropicMessage(resp, model);
       if (kind === "chat-to-messages") return anthropicResponseToChat(resp as AnthropicResponse);
-      if (kind === "chat-to-responses") return responsesJsonToChat(resp, model);
+      if (kind === "chat-to-responses") return responsesJsonToChatCompletion(resp, model);
       if (kind === "responses-to-chat") return chatJsonToResponses(resp as ChatCompletionResponse);
       return chatJsonToResponses(anthropicResponseToChat(resp as AnthropicResponse));
     },

@@ -1,3 +1,6 @@
+import type { ServerSentEvent } from "../../util/sse";
+import { isRecord } from "../shared";
+
 export class GeminiUpstreamError extends Error {
   constructor(message: string) {
     super(message);
@@ -6,26 +9,29 @@ export class GeminiUpstreamError extends Error {
 }
 
 export function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new GeminiUpstreamError("Expected an upstream object");
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) throw new GeminiUpstreamError("Expected an upstream object");
+  return value;
 }
 
-export function geminiError(code: number, message: string) {
-  const statuses: Record<number, string> = {
-    400: "INVALID_ARGUMENT",
-    401: "UNAUTHENTICATED",
-    403: "PERMISSION_DENIED",
-    404: "NOT_FOUND",
-    429: "RESOURCE_EXHAUSTED",
-    499: "CANCELLED",
-    500: "INTERNAL",
-    502: "UNAVAILABLE",
-    503: "UNAVAILABLE",
-    504: "DEADLINE_EXCEEDED",
-  };
-  return { error: { code, message, status: statuses[code] ?? "UNKNOWN" } };
-}
+const GEMINI_STATUSES: Record<number, string> = {
+  400: "INVALID_ARGUMENT",
+  401: "UNAUTHENTICATED",
+  403: "PERMISSION_DENIED",
+  404: "NOT_FOUND",
+  429: "RESOURCE_EXHAUSTED",
+  499: "CANCELLED",
+  500: "INTERNAL",
+  502: "UNAVAILABLE",
+  503: "UNAVAILABLE",
+  504: "DEADLINE_EXCEEDED",
+};
+
+export const geminiError = (code: number, message: string) => ({
+  error: { code, message, status: GEMINI_STATUSES[code] ?? "UNKNOWN" },
+});
+
+const nonNegInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 export function geminiUsage(value: unknown): Record<string, number> | undefined {
   if (value == null) return undefined;
@@ -36,24 +42,17 @@ export function geminiUsage(value: unknown): Record<string, number> | undefined 
     ["completion_tokens", "candidatesTokenCount"],
     ["total_tokens", "totalTokenCount"],
   ] as const) {
-    const n = usage[key];
-    if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) result[field] = n;
+    if (nonNegInt(usage[key])) result[field] = usage[key];
   }
-  const details = usage.prompt_tokens_details;
-  if (details && typeof details === "object") {
-    const cached = (details as Record<string, unknown>).cached_tokens;
-    if (typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0)
-      result.cachedContentTokenCount = cached;
-  }
-  const completionDetails = usage.completion_tokens_details as
-    | { reasoning_tokens?: unknown }
-    | null
-    | undefined;
-  const thoughts = completionDetails?.reasoning_tokens ?? usage.reasoning_tokens;
+  const promptDetails = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
+  if (nonNegInt(promptDetails?.cached_tokens))
+    result.cachedContentTokenCount = promptDetails.cached_tokens;
+  const compDetails = isRecord(usage.completion_tokens_details)
+    ? usage.completion_tokens_details
+    : null;
+  const thoughts = compDetails?.reasoning_tokens ?? usage.reasoning_tokens;
   if (
-    typeof thoughts === "number" &&
-    Number.isSafeInteger(thoughts) &&
-    thoughts >= 0 &&
+    nonNegInt(thoughts) &&
     (result.candidatesTokenCount === undefined || thoughts <= result.candidatesTokenCount)
   ) {
     result.thoughtsTokenCount = thoughts;
@@ -106,8 +105,7 @@ export function chatToGemini(value: unknown, includeThoughts: boolean) {
     throw new GeminiUpstreamError("Upstream returned no choices");
   const candidates = response.choices.map((raw) => {
     const choice = object(raw);
-    if (!Number.isSafeInteger(choice.index) || Number(choice.index) < 0)
-      throw new GeminiUpstreamError("Invalid upstream choice index");
+    if (!nonNegInt(choice.index)) throw new GeminiUpstreamError("Invalid upstream choice index");
     const message = object(choice.message);
     const parts = geminiTextParts(message, includeThoughts);
     const finishReason = message.refusal ? "SAFETY" : geminiFinish(choice.finish_reason);
@@ -131,4 +129,135 @@ export function chatToGemini(value: unknown, includeThoughts: boolean) {
     ...(typeof response.id === "string" ? { responseId: response.id } : {}),
     ...(usageMetadata ? { usageMetadata } : {}),
   };
+}
+
+// --- Streaming Chat -> Gemini ---
+export interface GeminiStreamState {
+  model: string;
+  responseId?: string;
+  includeThoughts: boolean;
+  done: boolean;
+  failed: boolean;
+  usage?: unknown;
+  choices: Map<
+    number,
+    {
+      finished: boolean;
+      refused: boolean;
+      calls: Map<number, { id: string; name: string; args: string }>;
+    }
+  >;
+}
+
+export function createGeminiStream(model: string, includeThoughts: boolean): GeminiStreamState {
+  return { model, includeThoughts, done: false, failed: false, choices: new Map() };
+}
+
+export function chatChunkToGemini(
+  chunk: ServerSentEvent,
+  state: GeminiStreamState,
+): { data: string }[] {
+  if (state.done || state.failed) return [];
+  const data = chunk.data?.trim();
+  if (!data) return [];
+  if (data === "[DONE]") {
+    if (!state.choices.size || [...state.choices.values()].some((c) => !c.finished))
+      throw new GeminiUpstreamError("Truncated upstream choices");
+    state.done = true;
+    return [];
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    throw new GeminiUpstreamError("Malformed upstream stream JSON");
+  }
+  const body = object(value);
+  if (chunk.event === "error" || body.error) {
+    state.failed = true;
+    return [{ data: JSON.stringify(geminiError(502, "Upstream stream failed")) }];
+  }
+  if (typeof body.model === "string") state.model = body.model;
+  if (typeof body.id === "string") state.responseId = body.id;
+  if (body.usage != null) state.usage = body.usage;
+  if (!Array.isArray(body.choices))
+    throw new GeminiUpstreamError("Upstream stream omitted choices");
+
+  const candidates: Record<string, unknown>[] = [];
+  for (const raw of body.choices) {
+    const choice = object(raw);
+    if (!nonNegInt(choice.index)) throw new GeminiUpstreamError("Invalid upstream choice index");
+    let acc = state.choices.get(choice.index);
+    if (!acc) {
+      acc = { finished: false, refused: false, calls: new Map() };
+      state.choices.set(choice.index, acc);
+    }
+    if (acc.finished) throw new GeminiUpstreamError("Upstream content followed a finished choice");
+    const delta = object(choice.delta);
+    acc.refused ||= typeof delta.refusal === "string" && delta.refusal.length > 0;
+    const parts = geminiTextParts(delta, state.includeThoughts);
+    if (delta.tool_calls != null) {
+      if (!Array.isArray(delta.tool_calls))
+        throw new GeminiUpstreamError("Invalid streamed tool calls");
+      for (const rawCall of delta.tool_calls) {
+        const call = object(rawCall);
+        if (call.type != null && call.type !== "function")
+          throw new GeminiUpstreamError("Unsupported streamed tool type");
+        if (!nonNegInt(call.index)) throw new GeminiUpstreamError("Invalid streamed tool index");
+        const tool = acc.calls.get(call.index) ?? { id: "", name: "", args: "" };
+        if (call.id != null) {
+          if (typeof call.id !== "string" || (tool.id && tool.id !== call.id))
+            throw new GeminiUpstreamError("Unstable streamed tool ID");
+          tool.id = call.id;
+        }
+        if (call.function != null) {
+          const fn = object(call.function);
+          if (fn.name != null) {
+            if (typeof fn.name !== "string")
+              throw new GeminiUpstreamError("Invalid streamed function name");
+            tool.name += fn.name;
+          }
+          if (fn.arguments != null) {
+            if (typeof fn.arguments !== "string")
+              throw new GeminiUpstreamError("Invalid streamed function arguments");
+            tool.args += fn.arguments;
+          }
+        }
+        acc.calls.set(call.index, tool);
+      }
+    }
+    let finishReason: string | undefined;
+    if (choice.finish_reason != null) {
+      finishReason = acc.refused ? "SAFETY" : geminiFinish(choice.finish_reason);
+      if (finishReason === "STOP") {
+        for (const [, call] of [...acc.calls.entries()].sort(([a], [b]) => a - b))
+          parts.push(geminiFunctionCall(call.id, call.name, call.args));
+      }
+      acc.finished = true;
+    }
+    if (parts.length || finishReason)
+      candidates.push({
+        index: choice.index,
+        content: { role: "model", parts },
+        ...(finishReason ? { finishReason } : {}),
+      });
+  }
+  const usageMetadata = geminiUsage(body.usage);
+  if (!candidates.length && !usageMetadata) return [];
+  return [
+    {
+      data: JSON.stringify({
+        candidates,
+        modelVersion: state.model,
+        ...(state.responseId ? { responseId: state.responseId } : {}),
+        ...(usageMetadata ? { usageMetadata } : {}),
+      }),
+    },
+  ];
+}
+
+export function finishGeminiStream(state: GeminiStreamState): { data: string }[] {
+  if (!state.done && !state.failed)
+    throw new GeminiUpstreamError("Truncated upstream stream: missing terminator");
+  return [];
 }

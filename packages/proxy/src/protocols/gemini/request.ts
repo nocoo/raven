@@ -7,6 +7,7 @@ import type {
   Message,
   ToolCall,
 } from "../../upstream/copilot-openai";
+import { isRecord } from "../shared";
 
 const jsonObject = z.record(z.string(), z.json());
 const name = z.string().min(1);
@@ -22,7 +23,6 @@ const imagePart = z.strictObject({ inlineData: inlineImage });
 const resultImagePart = z.strictObject({
   inlineData: inlineImage.extend({ displayName: z.string().optional() }),
 });
-// Gemini CLI sends this unsigned-call marker literally; Antigravity encodes it as Gemini bytes.
 const unsignedCallMarker = "skip_thought_signature_validator";
 const callPart = z.strictObject({
   functionCall: z.strictObject({ id: name.optional(), name, args: jsonObject.optional() }),
@@ -95,10 +95,10 @@ export type GeminiPayload = z.infer<typeof request> & { model: string; stream: b
 
 export function parseGeminiRequest(value: unknown, model: string, stream: boolean): GeminiPayload {
   const parsed = request.safeParse(value);
-  if (!parsed.success) {
-    const field = parsed.error.issues[0]?.path.join(".") || "request";
-    throw new ClientInputError(`Unsupported or invalid Gemini field: ${field}`);
-  }
+  if (!parsed.success)
+    throw new ClientInputError(
+      `Unsupported or invalid Gemini field: ${parsed.error.issues[0]?.path.join(".") || "request"}`,
+    );
   return { ...parsed.data, model, stream };
 }
 
@@ -115,39 +115,33 @@ export function parseGeminiTokenRequest(value: unknown, model: string): GeminiPa
 }
 
 export function geminiSchema(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== "object" || Array.isArray(input))
-    throw new ClientInputError("Invalid Gemini schema");
-  const value = input as Record<string, unknown>;
-  const result = { ...value };
-  if (typeof value.type === "string") result.type = value.type.toLowerCase();
-  if (value.nullable === true && result.type) result.type = [result.type, "null"];
+  if (!isRecord(input)) throw new ClientInputError("Invalid Gemini schema");
+  const result = { ...input };
+  if (typeof input.type === "string") result.type = input.type.toLowerCase();
+  if (input.nullable === true && result.type) result.type = [result.type, "null"];
   delete result.nullable;
   delete result.propertyOrdering;
-  if (value.properties !== undefined) {
-    if (
-      !value.properties ||
-      typeof value.properties !== "object" ||
-      Array.isArray(value.properties)
-    )
-      throw new ClientInputError("Invalid Gemini schema properties");
+  if (input.properties !== undefined) {
+    if (!isRecord(input.properties)) throw new ClientInputError("Invalid Gemini schema properties");
     result.properties = Object.fromEntries(
-      Object.entries(value.properties).map(([key, schema]) => [key, geminiSchema(schema)]),
+      Object.entries(input.properties).map(([k, s]) => [k, geminiSchema(s)]),
     );
   }
-  if (value.items !== undefined) result.items = geminiSchema(value.items);
+  if (input.items !== undefined) result.items = geminiSchema(input.items);
   for (const key of ["anyOf", "oneOf", "allOf"] as const) {
-    if (value[key] !== undefined) {
-      if (!Array.isArray(value[key]))
+    if (input[key] !== undefined) {
+      if (!Array.isArray(input[key]))
         throw new ClientInputError("Invalid Gemini schema alternatives");
-      result[key] = value[key].map(geminiSchema);
+      result[key] = input[key].map(geminiSchema);
     }
   }
   return result;
 }
 
-function chatImage(image: z.infer<typeof inlineImage>): ImagePart {
-  return { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.data}` } };
-}
+const chatImage = (image: z.infer<typeof inlineImage>): ImagePart => ({
+  type: "image_url",
+  image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+});
 
 export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
   const messages: Message[] = [];
@@ -158,16 +152,12 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
   if (req.systemInstruction)
     messages.push({
       role: "system",
-      content: req.systemInstruction.parts.map((part) => part.text).join("\n"),
+      content: req.systemInstruction.parts.map((p) => p.text).join("\n"),
     });
   for (const [turn, item] of req.contents.entries()) {
-    // Antigravity labels a turn of ID-bearing tool results as "model".
-    // Handle it as tool output; each ID and name must still match a pending call below.
     const assistant =
       item.role === "model" &&
-      !item.parts.every(
-        (part) => "functionResponse" in part && part.functionResponse.id !== undefined,
-      );
+      !item.parts.every((p) => "functionResponse" in p && p.functionResponse.id !== undefined);
     const parts: ContentPart[] = [];
     const calls: ToolCall[] = [];
     const results: Message[] = [];
@@ -197,15 +187,15 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
         });
       } else {
         if (assistant) throw new ClientInputError("Function responses require the user role");
-        const result = part.functionResponse;
-        const matches = [...pending.values()].filter((call) =>
-          result.id ? call.id === result.id : call.function.name === result.name,
+        const res = part.functionResponse;
+        const matches = [...pending.values()].filter((c) =>
+          res.id ? c.id === res.id : c.function.name === res.name,
         );
         const [call] = matches;
-        if (matches.length !== 1 || !call || call.function.name !== result.name)
+        if (matches.length !== 1 || !call || call.function.name !== res.name)
           throw new ClientInputError("Function response must identify one pending call");
         pending.delete(call.id);
-        const attachments = result.parts?.map(({ inlineData }) => {
+        const attachments = res.parts?.map(({ inlineData }) => {
           const number = nextImageNumber++;
           toolImages.push(
             { type: "text", text: `Tool result image ${number}` },
@@ -217,7 +207,7 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
           role: "tool",
           tool_call_id: call.id,
           content: JSON.stringify(
-            attachments?.length ? { response: result.response, attachments } : result.response,
+            attachments?.length ? { response: res.response, attachments } : res.response,
           ),
         });
       }
@@ -225,7 +215,6 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
     if (pending.size && (assistant || parts.length))
       throw new ClientInputError("Pending function calls need responses before another message");
     messages.push(...results);
-    // Chat accepts images in user messages. All parallel tool results must precede that message.
     if (pending.size === 0 && toolImages.length) {
       messages.push({ role: "user", content: toolImages });
       toolImages = [];
@@ -239,8 +228,9 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
     for (const call of calls) pending.set(call.id, call);
   }
   if (pending.size) throw new ClientInputError("Pending function calls need responses");
-  if (!messages.some((message) => message.role !== "system"))
+  if (!messages.some((m) => m.role !== "system"))
     throw new ClientInputError("Gemini contents contain no chat messages");
+
   const cfg = req.generationConfig ?? {};
   const payload: ChatCompletionsPayload = {
     model: req.model,
@@ -248,7 +238,7 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
     stream: req.stream,
     ...(req.stream ? { stream_options: { include_usage: true } } : {}),
   };
-  for (const [source, target] of [
+  for (const [src, dst] of [
     ["temperature", "temperature"],
     ["topP", "top_p"],
     ["maxOutputTokens", "max_tokens"],
@@ -256,7 +246,7 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
     ["frequencyPenalty", "frequency_penalty"],
     ["seed", "seed"],
   ] as const) {
-    if (cfg[source] !== undefined) payload[target] = cfg[source];
+    if (cfg[src] !== undefined) payload[dst] = cfg[src];
   }
   if (cfg.stopSequences) payload.stop = cfg.stopSequences;
   const thinking = cfg.thinkingConfig;
@@ -279,42 +269,44 @@ export function geminiToChat(req: GeminiPayload): ChatCompletionsPayload {
           },
         }
       : { type: "json_object" };
-  const declarations = req.tools?.flatMap((tool) => tool.functionDeclarations) ?? [];
-  if (new Set(declarations.map((tool) => tool.name)).size !== declarations.length)
+
+  const declarations = req.tools?.flatMap((t) => t.functionDeclarations) ?? [];
+  if (new Set(declarations.map((t) => t.name)).size !== declarations.length)
     throw new ClientInputError("Duplicate function declaration");
-  if (declarations.length)
-    payload.tools = declarations.map((tool) => {
-      if (tool.parameters && tool.parametersJsonSchema)
+  if (declarations.length) {
+    payload.tools = declarations.map((t) => {
+      if (t.parameters && t.parametersJsonSchema)
         throw new ClientInputError("Use one function parameter schema");
       return {
         type: "function",
         function: {
-          name: tool.name,
-          description: tool.description ?? null,
+          name: t.name,
+          description: t.description ?? null,
           parameters:
-            tool.parametersJsonSchema ??
-            (tool.parameters ? geminiSchema(tool.parameters) : { type: "object", properties: {} }),
+            t.parametersJsonSchema ??
+            (t.parameters ? geminiSchema(t.parameters) : { type: "object", properties: {} }),
         },
       };
     });
+  }
   const choice = req.toolConfig?.functionCallingConfig;
   if (choice) {
     const allowed = choice.allowedFunctionNames ?? [];
-    if (allowed.some((name) => !declarations.some((tool) => tool.name === name)))
+    if (allowed.some((n) => !declarations.some((t) => t.name === n)))
       throw new ClientInputError("Allowed functions must be declared");
     if (allowed.length && choice.mode !== "ANY")
       throw new ClientInputError("Allowed functions require ANY mode");
     if (choice.mode === "ANY") {
       if (!declarations.length) throw new ClientInputError("ANY mode requires functions");
       if (allowed.length && payload.tools)
-        payload.tools = payload.tools.filter((tool) => allowed.includes(tool.function.name));
-      const singleAllowed = allowed.length === 1 ? allowed[0] : undefined;
+        payload.tools = payload.tools.filter((t) => allowed.includes(t.function.name));
       payload.tool_choice =
-        singleAllowed !== undefined
-          ? { type: "function", function: { name: singleAllowed } }
+        allowed.length === 1 && allowed[0]
+          ? { type: "function", function: { name: allowed[0] } }
           : "required";
-    } else if (choice.mode === "NONE") payload.tool_choice = "none";
-    else payload.tool_choice = "auto";
+    } else {
+      payload.tool_choice = choice.mode === "NONE" ? "none" : "auto";
+    }
   }
   return payload;
 }

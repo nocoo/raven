@@ -1,30 +1,40 @@
+import { isRecord } from "./shared";
+
+export { isRecord };
+
 export interface NativeJsonPayload {
   model: string;
   [key: string]: unknown;
+}
+
+export interface SystemonePayload extends NativeJsonPayload {
+  state: unknown;
+  questions: Record<string, Record<string, unknown>>;
+  stream?: false;
+}
+
+export class SystemoneUpstreamError extends Error {
+  override name = "SystemoneUpstreamError";
 }
 
 export type ImageEndpoint = "/v1/images/generations" | "/v1/images/edits";
 
 export function parseImageEdits(form: FormData): NativeJsonPayload {
   const models = form.getAll("model");
-  if (models.length !== 1 || typeof models[0] !== "string" || !models[0].trim()) {
+  if (models.length !== 1 || typeof models[0] !== "string" || !models[0].trim())
     throw new Error("Image edits requires one model");
-  }
   const prompts = form.getAll("prompt");
-  if (prompts.length !== 1 || typeof prompts[0] !== "string" || !prompts[0].trim()) {
+  if (prompts.length !== 1 || typeof prompts[0] !== "string" || !prompts[0].trim())
     throw new Error("Image edits requires one prompt");
-  }
   const images = [...form.getAll("image"), ...form.getAll("image[]")];
-  if (!images.length || images.some((image) => typeof image === "string" || !image.size)) {
+  if (!images.length || images.some((image) => typeof image === "string" || !image.size))
     throw new Error("Image edits requires uploaded image or image[] files");
-  }
-  if (form.getAll("stream").some((stream) => stream !== "false")) {
+  if (form.getAll("stream").some((stream) => stream !== "false"))
     throw new Error("Raven image edits supports non-streaming multipart only");
-  }
   return { model: models[0], form };
 }
 
-export function parseNativeJson(text: string): NativeJsonPayload {
+export function parseNativeJson<T extends NativeJsonPayload = NativeJsonPayload>(text: string): T {
   const json = JSON as typeof JSON & {
     rawJSON(source: string): unknown;
     parse(
@@ -36,12 +46,11 @@ export function parseNativeJson(text: string): NativeJsonPayload {
     typeof value === "number" && context.source !== undefined
       ? json.rawJSON(context.source)
       : value,
-  ) as NativeJsonPayload;
+  ) as T;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+export const parseSystemoneJson = (text: string): SystemonePayload =>
+  parseNativeJson<SystemonePayload>(text);
 
 export function decisionsInputError(value: Record<string, unknown>): string | null {
   if (value.stream !== undefined && value.stream !== false)
@@ -51,16 +60,15 @@ export function decisionsInputError(value: Record<string, unknown>): string | nu
     return "Decisions requires a non-empty questions array";
   if (
     value.questions.some(
-      (question) =>
-        !isRecord(question) ||
-        typeof question.name !== "string" ||
-        !question.name ||
-        typeof question.type !== "string" ||
-        !question.type,
+      (q) =>
+        !isRecord(q) ||
+        typeof q.name !== "string" ||
+        !q.name ||
+        typeof q.type !== "string" ||
+        !q.type,
     )
-  ) {
+  )
     return "Each decision question requires name and type";
-  }
   return null;
 }
 
@@ -72,12 +80,28 @@ export function imagesInputError(value: Record<string, unknown>): string | null 
   return null;
 }
 
+export function systemoneInputError(value: Record<string, unknown>): string | null {
+  if (value.stream !== undefined && value.stream !== false)
+    return "Raven systemone supports non-streaming JSON only";
+  if (!Object.hasOwn(value, "state")) return "Systemone requires state";
+  if (!isRecord(value.questions) || Object.keys(value.questions).length === 0)
+    return "Systemone requires a non-empty questions object";
+  if (
+    Object.values(value.questions).some(
+      (q) => !isRecord(q) || typeof q.type !== "string" || !q.type,
+    )
+  )
+    return "Each systemone question requires a type";
+  return null;
+}
+
 export function nativeJsonError(value: unknown): boolean {
   return isRecord(value) && value.error != null;
 }
 
 export function decisionsFailed(value: unknown): boolean {
-  if (nativeJsonError(value) || !isRecord(value)) return nativeJsonError(value);
+  if (!isRecord(value)) return false;
+  if (value.error != null) return true;
   const answers = value.answers;
   const entries = Array.isArray(answers)
     ? answers
@@ -86,3 +110,5 @@ export function decisionsFailed(value: unknown): boolean {
       : [];
   return entries.some((answer) => isRecord(answer) && answer.type === "refusal");
 }
+
+export const systemoneFailed = decisionsFailed;

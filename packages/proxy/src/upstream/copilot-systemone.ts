@@ -7,7 +7,7 @@ import {
   systemoneFailed,
   SystemoneUpstreamError,
   type SystemonePayload,
-} from "../protocols/systemone";
+} from "../protocols/native-json";
 import { modelFetch, type ModelHttpConfig } from "./model-http";
 
 export interface CopilotSystemoneConfig extends ModelHttpConfig {
