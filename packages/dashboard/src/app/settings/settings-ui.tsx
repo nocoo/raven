@@ -2,8 +2,57 @@
 
 import { Button, Input, Label, LayerCard, Switch } from "@nocoo/basalt";
 import { Loader2, Plus, Trash2, type LucideIcon } from "@nocoo/basalt/icons";
-import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useCallback, useState } from "react";
 import { SectionIcon, type SectionIconTone } from "@/components/section-icon";
+import type { OptimizationInfo } from "@/lib/types";
+
+export function useSettingAction() {
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(
+    async <T = unknown>(
+      request: () => Promise<Response>,
+      onOk?: (data: T) => void,
+    ): Promise<boolean> => {
+      setSaving(true);
+      setError(null);
+      try {
+        const res = await request();
+        if (res.ok) {
+          if (onOk) onOk((await res.json()) as T);
+          router.refresh();
+          return true;
+        }
+        const body = await res.json().catch(() => null);
+        setError(body?.error?.message ?? body?.error ?? `Save failed (${res.status})`);
+        return false;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Network error");
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [router],
+  );
+
+  const putSetting = useCallback(
+    (key: string, value: string) =>
+      run(() =>
+        fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, value }),
+        }),
+      ),
+    [run],
+  );
+
+  return { saving, error, setError, run, putSetting };
+}
 
 export function SettingsCard({
   title,
@@ -74,6 +123,81 @@ export function SettingToggleRow({
       </div>
       {error ? <p className="text-xs text-basalt-destructive">{error}</p> : null}
     </div>
+  );
+}
+
+function ToggleSettingItem({
+  id,
+  label,
+  description,
+  info,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  info: OptimizationInfo;
+}) {
+  const [enabled, setEnabled] = useState(info.enabled);
+  const { saving, error, putSetting } = useSettingAction();
+
+  const onToggle = async (checked: boolean) => {
+    setEnabled(checked);
+    const ok = await putSetting(info.key, checked ? "true" : "false");
+    if (!ok) setEnabled(!checked);
+  };
+
+  return (
+    <SettingToggleRow
+      id={id}
+      label={label}
+      description={description}
+      checked={enabled}
+      onCheckedChange={onToggle}
+      disabled={saving}
+      saving={saving}
+      error={error}
+    />
+  );
+}
+
+export function ToggleSettingsCard({
+  title,
+  icon,
+  tone,
+  prefix,
+  items,
+  data,
+  emptyText,
+}: {
+  title: string;
+  icon: LucideIcon;
+  tone: SectionIconTone;
+  prefix: string;
+  items: ReadonlyArray<{ id: string; label: string; description: string }>;
+  data: Record<string, OptimizationInfo>;
+  emptyText?: string;
+}) {
+  const present = items.filter((item) => data[item.id]);
+  return (
+    <SettingsCard title={title} icon={icon} tone={tone}>
+      {present.length === 0 && emptyText ? (
+        <p className="text-sm text-basalt-muted-foreground">{emptyText}</p>
+      ) : (
+        present.map((item) => {
+          const info = data[item.id];
+          if (!info) return null;
+          return (
+            <ToggleSettingItem
+              key={item.id}
+              id={`${prefix}-${item.id}`}
+              label={item.label}
+              description={item.description}
+              info={info}
+            />
+          );
+        })
+      )}
+    </SettingsCard>
   );
 }
 

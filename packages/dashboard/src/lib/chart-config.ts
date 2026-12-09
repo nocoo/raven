@@ -20,12 +20,6 @@ export const CHART_COLORS = {
   muted: chartMuted,
 } as const;
 
-export const TOOLTIP_STYLES = {
-  container: "rounded-md border bg-basalt-popover px-3 py-2 text-sm shadow-md",
-  title: "font-medium",
-  value: "text-basalt-muted-foreground",
-} as const;
-
 export function formatCompact(value: number): string {
   if (!Number.isFinite(value)) return "—";
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;

@@ -8,180 +8,134 @@ import {
   Input,
   Switch,
 } from "@nocoo/basalt";
-import { Loader2, Search } from "@nocoo/basalt/icons";
-import { useRouter } from "next/navigation";
+import { Bug, Loader2, Search } from "@nocoo/basalt/icons";
 import { useState } from "react";
-import { SettingNote, SettingsCard } from "./settings-ui";
+import type { OptimizationInfo, ServerToolInfo } from "@/lib/types";
+import { SettingNote, SettingsCard, ToggleSettingsCard, useSettingAction } from "./settings-ui";
 
-interface ServerToolsContentProps {
-  data: Record<string, { enabled: boolean; has_api_key: boolean }>;
-}
-
-const SERVER_TOOL_ITEMS = [
+const DEBUG_ITEMS = [
   {
-    id: "web_search",
-    label: "Web Search",
-    description: "Run web search through Tavily for Copilot requests.",
-    key: "st_web_search_enabled",
-    apiKeyKey: "st_web_search_api_key",
+    id: "tool_call_debug",
+    label: "Tool Call Debug",
+    description: "Include tool-call details in live logs.",
   },
 ];
 
-export function ServerToolsContent({ data }: ServerToolsContentProps) {
-  const router = useRouter();
+export function ServerToolsContent({
+  data,
+  debug,
+}: {
+  data: Record<string, ServerToolInfo>;
+  debug: Record<string, OptimizationInfo>;
+}) {
   const webSearch = data.web_search;
-
+  const hasKey = webSearch?.has_api_key ?? false;
   const [enabled, setEnabled] = useState(webSearch?.enabled ?? false);
-  const [expanded, setExpanded] = useState(Boolean(webSearch?.enabled || webSearch?.has_api_key));
+  const [expanded, setExpanded] = useState(Boolean(webSearch?.enabled || hasKey));
   const [apiKey, setApiKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [savingKey, setSavingKey] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [keyError, setKeyError] = useState<string | null>(null);
+  const toggleAction = useSettingAction();
+  const keyAction = useSettingAction();
 
-  async function handleToggle(checked: boolean) {
+  const onToggle = async (checked: boolean) => {
     setEnabled(checked);
-    setSaving(true);
-    setError(null);
-
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: "st_web_search_enabled", value: checked ? "true" : "false" }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to update setting");
-      }
-
+    if (await toggleAction.putSetting("st_web_search_enabled", checked ? "true" : "false")) {
       if (checked) setExpanded(true);
-      router.refresh();
-    } catch (err) {
+    } else {
       setEnabled(!checked);
-      setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setSaving(false);
     }
-  }
+  };
 
-  async function handleSaveKey() {
-    if (!apiKey.trim()) {
-      setKeyError("API key is required");
-      return;
-    }
-
-    setSavingKey(true);
-    setKeyError(null);
-
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: "st_web_search_api_key", value: apiKey.trim() }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to save API key");
-      }
-
-      setApiKey("");
-      router.refresh();
-    } catch (err) {
-      setKeyError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setSavingKey(false);
-    }
-  }
+  const onSaveKey = async () => {
+    if (!apiKey.trim()) return keyAction.setError("API key is required");
+    if (await keyAction.putSetting("st_web_search_api_key", apiKey.trim())) setApiKey("");
+  };
 
   return (
-    <>
-      {SERVER_TOOL_ITEMS.map((item) => {
-        const itemEnabled = item.id === "web_search" ? enabled : false;
-        const hasKey = item.id === "web_search" ? (webSearch?.has_api_key ?? false) : false;
-
-        return (
-          <SettingsCard
-            key={item.id}
-            title={item.label}
-            icon={Search}
-            tone="blue"
-            action={
-              <div className="flex items-center gap-2">
-                {saving ? (
-                  <Loader2 className="h-3 w-3 animate-spin text-basalt-muted-foreground" />
-                ) : null}
-                <Switch
-                  id={`st-${item.id}`}
-                  aria-label={item.label}
-                  checked={itemEnabled}
-                  onCheckedChange={handleToggle}
-                  disabled={saving}
+    <div className="settings-grid">
+      <SettingsCard
+        title="Web Search"
+        icon={Search}
+        tone="blue"
+        action={
+          <div className="flex items-center gap-2">
+            {toggleAction.saving ? (
+              <Loader2 className="h-3 w-3 animate-spin text-basalt-muted-foreground" />
+            ) : null}
+            <Switch
+              id="st-web_search"
+              aria-label="Web Search"
+              checked={enabled}
+              onCheckedChange={onToggle}
+              disabled={toggleAction.saving}
+            />
+          </div>
+        }
+      >
+        <SettingNote>Run web search through Tavily for Copilot requests.</SettingNote>
+        {toggleAction.error ? (
+          <p role="alert" className="text-xs text-basalt-destructive">
+            {toggleAction.error}
+          </p>
+        ) : null}
+        {!hasKey && enabled ? (
+          <p className="text-xs text-basalt-warning">API key required for search functionality</p>
+        ) : null}
+        <Collapsible open={expanded} onOpenChange={setExpanded}>
+          <CollapsibleTrigger className="w-full justify-between text-xs">
+            API key · {hasKey ? "Configured" : "Not configured"}
+          </CollapsibleTrigger>
+          <CollapsibleContent unstyled>
+            <div className="space-y-3 pt-3">
+              <div className="flex gap-2">
+                <Input
+                  type="password"
+                  aria-label="Tavily API key"
+                  placeholder={hasKey ? "Update API key..." : "Enter Tavily API key..."}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  disabled={keyAction.saving}
+                  className="h-8 flex-1 text-xs"
                 />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onSaveKey}
+                  disabled={keyAction.saving || !apiKey.trim()}
+                  className="h-8 shrink-0 px-3 text-xs"
+                >
+                  {keyAction.saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
+                </Button>
               </div>
-            }
-          >
-            <SettingNote>{item.description}</SettingNote>
-            {error ? (
-              <p role="alert" className="text-xs text-basalt-destructive">
-                {error}
-              </p>
-            ) : null}
-            {!hasKey && itemEnabled ? (
-              <p className="text-xs text-basalt-warning">
-                API key required for search functionality
-              </p>
-            ) : null}
-            <Collapsible open={expanded} onOpenChange={setExpanded}>
-              <CollapsibleTrigger className="w-full justify-between text-xs">
-                API key · {hasKey ? "Configured" : "Not configured"}
-              </CollapsibleTrigger>
-              <CollapsibleContent unstyled>
-                <div className="space-y-3 pt-3">
-                  <div className="flex gap-2">
-                    <Input
-                      type="password"
-                      aria-label="Tavily API key"
-                      placeholder={hasKey ? "Update API key..." : "Enter Tavily API key..."}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      disabled={savingKey}
-                      className="h-8 flex-1 text-xs"
-                    />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleSaveKey}
-                      disabled={savingKey || !apiKey.trim()}
-                      className="h-8 shrink-0 px-3 text-xs"
-                    >
-                      {savingKey ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
-                    </Button>
-                  </div>
-                  <SettingNote>
-                    Get your API key at{" "}
-                    <a
-                      href="https://tavily.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-basalt-foreground"
-                    >
-                      tavily.com
-                    </a>
-                  </SettingNote>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-            {keyError ? (
-              <p role="alert" className="text-xs text-basalt-destructive">
-                {keyError}
-              </p>
-            ) : null}
-          </SettingsCard>
-        );
-      })}
-    </>
+              <SettingNote>
+                Get your API key at{" "}
+                <a
+                  href="https://tavily.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-basalt-foreground"
+                >
+                  tavily.com
+                </a>
+              </SettingNote>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+        {keyAction.error ? (
+          <p role="alert" className="text-xs text-basalt-destructive">
+            {keyAction.error}
+          </p>
+        ) : null}
+      </SettingsCard>
+
+      <ToggleSettingsCard
+        title="Debugging"
+        icon={Bug}
+        tone="purple"
+        prefix="debug"
+        items={DEBUG_ITEMS}
+        data={debug}
+        emptyText="Debug settings not available"
+      />
+    </div>
   );
 }
