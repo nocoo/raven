@@ -97,7 +97,6 @@ test("removed pattern payloads and malformed mutations are rejected locally", as
 });
 
 test("migration summary is a safe entity and old live health GET is removed", async () => {
-  expect((await h.request("/api/upstreams/migration")).status).toBe(200);
   expect((await h.request(`/api/upstreams/${COPILOT_UPSTREAM_ID}/models`)).status).toBe(404);
   expect(network).not.toHaveBeenCalled();
 });

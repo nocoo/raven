@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { Hono } from "hono";
 
-import { createLiveRoute } from "../../src/routes/live.ts";
+import { createManagementRoutes } from "../../src/routes/management";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -21,7 +21,7 @@ function makeMockDb(healthy = true) {
 
 function buildApp(db: any) {
   const app = new Hono();
-  app.route("/", createLiveRoute(db));
+  app.route("/", createManagementRoutes({ db: db }));
   return app;
 }
 

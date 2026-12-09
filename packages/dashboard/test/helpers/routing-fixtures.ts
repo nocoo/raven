@@ -1,6 +1,5 @@
 import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../src/lib/routing-model";
 import type {
-  MigrationSummary,
   ProviderPublic,
   QuotaPolicy,
   RoutingRule,
@@ -156,19 +155,6 @@ export const fixtureRules = [
     ],
   }),
 ];
-export const fixtureMigration: MigrationSummary = {
-  migrated_at: FIXTURE_NOW,
-  upstreams: [
-    {
-      id: "custom:research",
-      name: "Research gateway",
-      retained_models: ["research-manual"],
-      discarded_patterns: ["research-*"],
-    },
-  ],
-  keys: [{ id: "key:fixture", name: "Work laptop", rule_id: COPILOT_RULE_ID }],
-};
-
 export const fixtureRequestRouting: RequestRouting = {
   requested_model: "auto",
   resolved_model: "gpt-5.6-sol",

@@ -37,7 +37,6 @@ beforeEach(() => {
   Object.assign(state, {
     copilotToken: "fixture-copilot-token",
     copilotApiBaseUrl: "https://api.enterprise.githubcopilot.com",
-    githubToken: "fixture-github-token",
     rateLimitSeconds: null,
     socks5Enabled: false,
     ipWhitelistEnabled: false,
@@ -336,7 +335,7 @@ test("Google keys cannot authorize management or other API families; query keys 
   const key = createApiKey(h.db, "Revoked", COPILOT_RULE_ID);
   revokeApiKey(h.db, key.id);
   expect((await h.request(path, body, "POST", key.key)).status).toBe(401);
-  const empty = createApp({ db: h.db, githubToken: "fixture" });
+  const empty = createApp({ db: h.db });
   expect((await empty.request(path, { method: "POST", body: JSON.stringify(body) })).status).toBe(
     401,
   );

@@ -40,7 +40,6 @@ beforeEach(() => {
   Object.assign(state, {
     copilotToken: "fixture-copilot-token",
     copilotApiBaseUrl: "https://api.enterprise.githubcopilot.com",
-    githubToken: "fixture-github-token",
     rateLimitSeconds: null,
     socks5Enabled: false,
     ipWhitelistEnabled: false,
@@ -179,7 +178,7 @@ test.each(["", "wrong", "fixture-internal"])(
 );
 
 test("empty auth configuration does not grant access, and revoked keys stay rejected", async () => {
-  const app = createApp({ db: h.db, githubToken: "fixture" });
+  const app = createApp({ db: h.db });
   expect(
     (await app.request("/v1/systemone", { method: "POST", body: JSON.stringify(payload) })).status,
   ).toBe(401);

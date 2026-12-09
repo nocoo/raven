@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Database } from "bun:sqlite";
-import { createIPLookupRoute } from "../../src/routes/ip-lookup";
+import { createManagementRoutes } from "../../src/routes/management";
 afterEach(() => {
   vi.restoreAllMocks();
 });
 it("uses Echo only on demand, checks returned IP and caches for 24 hours", async () => {
   const db = new Database(":memory:");
-  const route = createIPLookupRoute(db, "fixture-echo");
+  const route = createManagementRoutes({ db: db, ipLookupApiKey: "fixture-echo" });
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({
       ip: "1.1.1.1",
@@ -30,12 +30,15 @@ it("uses Echo only on demand, checks returned IP and caches for 24 hours", async
   expect((await route.request("/ip-lookup?ip=1.1.1.1")).status).toBe(502);
   for (const ip of ["", "bad", "127.0.0.1", "::1", "10.0.0.1"])
     expect((await route.request(`/ip-lookup?ip=${ip}`)).status).toBe(400);
-  expect((await createIPLookupRoute(db, "").request("/ip-lookup?ip=8.8.8.8")).status).toBe(503);
+  expect(
+    (await createManagementRoutes({ db: db, ipLookupApiKey: "" }).request("/ip-lookup?ip=8.8.8.8"))
+      .status,
+  ).toBe(503);
   db.close();
 });
 it("handles IPv6, empty location, timeout, malformed responses and upstream errors", async () => {
   const db = new Database(":memory:");
-  const route = createIPLookupRoute(db, "fixture-echo");
+  const route = createManagementRoutes({ db: db, ipLookupApiKey: "fixture-echo" });
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(Response.json({ ip: "2606:4700:0:0:0:0:0:1111", location: null }));

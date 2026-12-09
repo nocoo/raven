@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { Hono } from "hono";
-import { createConnectionInfoRoute } from "../../src/routes/connection-info";
+import { createManagementRoutes } from "../../src/routes/management";
 import { replaceCatalog } from "../../src/db/catalog";
 import { routingHarness } from "../helpers/routing";
 
@@ -31,7 +31,7 @@ test.each([null, "https://proxy.example.test"])(
   "connection info builds the configured base URL %s",
   async (baseUrl) => {
     const app = new Hono();
-    app.route("/api", createConnectionInfoRoute({ db: h.db, port: 9876, baseUrl }));
+    app.route("/api", createManagementRoutes({ db: h.db, port: 9876, baseUrl }));
     expect(await (await app.request("/api/connection-info")).json()).toMatchObject({
       base_url: baseUrl ?? "http://localhost:9876",
       models: ["auto"],

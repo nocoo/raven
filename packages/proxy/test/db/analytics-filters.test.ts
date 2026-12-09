@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  appendFilters,
   buildWhereClause,
   parseAnalyticsFilters,
   type AnalyticsFilterParams,
@@ -128,32 +127,6 @@ describe("buildWhereClause", () => {
 // ---------------------------------------------------------------------------
 // appendFilters
 // ---------------------------------------------------------------------------
-
-describe("appendFilters", () => {
-  test("returns empty when both base and filters are empty", () => {
-    const result = appendFilters("", {});
-    expect(result.where).toBe("");
-    expect(result.bindings).toEqual([]);
-  });
-
-  test("returns only base when no filter params", () => {
-    const result = appendFilters("timestamp >= 1000", {});
-    expect(result.where).toBe("WHERE timestamp >= 1000");
-    expect(result.bindings).toEqual([]);
-  });
-
-  test("returns only filters when no base condition", () => {
-    const result = appendFilters("", { model: "claude-3" });
-    expect(result.where).toBe("WHERE model = ?");
-    expect(result.bindings).toEqual(["claude-3"]);
-  });
-
-  test("combines base and filters with AND", () => {
-    const result = appendFilters("timestamp >= 1000", { model: "claude-3", status: "error" });
-    expect(result.where).toBe("WHERE timestamp >= 1000 AND model = ? AND status = ?");
-    expect(result.bindings).toEqual(["claude-3", "error"]);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // parseAnalyticsFilters (via Hono app to get real Context)

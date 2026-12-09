@@ -1,9 +1,5 @@
 import type { Database } from "bun:sqlite";
-import {
-  getRetentionDays,
-  migrateHistoryRetention,
-  pruneRequestHistory,
-} from "../db/history-retention";
+import { getRetentionDays, migrateHistoryRetention, pruneRequestHistory } from "../db/settings";
 import { logger } from "../util/logger";
 
 export function startHistoryRetention(db: Database): () => void {

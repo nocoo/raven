@@ -1,4 +1,4 @@
-import net from "node:net";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { SocksClient } from "socks";
 import type { UpstreamRecord } from "../core/routing-types";
 import type { State } from "./state";
@@ -17,14 +17,14 @@ export class Socks5BridgeUnavailableError extends Error {
   }
 }
 
-let bridgeServer: net.Server | null = null;
+let bridgeServer: Server | null = null;
 let bridgePort: number | null = null;
 let currentConfig: Socks5BridgeConfig | null = null;
 
 export const getBridgePort = (): number | null => bridgePort;
 
-export function createBridgeServer(config: Socks5BridgeConfig): net.Server {
-  return net.createServer((client) => {
+export function createBridgeServer(config: Socks5BridgeConfig): Server {
+  return createServer((client) => {
     client.once("data", async (buf) => {
       const m = buf.toString().match(/^CONNECT\s+([^:\s]+):(\d+)\s+HTTP\/\d\.\d/);
       if (!m?.[1] || !m[2]) {
@@ -77,7 +77,7 @@ export async function startBridge(config: Socks5BridgeConfig): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as net.AddressInfo;
+      const { port } = server.address() as AddressInfo;
       bridgeServer = server;
       bridgePort = port;
       currentConfig = { ...config };

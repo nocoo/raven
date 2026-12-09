@@ -1,12 +1,6 @@
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 import { Database } from "bun:sqlite";
-import {
-  initSettings,
-  getSetting,
-  setSetting,
-  deleteSetting,
-  getAllSettings,
-} from "../../src/db/settings.ts";
+import { initSettings, getSetting, setSetting, deleteSetting } from "../../src/db/settings.ts";
 
 let db: Database;
 
@@ -115,35 +109,5 @@ describe("deleteSetting", () => {
     setSetting(db, "once", "value");
     expect(deleteSetting(db, "once")).toBe(true);
     expect(deleteSetting(db, "once")).toBe(false);
-  });
-});
-
-describe("getAllSettings", () => {
-  test("returns empty object when no settings", () => {
-    const result = getAllSettings(db);
-    expect(result).toEqual({});
-  });
-
-  test("returns all settings as key-value pairs", () => {
-    setSetting(db, "a", "1");
-    setSetting(db, "b", "2");
-    setSetting(db, "c", "3");
-    const result = getAllSettings(db);
-    expect(result).toEqual({ a: "1", b: "2", c: "3" });
-  });
-
-  test("reflects latest values after updates", () => {
-    setSetting(db, "key", "old");
-    setSetting(db, "key", "new");
-    const result = getAllSettings(db);
-    expect(result).toEqual({ key: "new" });
-  });
-
-  test("excludes deleted settings", () => {
-    setSetting(db, "keep", "yes");
-    setSetting(db, "delete", "no");
-    deleteSetting(db, "delete");
-    const result = getAllSettings(db);
-    expect(result).toEqual({ keep: "yes" });
   });
 });

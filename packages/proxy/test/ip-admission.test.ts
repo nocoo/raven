@@ -34,7 +34,6 @@ const app = () =>
     db: fixture.db,
     apiKey: "fixture-api",
     internalKey: "fixture-management",
-    githubToken: "fixture-github",
   });
 const env = (ip: string | null) => ({ remoteAddress: ip });
 

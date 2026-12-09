@@ -1,154 +1,95 @@
-import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
-import { getSetting, setSetting, deleteSetting } from "../db/settings";
+import { Hono, type Context } from "hono";
+import { parseRetentionDays, RETENTION_SETTING } from "../core/history-retention";
+import { deleteSetting, getRetentionDays, getSetting, setSetting } from "../db/settings";
 import {
-  cacheVersions,
+  cacheCorsSettings,
   cacheOptimizations,
   cacheServerTools,
-  cacheCorsSettings,
+  cacheVersions,
+  state,
 } from "../lib/state";
-import { state } from "../lib/state";
-import {
-  parseRetentionDays,
-  RETENTION_SETTING,
-  type RetentionDays,
-} from "../core/history-retention";
-import { getRetentionDays } from "../db/history-retention";
 
-// ---------------------------------------------------------------------------
-// Key definitions
-// ---------------------------------------------------------------------------
-
-/** Version setting keys (semver values). */
-const VERSION_KEYS = ["vscode_version", "copilot_chat_version"] as const;
-
-/** Optimization setting keys (boolean "true"/"false" values). */
-const OPTIMIZATION_KEYS = [
-  "opt_sanitize_orphaned_tool_results",
-  "opt_reorder_tool_results",
-  "tool_call_debug",
-] as const;
-
-/** Server tool setting keys. */
-const SERVER_TOOL_KEYS = ["st_web_search_enabled", "st_web_search_api_key"] as const;
-
-/** Server tool boolean keys (for validation). */
-const SERVER_TOOL_BOOLEAN_KEYS = ["st_web_search_enabled"] as const;
-
-/** CORS setting keys. */
-const CORS_KEYS = ["cors_enabled", "cors_allowed_origins"] as const;
-
-/** CORS boolean keys (for validation). */
-const CORS_BOOLEAN_KEYS = ["cors_enabled"] as const;
-
-type VersionKey = (typeof VERSION_KEYS)[number];
-type OptimizationKey = (typeof OPTIMIZATION_KEYS)[number];
-type ServerToolKey = (typeof SERVER_TOOL_KEYS)[number];
-type CorsKey = (typeof CORS_KEYS)[number];
-
-/** All known setting keys accepted by the API. */
-const KNOWN_KEYS = [
-  ...VERSION_KEYS,
-  ...OPTIMIZATION_KEYS,
-  ...SERVER_TOOL_KEYS,
-  ...CORS_KEYS,
-  RETENTION_SETTING,
-] as const;
-type SettingKey = (typeof KNOWN_KEYS)[number];
-
-function isKnownKey(key: string): key is SettingKey {
-  return (KNOWN_KEYS as readonly string[]).includes(key);
-}
-
-function isVersionKey(key: string): key is VersionKey {
-  return (VERSION_KEYS as readonly string[]).includes(key);
-}
-
-function isOptimizationKey(key: string): key is OptimizationKey {
-  return (OPTIMIZATION_KEYS as readonly string[]).includes(key);
-}
-
-function isServerToolKey(key: string): key is ServerToolKey {
-  return (SERVER_TOOL_KEYS as readonly string[]).includes(key);
-}
-
-function isServerToolBooleanKey(key: string): key is ServerToolKey {
-  return (SERVER_TOOL_BOOLEAN_KEYS as readonly string[]).includes(key);
-}
-
-function isCorsKey(key: string): key is CorsKey {
-  return (CORS_KEYS as readonly string[]).includes(key);
-}
-
-function isCorsBooleanKey(key: string): key is CorsKey {
-  return (CORS_BOOLEAN_KEYS as readonly string[]).includes(key);
-}
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
-
-/**
- * Validate that a version string looks like a semver (major.minor.patch).
- * Allows optional pre-release suffix (e.g. "1.117.0-insider").
- */
 const SEMVER_RE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 
-function isValidVersion(value: string): boolean {
-  return SEMVER_RE.test(value);
+const validationError = (c: Context, message: string) =>
+  c.json({ error: { type: "validation_error", message } }, 400);
+
+type SettingSpec = {
+  validate?: (val: string) => string | { error: string };
+  refresh?: (db: Database) => Promise<void> | void;
+};
+
+const boolSpec = (refresh: (db: Database) => void): SettingSpec => ({
+  validate: (v) =>
+    v === "true" || v === "false"
+      ? v
+      : { error: `invalid boolean value: "${v}". Expected "true" or "false"` },
+  refresh,
+});
+
+const versionSpec: SettingSpec = {
+  validate: (v) =>
+    SEMVER_RE.test(v)
+      ? v
+      : { error: `invalid version format: "${v}". Expected semver (e.g. 1.117.0)` },
+  refresh: cacheVersions,
+};
+
+function validateCorsOrigins(v: string): string | { error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(v);
+  } catch {
+    return { error: "cors_allowed_origins must be a valid JSON array of strings" };
+  }
+  if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+    return { error: "cors_allowed_origins must be a JSON array of strings" };
+  }
+  const invalid: string[] = [];
+  const normalized: string[] = [];
+  for (const item of parsed as string[]) {
+    try {
+      const url = new URL(item);
+      if (url.protocol === "http:" || url.protocol === "https:") normalized.push(url.origin);
+      else invalid.push(item);
+    } catch {
+      invalid.push(item);
+    }
+  }
+  if (invalid.length > 0) {
+    return {
+      error: `invalid origin(s): ${invalid.join(", ")}. Each value must be a valid http:// or https:// URL`,
+    };
+  }
+  return JSON.stringify([...new Set(normalized)]);
 }
 
-function isValidBoolean(value: string): boolean {
-  return value === "true" || value === "false";
-}
+const SETTING_SPECS: Record<string, SettingSpec> = {
+  vscode_version: versionSpec,
+  copilot_chat_version: versionSpec,
+  opt_sanitize_orphaned_tool_results: boolSpec(cacheOptimizations),
+  opt_reorder_tool_results: boolSpec(cacheOptimizations),
+  tool_call_debug: boolSpec(cacheOptimizations),
+  st_web_search_enabled: boolSpec(cacheServerTools),
+  st_web_search_api_key: { refresh: cacheServerTools },
+  cors_enabled: boolSpec(cacheCorsSettings),
+  cors_allowed_origins: { validate: validateCorsOrigins, refresh: cacheCorsSettings },
+  [RETENTION_SETTING]: {
+    validate: (v) => {
+      try {
+        parseRetentionDays(v);
+        return v;
+      } catch (err) {
+        return { error: (err as Error).message };
+      }
+    },
+  },
+};
 
-// ---------------------------------------------------------------------------
-// Snapshot types
-// ---------------------------------------------------------------------------
+const KNOWN_KEYS = Object.keys(SETTING_SPECS);
 
-export interface SettingInfo {
-  effective: string;
-  source: string;
-  override: string | null;
-}
-
-export interface OptimizationInfo {
-  enabled: boolean;
-  key: string;
-}
-
-export interface ServerToolInfo {
-  enabled: boolean;
-  has_api_key: boolean;
-}
-
-export interface IPWhitelistInfo {
-  enabled: boolean;
-  trusted_proxies: string[];
-  ranges: string[];
-}
-
-export interface CorsInfo {
-  enabled: boolean;
-  allowed_origins: string[];
-}
-
-export interface SettingsSnapshot {
-  history_retention_days: RetentionDays;
-  vscode_version: SettingInfo;
-  copilot_chat_version: SettingInfo;
-  optimizations: Record<string, OptimizationInfo>;
-  debug: Record<string, OptimizationInfo>;
-  server_tools: Record<string, ServerToolInfo>;
-  ip_whitelist: IPWhitelistInfo;
-  cors: CorsInfo;
-}
-
-// ---------------------------------------------------------------------------
-// Snapshot builder
-// ---------------------------------------------------------------------------
-
-function getSettingsSnapshot(db: Database): SettingsSnapshot {
+function getSettingsSnapshot(db: Database) {
   return {
     history_retention_days: getRetentionDays(db),
     vscode_version: {
@@ -170,16 +111,10 @@ function getSettingsSnapshot(db: Database): SettingsSnapshot {
         enabled: state.optReorderToolResults,
         key: "opt_reorder_tool_results",
       },
-      tool_call_debug: {
-        enabled: state.optToolCallDebug,
-        key: "tool_call_debug",
-      },
+      tool_call_debug: { enabled: state.optToolCallDebug, key: "tool_call_debug" },
     },
     debug: {
-      tool_call_debug: {
-        enabled: state.optToolCallDebug,
-        key: "tool_call_debug",
-      },
+      tool_call_debug: { enabled: state.optToolCallDebug, key: "tool_call_debug" },
     },
     server_tools: {
       web_search: {
@@ -189,214 +124,41 @@ function getSettingsSnapshot(db: Database): SettingsSnapshot {
     },
     ip_whitelist: {
       enabled: state.ipWhitelistEnabled,
-      trusted_proxies: state.trustedProxyRanges.map((rule) => rule.original),
+      trusted_proxies: state.trustedProxyRanges.map((r) => r.original),
       ranges: state.ipWhitelistRanges.map((r) => r.original),
     },
-    cors: {
-      enabled: state.corsEnabled,
-      allowed_origins: state.corsAllowedOrigins,
-    },
+    cors: { enabled: state.corsEnabled, allowed_origins: state.corsAllowedOrigins },
   };
 }
 
-// ---------------------------------------------------------------------------
-// Route
-// ---------------------------------------------------------------------------
-
-/**
- * Create CRUD routes for settings (version overrides + optimization flags).
- * Mounted at /api in app.ts, so paths become /api/settings, etc.
- */
 export function createSettingsRoute(db: Database): Hono {
   const route = new Hono();
+  route.get("/settings", (c) => c.json(getSettingsSnapshot(db)));
 
-  // Get all settings with effective values and sources
-  route.get("/settings", (c) => {
-    return c.json(getSettingsSnapshot(db));
-  });
-
-  // Set a setting override
   route.put("/settings", async (c) => {
-    const body = await c.req.json<{ key?: string; value?: string }>();
-    const { key, value } = body;
-
-    if (!key || typeof key !== "string") {
-      return c.json({ error: { type: "validation_error", message: "key is required" } }, 400);
-    }
-    if (!isKnownKey(key)) {
-      return c.json(
-        {
-          error: {
-            type: "validation_error",
-            message: `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`,
-          },
-        },
-        400,
-      );
-    }
-    if (!value || typeof value !== "string") {
-      return c.json({ error: { type: "validation_error", message: "value is required" } }, 400);
-    }
+    const { key, value } = await c.req.json<{ key?: string; value?: string }>();
+    if (!key || typeof key !== "string") return validationError(c, "key is required");
+    const spec = SETTING_SPECS[key];
+    if (!spec)
+      return validationError(c, `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`);
+    if (!value || typeof value !== "string") return validationError(c, "value is required");
 
     const trimmed = value.trim();
+    const checked = spec.validate ? spec.validate(trimmed) : trimmed;
+    if (typeof checked !== "string") return validationError(c, checked.error);
 
-    // Validate based on key type
-    if (key === RETENTION_SETTING) {
-      try {
-        parseRetentionDays(trimmed);
-      } catch (error) {
-        return c.json(
-          { error: { type: "validation_error", message: (error as Error).message } },
-          400,
-        );
-      }
-    } else if (isVersionKey(key)) {
-      if (!isValidVersion(trimmed)) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: `invalid version format: "${trimmed}". Expected semver (e.g. 1.117.0)`,
-            },
-          },
-          400,
-        );
-      }
-    } else if (isOptimizationKey(key)) {
-      if (!isValidBoolean(trimmed)) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: `invalid boolean value: "${trimmed}". Expected "true" or "false"`,
-            },
-          },
-          400,
-        );
-      }
-    } else if (isServerToolBooleanKey(key)) {
-      if (!isValidBoolean(trimmed)) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: `invalid boolean value: "${trimmed}". Expected "true" or "false"`,
-            },
-          },
-          400,
-        );
-      }
-    } else if (isCorsBooleanKey(key)) {
-      if (!isValidBoolean(trimmed)) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: `invalid boolean value: "${trimmed}". Expected "true" or "false"`,
-            },
-          },
-          400,
-        );
-      }
-    } else if (key === "cors_allowed_origins") {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: "cors_allowed_origins must be a valid JSON array of strings",
-            },
-          },
-          400,
-        );
-      }
-      if (!Array.isArray(parsed) || !parsed.every((v) => typeof v === "string")) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: "cors_allowed_origins must be a JSON array of strings",
-            },
-          },
-          400,
-        );
-      }
-      const invalid: string[] = [];
-      const normalized: string[] = [];
-      for (const v of parsed as string[]) {
-        try {
-          const url = new URL(v);
-          if (url.protocol !== "http:" && url.protocol !== "https:") {
-            invalid.push(v);
-          } else {
-            normalized.push(url.origin);
-          }
-        } catch {
-          invalid.push(v);
-        }
-      }
-      if (invalid.length > 0) {
-        return c.json(
-          {
-            error: {
-              type: "validation_error",
-              message: `invalid origin(s): ${invalid.join(", ")}. Each value must be a valid http:// or https:// URL`,
-            },
-          },
-          400,
-        );
-      }
-      const deduped = [...new Set(normalized)];
-      setSetting(db, key, JSON.stringify(deduped));
-      cacheCorsSettings(db);
-      return c.json(getSettingsSnapshot(db));
-    }
-
-    // Persist to DB and refresh caches
-    setSetting(db, key, trimmed);
-    if (isVersionKey(key)) {
-      await cacheVersions(db);
-    } else if (isServerToolKey(key)) {
-      cacheServerTools(db);
-    } else if (isCorsKey(key)) {
-      cacheCorsSettings(db);
-    } else if (isOptimizationKey(key)) {
-      cacheOptimizations(db);
-    }
-
+    setSetting(db, key, checked);
+    await spec.refresh?.(db);
     return c.json(getSettingsSnapshot(db));
   });
 
-  // Delete a setting override (revert to auto-detected / default)
   route.delete("/settings/:key", async (c) => {
     const key = c.req.param("key");
-
-    if (!isKnownKey(key)) {
-      return c.json(
-        {
-          error: {
-            type: "validation_error",
-            message: `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`,
-          },
-        },
-        400,
-      );
-    }
-
+    const spec = SETTING_SPECS[key];
+    if (!spec)
+      return validationError(c, `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`);
     deleteSetting(db, key);
-    if (isVersionKey(key)) {
-      await cacheVersions(db);
-    } else if (isServerToolKey(key)) {
-      cacheServerTools(db);
-    } else if (isCorsKey(key)) {
-      cacheCorsSettings(db);
-    } else if (isOptimizationKey(key)) {
-      cacheOptimizations(db);
-    }
-
+    await spec.refresh?.(db);
     return c.json(getSettingsSnapshot(db));
   });
 

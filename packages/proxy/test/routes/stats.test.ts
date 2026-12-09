@@ -1,8 +1,7 @@
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 import { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import { createStatsRoute } from "../../src/routes/stats.ts";
-import { createRequestsRoute } from "../../src/routes/requests.ts";
+import { createAnalyticsRoute } from "../../src/routes/analytics";
 import { initDatabase, insertRequest, type RequestRecord } from "../../src/db/requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -97,7 +96,7 @@ describe("analytics request boundaries with an isolated SQLite database", () => 
   test.each(["timeseries-group", "breakdown"])(
     "rejects %s without a grouping field",
     async (endpoint) => {
-      const app = new Hono().route("/api", createStatsRoute(db));
+      const app = new Hono().route("/api", createAnalyticsRoute(db));
       const response = await app.request(`/api/stats/${endpoint}`);
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: "missing 'by' parameter" });
@@ -111,7 +110,7 @@ describe("analytics request boundaries with an isolated SQLite database", () => 
     "/api/stats/breakdown?by=model&order=asc&from=1&limit=2",
   ])("uses safe query defaults and preserves schema for %s", async (url) => {
     seedDb(db);
-    const app = new Hono().route("/api", createStatsRoute(db));
+    const app = new Hono().route("/api", createAnalyticsRoute(db));
     const response = await app.request(url);
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -126,28 +125,11 @@ describe("analytics request boundaries with an isolated SQLite database", () => 
   });
 });
 
-describe("GET /api/stats/overview", () => {
-  test("returns aggregate stats", async () => {
-    seedDb(db);
-    const app = new Hono();
-    app.route("/api", createStatsRoute(db));
-
-    const res = await app.request("/api/stats/overview");
-    expect(res.status).toBe(200);
-
-    const body = await res.json();
-    expect(body.total_requests).toBe(4);
-    expect(body.total_tokens).toBe(345); // 75 + 150 + 120 + 0
-    expect(body.error_count).toBe(1);
-    expect(typeof body.avg_latency_ms).toBe("number");
-  });
-});
-
 describe("GET /api/stats/summary", () => {
   test("returns comprehensive stats", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/summary");
     expect(res.status).toBe(200);
@@ -167,7 +149,7 @@ describe("GET /api/stats/summary", () => {
   test("respects filter params", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/summary?model=gpt-4o");
     expect(res.status).toBe(200);
@@ -183,7 +165,7 @@ describe("GET /api/stats/breakdown", () => {
   test("returns breakdown by model", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model");
     expect(res.status).toBe(200);
@@ -201,7 +183,7 @@ describe("GET /api/stats/breakdown", () => {
 
   test("missing by param → 400", async () => {
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown");
     expect(res.status).toBe(400);
@@ -210,7 +192,7 @@ describe("GET /api/stats/breakdown", () => {
   test("respects sort and order", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model&sort=count&order=asc");
     const body = await res.json();
@@ -220,7 +202,7 @@ describe("GET /api/stats/breakdown", () => {
   test("respects limit", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model&limit=1");
     const body = await res.json();
@@ -230,7 +212,7 @@ describe("GET /api/stats/breakdown", () => {
   test("supports filter params", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=status&model=gpt-4o");
     const body = await res.json();
@@ -243,7 +225,7 @@ describe("GET /api/stats/percentiles", () => {
   test("returns percentile distribution", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/percentiles?metric=latency_ms");
     expect(res.status).toBe(200);
@@ -259,7 +241,7 @@ describe("GET /api/stats/percentiles", () => {
 
   test("missing metric → 400", async () => {
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/percentiles");
     expect(res.status).toBe(400);
@@ -267,7 +249,7 @@ describe("GET /api/stats/percentiles", () => {
 
   test("unsupported metric → 400", async () => {
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/percentiles?metric=nonexistent");
     expect(res.status).toBe(400);
@@ -276,7 +258,7 @@ describe("GET /api/stats/percentiles", () => {
   test("respects model filter", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/percentiles?metric=latency_ms&model=gpt-4o");
     const body = await res.json();
@@ -288,7 +270,7 @@ describe("GET /api/stats/timeseries", () => {
   test("returns time buckets", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/timeseries?interval=hour&range=24h");
     expect(res.status).toBe(200);
@@ -303,7 +285,7 @@ describe("GET /api/stats/timeseries", () => {
   test("uses defaults for missing params", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/timeseries");
     expect(res.status).toBe(200);
@@ -315,7 +297,7 @@ describe("GET /api/stats/timeseries-group", () => {
     insertRequest(db, makeRecord({ account_name: "claude-code" }));
     insertRequest(db, makeRecord({ account_name: "cursor" }));
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request(
       "/api/stats/timeseries-group?by=account_name&interval=hour&range=24h",
@@ -329,52 +311,9 @@ describe("GET /api/stats/timeseries-group", () => {
 
   test("missing by → 400", async () => {
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
     const res = await app.request("/api/stats/timeseries-group");
     expect(res.status).toBe(400);
-  });
-});
-
-describe("GET /api/stats/models", () => {
-  test("returns per-model stats", async () => {
-    seedDb(db);
-    const app = new Hono();
-    app.route("/api", createStatsRoute(db));
-
-    const res = await app.request("/api/stats/models");
-    expect(res.status).toBe(200);
-
-    const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBe(2); // claude-sonnet-4 and gpt-4o
-  });
-});
-
-describe("GET /api/stats/recent", () => {
-  test("returns recent records with limit", async () => {
-    seedDb(db);
-    const app = new Hono();
-    app.route("/api", createStatsRoute(db));
-
-    const res = await app.request("/api/stats/recent?limit=2");
-    expect(res.status).toBe(200);
-
-    const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBe(2);
-  });
-
-  test("returns recent records without limit (default)", async () => {
-    seedDb(db);
-    const app = new Hono();
-    app.route("/api", createStatsRoute(db));
-
-    const res = await app.request("/api/stats/recent");
-    expect(res.status).toBe(200);
-
-    const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBe(4); // all seeded records
   });
 });
 
@@ -386,7 +325,7 @@ describe("GET /api/requests", () => {
   test("returns paginated results", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests");
     expect(res.status).toBe(200);
@@ -400,7 +339,7 @@ describe("GET /api/requests", () => {
   test("filters by model", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?model=gpt-4o");
     const body = await res.json();
@@ -411,7 +350,7 @@ describe("GET /api/requests", () => {
   test("filters by status", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?status=error");
     const body = await res.json();
@@ -422,7 +361,7 @@ describe("GET /api/requests", () => {
   test("sorts by latency_ms", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?sort=latency_ms&order=desc");
     const body = await res.json();
@@ -438,7 +377,7 @@ describe("GET /api/requests", () => {
     }
 
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res1 = await app.request("/api/requests?limit=3&sort=timestamp&order=desc");
     const body1 = await res1.json();
@@ -458,7 +397,7 @@ describe("GET /api/requests", () => {
 
   test("invalid limit → 400", async () => {
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?limit=foo");
     expect(res.status).toBe(400);
@@ -468,7 +407,7 @@ describe("GET /api/requests", () => {
 
   test("invalid offset → 400", async () => {
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?offset=bar");
     expect(res.status).toBe(400);
@@ -481,7 +420,7 @@ describe("GET /api/requests", () => {
     insertRequest(db, makeRecord({ model: "c", timestamp: now + 5000 }));
 
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request(`/api/requests?from=${now - 3000}&to=${now}`);
     const body = await res.json();
@@ -495,7 +434,7 @@ describe("GET /api/requests", () => {
     insertRequest(db, makeRecord({ strategy: "copilot-native" }));
 
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?strategy=custom-openai");
     const body = await res.json();
@@ -509,7 +448,7 @@ describe("GET /api/requests", () => {
     insertRequest(db, makeRecord({ ttft_ms: 200 }));
 
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?sort=ttft_ms&order=desc");
     const body = await res.json();
@@ -523,26 +462,12 @@ describe("GET /api/requests", () => {
     insertRequest(db, makeRecord({ status: "success" }));
 
     const app = new Hono();
-    app.route("/api", createRequestsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/requests?has_error=true");
     const body = await res.json();
     expect(body.data.length).toBe(1);
     expect(body.data[0].status).toBe("error");
-  });
-});
-
-// ===========================================================================
-// Stats route param validation
-// ===========================================================================
-
-describe("stats param validation", () => {
-  test("invalid limit on /api/stats/recent → 400", async () => {
-    const app = new Hono();
-    app.route("/api", createStatsRoute(db));
-
-    const res = await app.request("/api/stats/recent?limit=abc");
-    expect(res.status).toBe(400);
   });
 });
 
@@ -554,7 +479,7 @@ describe("breakdown sort=error_rate", () => {
   test("returns 200 and correctly sorted results", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model&sort=error_rate&order=desc");
     expect(res.status).toBe(200);
@@ -568,7 +493,7 @@ describe("breakdown sort=error_rate", () => {
   test("sort=p95_latency_ms returns 200 with JS-sorted results", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model&sort=p95_latency_ms&order=desc");
     expect(res.status).toBe(200);
@@ -587,7 +512,7 @@ describe("breakdown sort=error_rate", () => {
   test("sort=avg_ttft_ms returns 200", async () => {
     seedDb(db);
     const app = new Hono();
-    app.route("/api", createStatsRoute(db));
+    app.route("/api", createAnalyticsRoute(db));
 
     const res = await app.request("/api/stats/breakdown?by=model&sort=avg_ttft_ms&order=desc");
     expect(res.status).toBe(200);
@@ -626,7 +551,7 @@ describe("timeseries explicit from/to range", () => {
     );
 
     const app = new Hono();
-    app.route("/api", createStatsRoute(db2));
+    app.route("/api", createAnalyticsRoute(db2));
 
     // Request 3 days of data
     const from = now - 3 * 24 * 60 * 60_000;
@@ -665,7 +590,7 @@ describe("timeseries explicit from/to range", () => {
     );
 
     const app = new Hono();
-    app.route("/api", createStatsRoute(db2));
+    app.route("/api", createAnalyticsRoute(db2));
 
     // Request only last 1h
     const res = await app.request("/api/stats/timeseries?interval=minute&range=1h");
@@ -752,7 +677,9 @@ describe("key_id and protocol_mode endpoints", () => {
   }
 
   function makeApp(): Hono {
-    return new Hono().route("/api", createStatsRoute(db)).route("/api", createRequestsRoute(db));
+    return new Hono()
+      .route("/api", createAnalyticsRoute(db))
+      .route("/api", createAnalyticsRoute(db));
   }
 
   test("/api/requests returns key_id, protocol_mode and server_tools_used per row", async () => {

@@ -14,5 +14,4 @@ export type {
   UpstreamFormat,
   UpstreamDiagnostic,
   UpstreamOperationDetails,
-  RoutingMigrationSummary as MigrationSummary,
 } from "../../../proxy/src/core/routing-types";

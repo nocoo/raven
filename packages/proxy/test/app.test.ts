@@ -44,7 +44,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -57,7 +56,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -72,7 +70,6 @@ describe("createApp", () => {
       db,
       apiKey: "secret",
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -89,7 +86,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -102,7 +98,6 @@ describe("createApp", () => {
       db,
       apiKey: "secret",
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -115,7 +110,6 @@ describe("createApp", () => {
       db,
       apiKey: "secret",
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -138,7 +132,6 @@ describe("createApp", () => {
       db,
       apiKey: "secret",
       internalKey: "internal",
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -157,7 +150,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -171,7 +163,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -189,7 +180,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: null,
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
@@ -207,12 +197,15 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: "internal",
-      githubToken: "gh-test",
       port: null,
       baseUrl: null,
     });
 
-    const endpoints = ["/api/stats/overview", "/api/stats/models", "/api/stats/recent?limit=1"];
+    const endpoints = [
+      "/api/stats/summary",
+      "/api/stats/breakdown?by=model",
+      "/api/requests?limit=1",
+    ];
 
     for (const path of endpoints) {
       const res = await app.request(
@@ -229,7 +222,6 @@ describe("createApp", () => {
       db,
       apiKey: null,
       internalKey: "internal",
-      githubToken: "gh-test",
       port: 7024,
       baseUrl: null,
     });
@@ -257,7 +249,6 @@ describe("createApp", () => {
       db,
       apiKey: "client",
       internalKey: "internal",
-      githubToken: "gh-test",
     });
     const models = await app.request("/v1/models", { headers: { Authorization: "Bearer client" } });
     const connect = await app.request(
@@ -293,7 +284,6 @@ describe("createApp", () => {
       db,
       apiKey: "client",
       internalKey: "internal",
-      githubToken: "gh-test",
     });
     const headers = { Authorization: "Bearer internal", "content-type": "application/json" };
     const ruleResponse = await app.request(
@@ -350,7 +340,6 @@ describe("createApp", () => {
         db,
         apiKey: null,
         internalKey: null,
-        githubToken: "gh-test",
         port: null,
         baseUrl: null,
       });
@@ -368,7 +357,6 @@ describe("createApp", () => {
         db,
         apiKey: null,
         internalKey: null,
-        githubToken: "gh-test",
         port: null,
         baseUrl: null,
       });
@@ -386,7 +374,6 @@ describe("createApp", () => {
         db,
         apiKey: null,
         internalKey: null,
-        githubToken: "gh-test",
         port: null,
         baseUrl: null,
       });
@@ -404,7 +391,6 @@ describe("createApp", () => {
         db,
         apiKey: null,
         internalKey: null,
-        githubToken: "gh-test",
         port: null,
         baseUrl: null,
       });
@@ -422,7 +408,6 @@ describe("createApp", () => {
         db,
         apiKey: null,
         internalKey: null,
-        githubToken: "gh-test",
         port: null,
         baseUrl: null,
       });

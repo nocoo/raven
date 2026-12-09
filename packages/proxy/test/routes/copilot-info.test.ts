@@ -1,8 +1,9 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { Hono } from "hono";
 
 import { state } from "../../src/lib/state";
-import { createCopilotInfoRoute } from "../../src/routes/copilot-info";
+import { createManagementRoutes } from "../../src/routes/management";
 
 // ---------------------------------------------------------------------------
 // Setup / teardown
@@ -66,14 +67,14 @@ afterEach(() => {
 describe("GET /copilot/models", () => {
   test("returns the current snapshot without network activity even with refresh=true", async () => {
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "fixture" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
     expect(await (await app.request("/copilot/models?refresh=true")).json()).toEqual(state.models);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
   test("an empty cache remains empty until the independent refresh", async () => {
     state.models = null;
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "fixture" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
     expect(await (await app.request("/copilot/models")).json()).toEqual({
       object: "list",
       data: [],
@@ -93,7 +94,7 @@ describe("GET /copilot/user", () => {
     );
 
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "tok" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
 
     const res = await app.request("/copilot/user");
     expect(res.status).toBe(200);
@@ -112,7 +113,7 @@ describe("GET /copilot/user", () => {
     );
 
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "tok" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
 
     // First request fetches
     await app.request("/copilot/user");
@@ -132,7 +133,7 @@ describe("GET /copilot/user", () => {
     );
 
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "tok" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
 
     // First request
     await app.request("/copilot/user");
@@ -145,7 +146,7 @@ describe("GET /copilot/user", () => {
     fetchSpy.mockRejectedValueOnce(new Error("auth failed"));
 
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "tok" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
 
     const res = await app.request("/copilot/user");
     expect(res.status).toBe(502);
@@ -158,7 +159,7 @@ describe("GET /copilot/user", () => {
     fetchSpy.mockRejectedValueOnce("string error");
 
     const app = new Hono();
-    app.route("/", createCopilotInfoRoute({ githubToken: "tok" }));
+    app.route("/", createManagementRoutes({ db: new Database(":memory:") }));
 
     const res = await app.request("/copilot/user");
     expect(res.status).toBe(502);

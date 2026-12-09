@@ -69,7 +69,6 @@ beforeEach(() => {
   Object.assign(state, {
     copilotToken: "fixture-copilot-token",
     copilotApiBaseUrl: "https://api.enterprise.githubcopilot.com",
-    githubToken: "fixture-github-token",
     rateLimitSeconds: null,
     socks5Enabled: false,
     ipWhitelistEnabled: false,
@@ -421,7 +420,7 @@ test("revoked database keys stay rejected with zero upstream calls", async () =>
 
 test("empty auth configuration does not grant access", async () => {
   h.copilot([{ id: "gpt-image-2.5-flare", supported_endpoints: ["/v1/images/generations"] }]);
-  const app = createApp({ db: h.db, githubToken: "fixture" });
+  const app = createApp({ db: h.db });
   expect(
     (
       await app.request("/v1/images/generations", {

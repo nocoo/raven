@@ -190,17 +190,6 @@ export interface RoutingReference {
   name: string;
 }
 
-export interface RoutingMigrationSummary {
-  migrated_at: number;
-  upstreams: {
-    id: string;
-    name: string;
-    retained_models: string[];
-    discarded_patterns: string[];
-  }[];
-  keys: { id: string; name: string; rule_id: string }[];
-}
-
 export class RoutingError extends Error {
   constructor(
     message: string,

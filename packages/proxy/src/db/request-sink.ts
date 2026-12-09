@@ -1,84 +1,62 @@
-// ---------------------------------------------------------------------------
-// DB sink — subscribes to LogEmitter and persists request_end events to SQLite.
-//
-// This decouples SQLite persistence from the route layer. Routes only emit
-// LogEvents; the DB sink is responsible for extracting the RequestRecord
-// fields from the event's data bag and writing them to the database.
-//
-// Only `request_end` events are persisted — every request (success or error)
-// MUST emit a `request_end` event as its final event.
-// ---------------------------------------------------------------------------
-
 import type { Database } from "bun:sqlite";
-import { logEmitter } from "../util/logger.ts";
-import type { LogEvent } from "../util/logger.ts";
+import { logEmitter, type LogEvent } from "../util/logger.ts";
 import { insertRequest, type RequestRecord } from "./requests.ts";
 
-/**
- * Start the DB sink — subscribes to LogEmitter and writes request_end events.
- * Call once at bootstrap after database initialization.
- * Returns a cleanup function that removes the listener (for testing).
- */
 export function startRequestSink(db: Database): () => void {
   const listener = (event: LogEvent) => {
-    if (event.type !== "request_end") return;
-    if (!event.requestId) return;
-
+    if (event.type !== "request_end" || !event.requestId) return;
     const d = event.data ?? {};
-
+    const str = (k: string, def = "") => (d[k] as string) ?? def;
+    const numOrNull = (k: string) => (d[k] as number) ?? null;
+    const strOrNull = (k: string) => (d[k] as string) ?? null;
     const record: RequestRecord = {
       id: event.requestId,
       timestamp: event.ts,
-      path: (d.path as string) ?? "",
-      client_format: (d.format as string) ?? "",
-      model: (d.model as string) ?? "",
-      resolved_model: (d.resolvedModel as string) ?? null,
+      path: str("path"),
+      client_format: str("format"),
+      model: str("model"),
+      resolved_model: strOrNull("resolvedModel"),
       stream: d.stream ? 1 : 0,
-      input_tokens: (d.inputTokens as number) ?? null,
-      output_tokens: (d.outputTokens as number) ?? null,
+      input_tokens: numOrNull("inputTokens"),
+      output_tokens: numOrNull("outputTokens"),
       latency_ms: (d.latencyMs as number) ?? 0,
-      ttft_ms: (d.ttftMs as number) ?? null,
-      status: (d.status as string) ?? "unknown",
+      ttft_ms: numOrNull("ttftMs"),
+      status: str("status", "unknown"),
       status_code: (d.statusCode as number) ?? 0,
-      upstream_status: (d.upstreamStatus as number) ?? null,
-      error_message: (d.error as string) ?? null,
-      account_name: (d.accountName as string) ?? "default",
-      api_key_id: (d.apiKeyId as string) ?? "",
-      client_ip: (d.clientIP as string) ?? null,
-      peer_ip: (d.peerIP as string) ?? null,
-      ip_source: (d.ipSource as string) ?? null,
-      session_id: (d.sessionId as string) ?? "",
-      client_name: (d.clientName as string) ?? "",
-      client_version: (d.clientVersion as string) ?? null,
-      processing_ms: (d.processingMs as number) ?? null,
-      strategy: (d.strategy as string) ?? "",
-      upstream: (d.upstream as string) ?? "",
-      upstream_format: (d.upstreamFormat as string) ?? "",
-      translated_model: (d.translatedModel as string) ?? "",
-      copilot_model: (d.copilotModel as string) ?? "",
-      routing_path: (d.routingPath as string) ?? "",
-      stop_reason: (d.stopReason as string) ?? "",
+      upstream_status: numOrNull("upstreamStatus"),
+      error_message: strOrNull("error"),
+      account_name: str("accountName", "default"),
+      api_key_id: str("apiKeyId"),
+      client_ip: strOrNull("clientIP"),
+      peer_ip: strOrNull("peerIP"),
+      ip_source: strOrNull("ipSource"),
+      session_id: str("sessionId"),
+      client_name: str("clientName"),
+      client_version: strOrNull("clientVersion"),
+      processing_ms: numOrNull("processingMs"),
+      strategy: str("strategy"),
+      upstream: str("upstream"),
+      upstream_format: str("upstreamFormat"),
+      translated_model: str("translatedModel"),
+      copilot_model: str("copilotModel"),
+      routing_path: str("routingPath"),
+      stop_reason: str("stopReason"),
       tool_call_count: (d.toolCallCount as number) ?? 0,
-      cache_read_tokens: (d.cacheReadTokens as number) ?? null,
-      cache_write_tokens: (d.cacheWriteTokens as number) ?? null,
+      cache_read_tokens: numOrNull("cacheReadTokens"),
+      cache_write_tokens: numOrNull("cacheWriteTokens"),
       server_tools_used: d.serverToolsUsed ? 1 : 0,
       routing_details: d.routing ? JSON.stringify(d.routing) : null,
     };
-
     try {
       insertRequest(db, record);
     } catch (err) {
-      // Log but don't crash — DB writes must never break request flow.
-      // Use console.error directly to avoid infinite recursion through logEmitter.
       console.error(
         "[db-sink] Failed to persist request:",
         err instanceof Error ? err.message : err,
       );
     }
   };
-
   logEmitter.on("log", listener);
-
   return () => {
     logEmitter.off("log", listener);
   };

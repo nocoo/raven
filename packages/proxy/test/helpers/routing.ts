@@ -54,7 +54,6 @@ export function routingHarness() {
   initDatabase(db);
   const app = createApp({
     db,
-    githubToken: "fixture-github-token",
     apiKey: "fixture-client",
     internalKey: "fixture-internal",
   });

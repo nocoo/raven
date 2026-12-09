@@ -4,7 +4,7 @@ import { COPILOT_RULE_ID } from "../../src/core/routing-types";
 import { createApiKey, revokeApiKey } from "../../src/db/keys";
 import { dashboardAuth } from "../../src/middleware";
 import { getSentinelStatus } from "../../src/lib/token-sentinel";
-import { createSentinelStatusRoute } from "../../src/routes/sentinel-status";
+import { createManagementRoutes } from "../../src/routes/management";
 import { NOW, routingFixture } from "../db/routing-fixture";
 
 let fixture: ReturnType<typeof routingFixture>;
@@ -23,7 +23,7 @@ beforeEach(() => {
     await next();
   });
   app.use("/api/*", dashboardAuth({ internalKey: "fixture-internal" }));
-  app.route("/api", createSentinelStatusRoute());
+  app.route("/api", createManagementRoutes({ db: fixture.db }));
 });
 
 afterEach(() => {

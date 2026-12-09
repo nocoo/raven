@@ -8,7 +8,7 @@ import {
   getRetentionDays,
   migrateHistoryRetention,
   pruneRequestHistory,
-} from "../../src/db/history-retention";
+} from "../../src/db/settings";
 import { initDatabase } from "../../src/db/requests";
 import { getSetting, setSetting } from "../../src/db/settings";
 import { NOW, routingFixture } from "./routing-fixture";

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { COPILOT_RULE_ID } from "../../src/core/routing-types.ts";
 import { createApiKey, listApiKeys, validateApiKey } from "../../src/db/keys.ts";
 import { createRoutingRule } from "../../src/db/routing-rules.ts";
-import { createKeysRoute } from "../../src/routes/keys.ts";
+import { createManagementRoutes } from "../../src/routes/management";
 import { NOW, routingFixture, ruleInput } from "../db/routing-fixture.ts";
 
 let fixture: ReturnType<typeof routingFixture>;
@@ -25,7 +25,7 @@ function json(method: string, body: unknown): RequestInit {
 
 describe("key management with mandatory rule bindings", () => {
   test("creates an explicitly bound key and exposes its raw secret only once", async () => {
-    const app = createKeysRoute(db);
+    const app = createManagementRoutes({ db: db });
     expect(await (await app.request("/keys")).json()).toEqual([]);
     const response = await app.request(
       "/keys",
@@ -51,7 +51,7 @@ describe("key management with mandatory rule bindings", () => {
     const first = createApiKey(db, "First", COPILOT_RULE_ID);
     const second = createApiKey(db, "Second", COPILOT_RULE_ID);
     const rule = createRoutingRule(db, ruleInput());
-    const app = createKeysRoute(db);
+    const app = createManagementRoutes({ db: db });
     const response = await app.request(`/keys/${first.id}`, json("PATCH", { rule_id: rule.id }));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -80,7 +80,10 @@ describe("key management with mandatory rule bindings", () => {
     { name: "Name", rule_id: "missing" },
     { name: "Name", rule_id: COPILOT_RULE_ID, unknown: true },
   ])("POST rejects invalid payload and never inserts an unbound key: %j", async (payload) => {
-    const response = await createKeysRoute(db).request("/keys", json("POST", payload));
+    const response = await createManagementRoutes({ db: db }).request(
+      "/keys",
+      json("POST", payload),
+    );
     expect(response.status).toBe(400);
     expect((await response.json()).error.type).toBe("validation_error");
     expect(listApiKeys(db)).toHaveLength(0);
@@ -93,7 +96,10 @@ describe("key management with mandatory rule bindings", () => {
     { rule_id: COPILOT_RULE_ID, name: "Unrequested rename" },
   ])("PATCH validates the binding atomically: %j", async (payload) => {
     const key = createApiKey(db, "Original", COPILOT_RULE_ID);
-    const response = await createKeysRoute(db).request(`/keys/${key.id}`, json("PATCH", payload));
+    const response = await createManagementRoutes({ db: db }).request(
+      `/keys/${key.id}`,
+      json("PATCH", payload),
+    );
     expect(response.status).toBe(400);
     expect(validateApiKey(db, key.key)).toMatchObject({
       rule_id: COPILOT_RULE_ID,
@@ -103,7 +109,7 @@ describe("key management with mandatory rule bindings", () => {
 
   test("revocation and deletion keep their lifecycle behavior and exact not-found errors", async () => {
     const key = createApiKey(db, "Lifecycle", COPILOT_RULE_ID);
-    const app = createKeysRoute(db);
+    const app = createManagementRoutes({ db: db });
     const revoked = await app.request(`/keys/${key.id}/revoke`, { method: "POST" });
     expect(revoked.status).toBe(200);
     expect(await revoked.json()).toEqual({ ok: true });
@@ -118,7 +124,7 @@ describe("key management with mandatory rule bindings", () => {
   });
 
   test("malformed JSON is a validation error; failed storage stays a sanitized server error", async () => {
-    const app = createKeysRoute(db);
+    const app = createManagementRoutes({ db: db });
     const malformed = await app.request("/keys", { method: "POST", body: "{" });
     expect(malformed.status).toBe(400);
     expect(await malformed.json()).toMatchObject({ error: { type: "validation_error" } });

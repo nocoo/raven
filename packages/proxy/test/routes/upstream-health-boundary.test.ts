@@ -5,7 +5,7 @@ vi.mock("../../src/lib/socks5-bridge", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/lib/socks5-bridge")>()),
   getProxyUrl: proxyUrl,
 }));
-import { createUpstreamsRoute } from "../../src/routes/upstreams";
+import { createManagementRoutes } from "../../src/routes/management";
 import { createProvider } from "../../src/db/providers";
 import { routingFixture } from "../db/routing-fixture";
 
@@ -25,7 +25,7 @@ afterEach(() => {
 
 function refresh(id: string) {
   return new Hono()
-    .route("/api", createUpstreamsRoute(fixture.db))
+    .route("/api", createManagementRoutes({ db: fixture.db }))
     .request(`/api/upstreams/${id}/models/refresh`, { method: "POST" });
 }
 

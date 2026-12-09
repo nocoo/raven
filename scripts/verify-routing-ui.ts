@@ -145,7 +145,6 @@ const receiverUrl = receiver.url.origin;
 process.env.RAVEN_IP_LOOKUP_API_KEY = "fixture-echo";
 const app = createApp({
   db,
-  githubToken: "fixture-github",
   apiKey: "fixture-client",
   internalKey: "fixture-internal",
 });

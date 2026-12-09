@@ -114,7 +114,6 @@ const app = createApp({
   db,
   apiKey: config.apiKey ?? null,
   internalKey: config.internalKey ?? null,
-  githubToken,
   port: config.port ?? null,
   baseUrl: config.baseUrl ?? null,
 });

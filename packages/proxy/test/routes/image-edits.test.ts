@@ -56,7 +56,6 @@ beforeEach(() => {
   Object.assign(state, {
     copilotToken: "fixture-copilot-token",
     copilotApiBaseUrl: "https://api.enterprise.githubcopilot.com",
-    githubToken: "fixture-github-token",
     rateLimitSeconds: null,
     socks5Enabled: false,
     ipWhitelistEnabled: false,
@@ -327,7 +326,7 @@ test("invalid, revoked, internal and missing credentials never reach upstream", 
   const key = createApiKey(h.db, "Revoked", COPILOT_RULE_ID);
   revokeApiKey(h.db, key.id);
   expect((await request(form(), key.key)).status).toBe(401);
-  const app = createApp({ db: h.db, githubToken: "fixture" });
+  const app = createApp({ db: h.db });
   expect((await app.request(path, { method: "POST", body: form() })).status).toBe(401);
   expect(network).not.toHaveBeenCalled();
 });

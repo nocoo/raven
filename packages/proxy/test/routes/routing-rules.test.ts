@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { COPILOT_RULE_ID } from "../../src/core/routing-types.ts";
 import { createApiKey } from "../../src/db/keys.ts";
 import { createRoutingRule, getRoutingRule } from "../../src/db/routing-rules.ts";
-import { createRoutingRulesRoute } from "../../src/routes/routing-rules.ts";
+import { createManagementRoutes } from "../../src/routes/management";
 import { NOW, routingFixture, ruleInput } from "../db/routing-fixture.ts";
 
 let fixture: ReturnType<typeof routingFixture>;
@@ -25,7 +25,7 @@ function json(method: string, body: unknown): RequestInit {
 
 describe("routing rule management routes", () => {
   test("lists, creates, retrieves, updates and deletes entities with conversion opt-in", async () => {
-    const app = createRoutingRulesRoute(db);
+    const app = createManagementRoutes({ db: db });
     const initial = await (await app.request("/routing-rules")).json();
     expect(initial).toHaveLength(1);
     expect(initial[0]).toMatchObject({
@@ -59,7 +59,7 @@ describe("routing rule management routes", () => {
   });
 
   test("protects the builtin and returns safe referencing keys without silently rebinding", async () => {
-    const app = createRoutingRulesRoute(db);
+    const app = createManagementRoutes({ db: db });
     const rule = createRoutingRule(db, ruleInput());
     const key = createApiKey(db, "Bound", rule.id);
     const response = await app.request(`/routing-rules/${rule.id}`, { method: "DELETE" });
@@ -80,7 +80,7 @@ describe("routing rule management routes", () => {
   });
 
   test("unknown entities return 404 on GET, PUT and DELETE", async () => {
-    const app = createRoutingRulesRoute(db);
+    const app = createManagementRoutes({ db: db });
     for (const request of [undefined, json("PUT", ruleInput()), { method: "DELETE" }]) {
       const response = await app.request("/routing-rules/missing", request);
       expect(response.status).toBe(404);
@@ -97,7 +97,7 @@ describe("routing rule management routes", () => {
     { ...ruleInput(), default_chain: [{ upstream_id: "builtin:copilot", model: "auto" }] },
     { ...ruleInput(), allow_conversion: "true" },
   ])("invalid requests return validation errors: %j", async (payload) => {
-    const response = await createRoutingRulesRoute(db).request(
+    const response = await createManagementRoutes({ db: db }).request(
       "/routing-rules",
       json("POST", payload),
     );
@@ -106,7 +106,7 @@ describe("routing rule management routes", () => {
   });
 
   test("rejects overlapping timetable edits atomically while preserving logical fragment IDs", async () => {
-    const app = createRoutingRulesRoute(db);
+    const app = createManagementRoutes({ db: db });
     const targets = ruleInput().default_chain;
     const input = ruleInput({
       mode: "weekly",
@@ -132,7 +132,7 @@ describe("routing rule management routes", () => {
   });
 
   test("malformed JSON and storage errors preserve management error shape", async () => {
-    const app = createRoutingRulesRoute(db);
+    const app = createManagementRoutes({ db: db });
     expect((await app.request("/routing-rules", { method: "POST", body: "{" })).status).toBe(400);
     db.close();
     const response = await app.request("/routing-rules");

@@ -1,40 +1,25 @@
 import type { Database } from "bun:sqlite";
+import type { ApiKeyCreated, ApiKeyPublic } from "../core/api-types.ts";
 import { RoutingError } from "../core/routing-types.ts";
 import { initRouting } from "./routing-migration.ts";
 import { createKeySchema, parseInput, updateKeySchema } from "./routing-validation.ts";
 
-export interface ApiKeyRecord {
-  id: string;
-  name: string;
+export type { ApiKeyCreated, ApiKeyPublic };
+
+export interface ApiKeyRecord extends ApiKeyPublic {
   key_hash: string;
-  key_prefix: string;
-  rule_id: string;
-  created_at: number;
-  last_used_at: number | null;
-  revoked_at: number | null;
 }
 
-export type ApiKeyPublic = Omit<ApiKeyRecord, "key_hash">;
-export interface ApiKeyCreated extends ApiKeyPublic {
-  key: string;
-}
+export const initApiKeys = (db: Database): void => initRouting(db);
 
-export function initApiKeys(db: Database): void {
-  initRouting(db);
-}
-
-function hashKey(rawKey: string): string {
-  return new Bun.CryptoHasher("sha256").update(rawKey).digest("hex");
-}
-
-function toPublic(record: ApiKeyRecord): ApiKeyPublic {
-  const { key_hash: _hash, ...publicRecord } = record;
-  return publicRecord;
-}
+const hashKey = (rawKey: string): string =>
+  new Bun.CryptoHasher("sha256").update(rawKey).digest("hex");
+const toPublic = ({ key_hash: _, ...pub }: ApiKeyRecord): ApiKeyPublic => pub;
 
 function validateRuleReference(db: Database, ruleId: string): void {
-  if (!db.query("SELECT 1 FROM routing_rules WHERE id = ?").get(ruleId))
+  if (!db.query("SELECT 1 FROM routing_rules WHERE id = ?").get(ruleId)) {
     throw new RoutingError("Routing rule does not exist");
+  }
 }
 
 export function createApiKey(db: Database, name: string, ruleId: string): ApiKeyCreated {
@@ -43,12 +28,12 @@ export function createApiKey(db: Database, name: string, ruleId: string): ApiKey
     .transaction(() => {
       validateRuleReference(db, input.rule_id);
       const id = crypto.randomUUID();
-      const bytes = crypto.getRandomValues(new Uint8Array(32));
-      const key = `rk-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+      const key = `rk-${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
       const prefix = key.slice(0, 12);
       const now = Date.now();
-      db.query(`INSERT INTO api_keys (id, name, key_hash, key_prefix, rule_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)`).run(id, input.name, hashKey(key), prefix, input.rule_id, now);
+      db.query(
+        "INSERT INTO api_keys (id, name, key_hash, key_prefix, rule_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).run(id, input.name, hashKey(key), prefix, input.rule_id, now);
       return {
         id,
         name: input.name,
@@ -91,14 +76,10 @@ export function updateApiKeyRule(db: Database, id: string, ruleId: string): ApiK
     .immediate();
 }
 
-export function revokeApiKey(db: Database, id: string): boolean {
-  return (
-    db
-      .query("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-      .run(Date.now(), id).changes > 0
-  );
-}
+export const revokeApiKey = (db: Database, id: string): boolean =>
+  db
+    .query("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+    .run(Date.now(), id).changes > 0;
 
-export function deleteApiKey(db: Database, id: string): boolean {
-  return db.query("DELETE FROM api_keys WHERE id = ?").run(id).changes > 0;
-}
+export const deleteApiKey = (db: Database, id: string): boolean =>
+  db.query("DELETE FROM api_keys WHERE id = ?").run(id).changes > 0;

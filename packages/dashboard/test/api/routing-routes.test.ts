@@ -14,7 +14,6 @@ import * as upstreams from "@/app/api/upstreams/route";
 import * as upstream from "@/app/api/upstreams/[id]/route";
 import * as refresh from "@/app/api/upstreams/[id]/models/refresh/route";
 import * as diagnostic from "@/app/api/upstreams/[id]/test/route";
-import * as migration from "@/app/api/upstreams/migration/route";
 import * as keys from "@/app/api/keys/route";
 import * as key from "@/app/api/keys/[id]/route";
 import * as copilot from "@/app/api/copilot/[...path]/route";
@@ -91,7 +90,6 @@ const cases: [string, () => Promise<Response>, string, string, number, boolean][
     200,
     true,
   ],
-  ["migration", () => migration.GET(), "/api/upstreams/migration", "GET", 200, false],
   ["list keys", () => keys.GET(), "/api/keys", "GET", 200, false],
   ["create key", () => keys.POST(request()), "/api/keys", "POST", 201, true],
   [

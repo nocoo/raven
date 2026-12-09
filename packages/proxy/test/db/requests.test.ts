@@ -3,18 +3,14 @@ import { Database } from "bun:sqlite";
 import {
   initDatabase,
   insertRequest,
-  queryOverview,
   queryTimeseries,
   queryGroupedTimeseries,
-  queryModels,
-  queryRecent,
   queryRequests,
   querySummary,
   queryBreakdown,
   queryPercentiles,
   PROTOCOL_MODE_EXPR,
   type RequestRecord,
-  type ModelStats,
 } from "../../src/db/requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -97,6 +93,9 @@ describe("request storage boundary contracts", () => {
       const failingDb = {
         exec(sql: string) {
           if (sql.startsWith("ALTER TABLE")) throw failure;
+        },
+        query() {
+          return { all: () => [] };
         },
       } as unknown as Database;
       let caught: unknown;
@@ -207,31 +206,6 @@ describe("insertRequest", () => {
 // ===========================================================================
 // queryOverview
 // ===========================================================================
-
-describe("queryOverview", () => {
-  test("returns aggregate stats", () => {
-    insertRequest(db, makeRecord({ input_tokens: 100, output_tokens: 50, latency_ms: 200 }));
-    insertRequest(db, makeRecord({ input_tokens: 200, output_tokens: 100, latency_ms: 400 }));
-    insertRequest(
-      db,
-      makeRecord({ status: "error", input_tokens: 0, output_tokens: 0, latency_ms: 50 }),
-    );
-
-    const result = queryOverview(db);
-    expect(result.total_requests).toBe(3);
-    expect(result.total_tokens).toBe(450); // 150 + 300 + 0
-    expect(result.error_count).toBe(1);
-    expect(result.avg_latency_ms).toBeCloseTo(216.67, 0);
-  });
-
-  test("empty db → zeros", () => {
-    const result = queryOverview(db);
-    expect(result.total_requests).toBe(0);
-    expect(result.total_tokens).toBe(0);
-    expect(result.error_count).toBe(0);
-    expect(result.avg_latency_ms).toBe(0);
-  });
-});
 
 // ===========================================================================
 // querySummary
@@ -837,46 +811,9 @@ describe("queryPercentiles", () => {
 // queryModels
 // ===========================================================================
 
-describe("queryModels", () => {
-  test("groups by model", () => {
-    insertRequest(db, makeRecord({ model: "claude-sonnet-4" }));
-    insertRequest(db, makeRecord({ model: "claude-sonnet-4" }));
-    insertRequest(db, makeRecord({ model: "gpt-4o" }));
-
-    const result = queryModels(db);
-    expect(result).toHaveLength(2);
-
-    const claude = result.find((m: ModelStats) => m.model === "claude-sonnet-4");
-    expect(claude).toBeDefined();
-    expect(claude!.count).toBe(2);
-  });
-});
-
 // ===========================================================================
 // queryRecent
 // ===========================================================================
-
-describe("queryRecent", () => {
-  test("returns most recent records", () => {
-    for (let i = 0; i < 5; i++) {
-      insertRequest(db, makeRecord({ timestamp: 1000 + i }));
-    }
-
-    const result = queryRecent(db, 3);
-    expect(result).toHaveLength(3);
-    // Should be in desc order
-    expect(result[0]!.timestamp).toBeGreaterThan(result[1]!.timestamp);
-  });
-
-  test("default limit is 50", () => {
-    for (let i = 0; i < 60; i++) {
-      insertRequest(db, makeRecord({ timestamp: 1000 + i }));
-    }
-
-    const result = queryRecent(db);
-    expect(result).toHaveLength(50);
-  });
-});
 
 // ===========================================================================
 // queryRequests (with filtering, sorting, pagination)

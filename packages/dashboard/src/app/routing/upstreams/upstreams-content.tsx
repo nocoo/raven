@@ -3,9 +3,6 @@
 import {
   Badge,
   Button,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   ConfirmDialog,
   LayerCard,
   Tabs,
@@ -15,15 +12,7 @@ import {
   useConfirm,
 } from "@nocoo/basalt";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
-import {
-  FilePlus2,
-  Globe,
-  History,
-  LockKeyhole,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "@nocoo/basalt/icons";
+import { FilePlus2, Globe, LockKeyhole, Plus, RefreshCw, Trash2 } from "@nocoo/basalt/icons";
 import { useState } from "react";
 import { SectionIcon } from "@/components/section-icon";
 import {
@@ -38,27 +27,19 @@ import { UpstreamCatalog } from "@/components/routing/upstream-catalog";
 import { UpstreamConnection } from "@/components/routing/upstream-connection";
 import { useUpstreams } from "@/hooks/use-upstreams";
 import { FORMATS } from "@/lib/routing-model";
-import type { MigrationSummary, ProviderPublic } from "@/lib/routing-types";
+import type { ProviderPublic } from "@/lib/routing-types";
 
-export function UpstreamsContent({
-  upstreams,
-  migration,
-}: {
-  upstreams: ProviderPublic[];
-  migration: MigrationSummary | null;
-}) {
+export function UpstreamsContent({ upstreams }: { upstreams: ProviderPublic[] }) {
   const clock = useEditorClock();
   if (!clock) return <LayerCard.Loading label="Preparing upstream workbench" />;
-  return <UpstreamsWorkbench upstreams={upstreams} migration={migration} clock={clock} />;
+  return <UpstreamsWorkbench upstreams={upstreams} clock={clock} />;
 }
 
 function UpstreamsWorkbench({
   upstreams,
-  migration,
   clock,
 }: {
   upstreams: ProviderPublic[];
-  migration: MigrationSummary | null;
   clock: EditorClock;
 }) {
   const state = useUpstreams(upstreams, clock.offset, clock.now);
@@ -162,43 +143,6 @@ function UpstreamsWorkbench({
               ))}
             </nav>
           </LayerCard>
-          {migration && (
-            <Collapsible>
-              <CollapsibleTrigger className="gap-2 px-3 py-2 text-xs text-basalt-muted-foreground">
-                <span className="flex items-center gap-2">
-                  <History className="size-3.5" />
-                  Migration summary
-                </span>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="space-y-3 text-xs text-basalt-muted-foreground">
-                  <p>{new Date(migration.migrated_at).toLocaleString()}</p>
-                  <p>
-                    {migration.keys.length} existing keys bound to the Copilot rule. Secrets and IDs
-                    were preserved.
-                  </p>
-                  {migration.upstreams.map((upstream) => (
-                    <div key={upstream.id} className="space-y-1">
-                      <p className="font-medium text-basalt-foreground">{upstream.name}</p>
-                      <p className="break-all">
-                        Retained IDs: {upstream.retained_models.join(", ") || "None"}
-                      </p>
-                      <p className="break-all">
-                        Discarded patterns: {upstream.discarded_patterns.join(", ") || "None"}
-                      </p>
-                    </div>
-                  ))}
-                  <ul className="space-y-1">
-                    {migration.keys.map((key) => (
-                      <li key={key.id} className="break-all">
-                        {key.name} · {key.rule_id}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
         </div>
         <fieldset
           className="@container/editor min-w-0 routing-enter"
