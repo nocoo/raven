@@ -1,27 +1,10 @@
-// ---------------------------------------------------------------------------
-// core/runner.ts — generic executor for the symmetric pipeline (§3.5).
-//
-// Coverage paths per §4.5(4):
-//   (a) JSON success
-//   (b) stream success
-//   (c) stream mid-flight error per protocol (OpenAI / Anthropic / Responses
-//       error shapes are produced by each strategy's adaptStreamError;
-//       Runner just writes whatever it returns)
-//   (d) upstream rejection
-//   (e) finally log emission
-// ---------------------------------------------------------------------------
-
 import type { Context } from "hono";
-import type { SSEMessage } from "hono/streaming";
-import { streamSSE } from "hono/streaming";
-
-import type { RequestContext } from "./context";
-import type { DispatchResult, Strategy } from "./strategy";
-import { computeStreamTimings } from "./stream-runner";
+import { type SSEMessage, streamSSE } from "hono/streaming";
 import { extractErrorDetails, normalizeRequestError, RequestCancelledError } from "../lib/error";
 import { logEmitter } from "../util/logger";
-import { routingLog } from "./routing-log";
-import { logRequestError } from "./request-log";
+import type { RequestContext } from "./context";
+import { logRequestError, requestIdentity, routingLog } from "./request-log";
+import type { DispatchResult, Strategy } from "./strategy";
 
 export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
   c: Context,
@@ -35,10 +18,8 @@ export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessag
     c.req.raw.signal,
     ...(ctx.signal ? [ctx.signal] : []),
   ]);
-  ctx = {
-    ...ctx,
-    signal,
-  };
+  ctx = { ...ctx, signal };
+
   let upstreamReq: UpReq;
   try {
     upstreamReq = strategy.prepare(payload, ctx);
@@ -54,7 +35,7 @@ export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessag
     if (dispatched.kind === "json") throwIfAborted(signal);
   } catch (err) {
     const error = normalizeRequestError(err, signal);
-    emitErrorEnd(ctx, strategy, upstreamReq, error, { stream: ctx.stream });
+    emitErrorEnd(ctx, strategy, upstreamReq, error);
     throw error;
   }
 
@@ -63,17 +44,29 @@ export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessag
     try {
       clientResp = strategy.adaptJson(dispatched.body, upstreamReq, ctx);
     } catch (err) {
-      // adaptJson is pure but can throw on protocol-shape failures (e.g. naked
-      // JSON.parse on a tool-call argument). Without this guard we would
-      // return 500 from Hono's default handler and never emit request_end —
-      // breaking the db/request-sink "every request emits one request_end"
-      // contract. Re-throw so the route-level forwardError still runs.
-      emitErrorEnd(ctx, strategy, upstreamReq, err, { stream: ctx.stream });
+      emitErrorEnd(ctx, strategy, upstreamReq, err);
       throw err;
     }
     const response =
       clientResp instanceof Response ? clientResp : c.json(clientResp as Record<string, unknown>);
-    emitSuccessEnd(ctx, strategy, upstreamReq, dispatched.body, response.status);
+    const latencyMs = Math.round(performance.now() - ctx.startTime);
+    const failed = response.status >= 300 || strategy.jsonOutcome?.(dispatched.body) === "error";
+    emitEnd(
+      ctx,
+      strategy.name,
+      strategy.describeEndLog({ kind: "json", req: upstreamReq, resp: dispatched.body }, ctx),
+      {
+        level: failed ? "error" : "info",
+        msg: `${response.status} ${ctx.format} ${latencyMs}ms`,
+        stream: false,
+        status: failed ? "error" : "success",
+        statusCode: response.status,
+        upstreamStatus: response.status,
+        latencyMs,
+        ttftMs: null,
+        processingMs: null,
+      },
+    );
     return response;
   }
 
@@ -126,37 +119,61 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
       if (completed) return;
       streamError = normalizeRequestError(err, signal);
       if (signal.aborted || strategy.streamOutcome?.(state) === "error") return;
-      const terminal = strategy.adaptStreamError(err, state, ctx);
-      for (const ev of terminal) {
+      for (const ev of strategy.adaptStreamError(err, state, ctx)) {
         try {
           if (signal.aborted) break;
           await sseStream.writeSSE(sanitizeSSEMessage(ev));
         } catch {
-          // Best-effort — connection may already be closed.
+          /* connection may already be closed */
         }
       }
     } finally {
       signal.removeEventListener("abort", onAbort);
-      emitStreamEnd(ctx, strategy, upstreamReq, state, firstChunkTime, streamError);
+      const end = performance.now();
+      const latencyMs = Math.round(end - ctx.startTime);
+      const ttftMs = firstChunkTime !== null ? Math.round(firstChunkTime - ctx.startTime) : null;
+      const processingMs = firstChunkTime !== null ? Math.round(end - firstChunkTime) : null;
+      const inlineFailed = strategy.streamOutcome?.(state) === "error";
+      const cancelled = !inlineFailed && streamError instanceof RequestCancelledError;
+      const failed = inlineFailed || (!!streamError && !cancelled);
+      const errorDetail = inlineFailed
+        ? "upstream stream error event"
+        : streamError
+          ? streamError instanceof Error
+            ? cancelled
+              ? streamError.message
+              : `stream error: ${streamError.message}`
+            : "stream error"
+          : null;
+      emitEnd(
+        ctx,
+        strategy.name,
+        strategy.describeEndLog({ kind: "stream", req: upstreamReq, state }, ctx),
+        {
+          level: failed ? "error" : "info",
+          msg: `${failed ? "error" : cancelled ? "cancelled" : "200"} ${ctx.format} ${latencyMs}ms`,
+          stream: true,
+          status: failed ? "error" : cancelled ? "cancelled" : "success",
+          statusCode: 200,
+          upstreamStatus: 200,
+          latencyMs,
+          ttftMs,
+          processingMs,
+          ...(errorDetail !== null ? { error: errorDetail } : {}),
+        },
+      );
     }
   });
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
+function throwIfAborted(signal: AbortSignal): void {
+  if (!signal.aborted) return;
+  throw signal.reason instanceof Error
     ? signal.reason
     : new DOMException("The request was aborted", "AbortError");
 }
 
-function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw abortError(signal);
-}
-
-// Since hono 4.12.31, writeSSE emits `retry: null` literally when retry is
-// null (previously null was filtered by a truthy check). Our internal SSE
-// event type carries `retry: number | null` / `event: string | null` /
-// `id: string | null`; drop the null fields so on-wire output matches the
-// SSE spec (only present fields).
+// Hono >= 4.12.31 emits literal `retry: null` if null fields remain.
 function sanitizeSSEMessage<Ev extends SSEMessage>(ev: Ev): SSEMessage {
   const out: SSEMessage = { data: ev.data };
   if (ev.event != null) out.event = ev.event;
@@ -165,139 +182,58 @@ function sanitizeSSEMessage<Ev extends SSEMessage>(ev: Ev): SSEMessage {
   return out;
 }
 
-function emitSuccessEnd<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
-  ctx: RequestContext,
-  strategy: Strategy<Req, UpReq, UpResp, Resp, Ch, Ev, St>,
-  req: UpReq,
-  resp: UpResp,
-  statusCode: number,
-): void {
-  const latencyMs = Math.round(performance.now() - ctx.startTime);
-  const extras = strategy.describeEndLog({ kind: "json", req, resp }, ctx);
-  const failed = statusCode >= 300 || strategy.jsonOutcome?.(resp) === "error";
-  logEmitter.emitLog({
-    ts: Date.now(),
-    level: failed ? "error" : "info",
-    type: "request_end",
-    requestId: ctx.requestId,
-    msg: `${statusCode} ${ctx.format} ${latencyMs}ms`,
-    data: {
-      path: ctx.path,
-      format: ctx.format,
-      stream: false,
-      status: failed ? "error" : "success",
-      statusCode,
-      upstreamStatus: statusCode,
-      latencyMs,
-      ttftMs: null,
-      processingMs: null,
-      strategy: strategy.name,
-      accountName: ctx.accountName,
-      apiKeyId: ctx.keyId,
-      clientIP: ctx.clientIP ?? null,
-      peerIP: ctx.peerIP ?? null,
-      ipSource: ctx.ipSource ?? null,
-      sessionId: ctx.sessionId,
-      clientName: ctx.clientName,
-      clientVersion: ctx.clientVersion,
-      ...extras,
-      ...routingLog(ctx),
-    },
-  });
-}
-
-function emitStreamEnd<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
-  ctx: RequestContext,
-  strategy: Strategy<Req, UpReq, UpResp, Resp, Ch, Ev, St>,
-  req: UpReq,
-  state: St,
-  firstChunkTime: number | null,
-  err: unknown | null,
-): void {
-  const { latencyMs, ttftMs, processingMs } = computeStreamTimings(ctx.startTime, firstChunkTime);
-  const extras = strategy.describeEndLog({ kind: "stream", req, state }, ctx);
-  const inlineFailed = strategy.streamOutcome?.(state) === "error";
-  const cancelled = !inlineFailed && err instanceof RequestCancelledError;
-  const failed = inlineFailed || (!!err && !cancelled);
-  const errorDetail = inlineFailed
-    ? "upstream stream error event"
-    : err
-      ? err instanceof Error
-        ? cancelled
-          ? err.message
-          : `stream error: ${err.message}`
-        : "stream error"
-      : null;
-
-  logEmitter.emitLog({
-    ts: Date.now(),
-    level: failed ? "error" : "info",
-    type: "request_end",
-    requestId: ctx.requestId,
-    msg: `${failed ? "error" : cancelled ? "cancelled" : "200"} ${ctx.format} ${latencyMs}ms`,
-    data: {
-      path: ctx.path,
-      format: ctx.format,
-      stream: true,
-      status: failed ? "error" : cancelled ? "cancelled" : "success",
-      statusCode: 200,
-      upstreamStatus: 200,
-      latencyMs,
-      ttftMs,
-      processingMs,
-      strategy: strategy.name,
-      accountName: ctx.accountName,
-      apiKeyId: ctx.keyId,
-      clientIP: ctx.clientIP ?? null,
-      peerIP: ctx.peerIP ?? null,
-      ipSource: ctx.ipSource ?? null,
-      sessionId: ctx.sessionId,
-      clientName: ctx.clientName,
-      clientVersion: ctx.clientVersion,
-      ...extras,
-      ...routingLog(ctx),
-      ...(errorDetail !== null && { error: errorDetail }),
-    },
-  });
-}
-
 function emitErrorEnd<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
   ctx: RequestContext,
   strategy: Strategy<Req, UpReq, UpResp, Resp, Ch, Ev, St>,
   req: UpReq,
   err: unknown,
-  opts: { stream: boolean },
 ): void {
   const { errorDetail, upstreamStatus, statusCode } = extractErrorDetails(err);
   const cancelled = err instanceof RequestCancelledError;
   const latencyMs = Math.round(performance.now() - ctx.startTime);
-  const extras = strategy.describeEndLog({ kind: "error", req, err }, ctx);
+  emitEnd(ctx, strategy.name, strategy.describeEndLog({ kind: "error", req, err }, ctx), {
+    level: cancelled ? "info" : "error",
+    msg: `${statusCode} ${ctx.format} ${latencyMs}ms`,
+    stream: ctx.stream,
+    status: cancelled ? "cancelled" : "error",
+    statusCode,
+    upstreamStatus,
+    latencyMs,
+    ttftMs: null,
+    processingMs: null,
+    error: errorDetail,
+  });
+}
+
+function emitEnd(
+  ctx: RequestContext,
+  strategy: string,
+  extras: Record<string, unknown>,
+  fields: {
+    level: "info" | "error";
+    msg: string;
+    stream: boolean;
+    status: string;
+    statusCode: number;
+    upstreamStatus: number | null;
+    latencyMs: number;
+    ttftMs: number | null;
+    processingMs: number | null;
+    error?: string;
+  },
+): void {
+  const { level, msg, error, ...rest } = fields;
   logEmitter.emitLog({
     ts: Date.now(),
-    level: cancelled ? "info" : "error",
+    level,
     type: "request_end",
     requestId: ctx.requestId,
-    msg: `${statusCode} ${ctx.format} ${latencyMs}ms`,
+    msg,
     data: {
-      path: ctx.path,
-      format: ctx.format,
-      stream: opts.stream,
-      status: cancelled ? "cancelled" : "error",
-      statusCode,
-      upstreamStatus,
-      latencyMs,
-      ttftMs: null,
-      processingMs: null,
-      error: errorDetail,
-      strategy: strategy.name,
-      accountName: ctx.accountName,
-      apiKeyId: ctx.keyId,
-      clientIP: ctx.clientIP ?? null,
-      peerIP: ctx.peerIP ?? null,
-      ipSource: ctx.ipSource ?? null,
-      sessionId: ctx.sessionId,
-      clientName: ctx.clientName,
-      clientVersion: ctx.clientVersion,
+      ...requestIdentity(ctx),
+      ...rest,
+      strategy,
+      ...(error !== undefined ? { error } : {}),
       ...extras,
       ...routingLog(ctx),
     },

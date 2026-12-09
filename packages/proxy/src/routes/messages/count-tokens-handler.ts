@@ -1,16 +1,14 @@
 import type { Context } from "hono";
 import { resolveRouting } from "../../composition/routing";
 import { buildContext } from "../../core/context";
-import { logRequestError, logRequestStart, requestIdentity } from "../../core/request-log";
-import { routingLog } from "../../core/routing-log";
+import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
 import { ClientInputError, forwardError } from "../../lib/error";
 import { state } from "../../lib/state";
 import { getTokenCount } from "../../lib/tokenizer";
-import type { AnthropicMessagesPayload } from "../../protocols/anthropic/types";
 import { resolveAgainstCatalog, translateModelName } from "../../protocols/anthropic/preprocess";
+import type { AnthropicMessagesPayload } from "../../protocols/anthropic/types";
 import { translateToOpenAI } from "../../protocols/translate/non-stream-translation";
 import type { Model } from "../../services/github";
-import { logEmitter } from "../../util/logger";
 
 export async function handleCountTokens(c: Context) {
   const ctx = buildContext(c, "anthropic");
@@ -62,24 +60,16 @@ export async function handleCountTokens(c: Context) {
         /* Estimation is optional and never contributes quota usage. */
       }
     }
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: "info",
-      type: "request_end",
-      requestId: ctx.requestId,
-      msg: estimationAvailable ? "200 token estimate" : "200 token estimate unavailable",
-      data: {
-        ...requestIdentity(ctx),
-        ...routingLog(ctx),
+    logRequestSuccess(
+      ctx,
+      estimationAvailable ? "200 token estimate" : "200 token estimate unavailable",
+      {
         resolvedModel: model,
         estimationAvailable,
         estimatedInputTokens: estimationAvailable ? input_tokens : null,
-        latencyMs: Math.round(performance.now() - ctx.startTime),
-        status: "success",
-        statusCode: 200,
         upstreamStatus: null,
       },
-    });
+    );
     return c.json({ input_tokens });
   } catch (error) {
     logRequestError(ctx, error);

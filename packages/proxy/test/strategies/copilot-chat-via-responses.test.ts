@@ -5,7 +5,9 @@ import { makeCopilotChatViaResponses } from "../../src/strategies/copilot-chat-v
 import type { RequestContext } from "../../src/core/context";
 import { ClientInputError } from "../../src/lib/error";
 import { state } from "../../src/lib/state";
-import { handleCompletion } from "../../src/routes/chat-completions/handler";
+import { handleGeneration } from "../../src/routes/generation";
+const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
+  handleGeneration(c, "openai");
 import type { CopilotResponsesClient } from "../../src/upstream/copilot-responses";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";

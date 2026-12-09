@@ -10,7 +10,7 @@ import type {
   SummaryResult,
   TimeseriesBucket,
 } from "../core/api-types";
-import type { RequestRoutingDetails } from "../core/routing-log";
+import type { RequestRoutingDetails } from "../core/request-log";
 
 export type {
   BreakdownEntry,

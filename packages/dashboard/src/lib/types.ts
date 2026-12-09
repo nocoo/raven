@@ -151,7 +151,7 @@ export interface Percentiles {
 // Extended RequestRecord (with new fields from analytics enhancement)
 // ---------------------------------------------------------------------------
 
-export type RequestRouting = import("../../../proxy/src/core/routing-log").RequestRoutingDetails;
+export type RequestRouting = import("../../../proxy/src/core/api-types").RequestRoutingDetails;
 
 export interface ExtendedRequestRecord extends RequestRecord {
   routing?: RequestRouting;

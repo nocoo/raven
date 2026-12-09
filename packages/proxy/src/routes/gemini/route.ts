@@ -2,10 +2,9 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { dispatch } from "../../composition";
 import { resolveRouting } from "../../composition/routing";
 import { buildContext } from "../../core/context";
-import { logRequestError, logRequestStart, requestIdentity } from "../../core/request-log";
+import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
 import { pickStrategy } from "../../core/router";
 import { RoutingError } from "../../core/routing-types";
-import { routingLog } from "../../core/routing-log";
 import { projectCatalog } from "../../db/catalog";
 import { ClientInputError, forwardError } from "../../lib/error";
 import { getTokenCount } from "../../lib/tokenizer";
@@ -16,7 +15,6 @@ import {
 } from "../../protocols/gemini/request";
 import { geminiError } from "../../protocols/gemini/response";
 import type { Model } from "../../services/github";
-import { logEmitter } from "../../util/logger";
 
 export const geminiErrorResponses: MiddlewareHandler = async (c, next) => {
   await next();
@@ -122,22 +120,10 @@ geminiRoutes.post("/:operation{.+}", async (c) => {
       metadata as unknown as Model,
     );
     const totalTokens = counts.input + counts.output;
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: "info",
-      type: "request_end",
-      requestId: ctx.requestId,
-      msg: "200 Gemini token estimate",
-      data: {
-        ...requestIdentity(ctx),
-        ...routingLog(ctx),
-        estimatedInputTokens: totalTokens,
-        estimationAvailable: true,
-        latencyMs: Math.round(performance.now() - ctx.startTime),
-        status: "success",
-        statusCode: 200,
-        upstreamStatus: null,
-      },
+    logRequestSuccess(ctx, "200 Gemini token estimate", {
+      estimatedInputTokens: totalTokens,
+      estimationAvailable: true,
+      upstreamStatus: null,
     });
     c.header("x-raven-token-count", "estimate");
     return c.json({ totalTokens });

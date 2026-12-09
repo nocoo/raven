@@ -2,9 +2,8 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import { installTestRouting, routingHarness, responsesResponse } from "../helpers/routing";
 import { state } from "../../src/lib/state";
-import { handleCompletion as handleChat } from "../../src/routes/chat-completions/handler";
-import { createMessageRoutes } from "../../src/routes/messages/route";
-import { handleResponses } from "../../src/routes/responses/handler";
+import { handleGeneration } from "../../src/routes/generation";
+import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
 
@@ -96,9 +95,10 @@ function app() {
   const instance = new Hono();
   if (state.models) harness.copilot(state.models.data.map((entry) => ({ ...entry })));
   installTestRouting(instance, harness.db);
-  instance.route("/v1/messages", createMessageRoutes());
-  instance.post("/v1/chat/completions", handleChat);
-  instance.post("/v1/responses", handleResponses);
+  instance.post("/v1/messages", (c) => handleGeneration(c, "anthropic"));
+  instance.post("/v1/messages/count_tokens", handleCountTokens);
+  instance.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
+  instance.post("/v1/responses", (c) => handleGeneration(c, "responses"));
   return instance;
 }
 

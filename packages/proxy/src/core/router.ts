@@ -1,7 +1,12 @@
 import { resolveAgainstCatalog, translateModelName } from "../protocols/anthropic/preprocess";
 import type { StrategyName } from "./strategy";
-import { formatProtocol, nativeCapabilities, type ProtocolProvider } from "./protocol-capabilities";
-import { nativeProtocolEvidence, type NativeProtocolEvidence } from "./protocol-evidence";
+import {
+  formatProtocol,
+  nativeCapabilities,
+  nativeProtocolEvidence,
+  type NativeProtocolEvidence,
+  type ProtocolProvider,
+} from "./protocol-capabilities";
 import type { ImageEndpoint } from "../protocols/native-json";
 export { declaredProtocols, formatProtocol } from "./protocol-capabilities";
 

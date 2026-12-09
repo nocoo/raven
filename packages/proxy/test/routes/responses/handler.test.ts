@@ -4,7 +4,9 @@ import { Hono } from "hono";
 import { state } from "../../../src/lib/state";
 import { logEmitter } from "../../../src/util/logger";
 import type { LogEvent } from "../../../src/util/logger";
-import { handleResponses } from "../../../src/routes/responses/handler";
+import { handleGeneration } from "../../../src/routes/generation";
+const handleResponses = (c: Parameters<typeof handleGeneration>[0]) =>
+  handleGeneration(c, "responses");
 import { installTestRouting, routingHarness } from "../../helpers/routing";
 
 // ---------------------------------------------------------------------------

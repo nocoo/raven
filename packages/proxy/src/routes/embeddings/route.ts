@@ -1,10 +1,8 @@
 import { Hono } from "hono";
 import { dispatchEmbedding } from "../../composition/embeddings";
 import { buildContext } from "../../core/context";
-import { logRequestError, logRequestStart, requestIdentity } from "../../core/request-log";
-import { routingLog } from "../../core/routing-log";
+import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
 import { ClientInputError, forwardError } from "../../lib/error";
-import { logEmitter } from "../../util/logger";
 import type { EmbeddingRequest } from "../../upstream/copilot-embeddings";
 
 export const embeddingRoutes = new Hono();
@@ -22,21 +20,7 @@ embeddingRoutes.post("/", async (c) => {
       throw new ClientInputError("A model is required");
     logRequestStart(ctx, payload.model);
     const response = await dispatchEmbedding(c, ctx, payload);
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: "info",
-      type: "request_end",
-      requestId: ctx.requestId,
-      msg: "200 embeddings",
-      data: {
-        ...requestIdentity(ctx),
-        ...routingLog(ctx),
-        latencyMs: Math.round(performance.now() - ctx.startTime),
-        status: "success",
-        statusCode: 200,
-        upstreamStatus: 200,
-      },
-    });
+    logRequestSuccess(ctx, "200 embeddings", { upstreamStatus: 200 });
     return c.json(response);
   } catch (error) {
     logRequestError(ctx, error);

@@ -2,9 +2,15 @@ import { describe, expect, test } from "vitest";
 import {
   createUsageCollector,
   normalizeUsage,
-  usageTotal,
+  type NormalizedUsage,
   type UsageProtocol,
 } from "../../src/core/usage";
+
+const total = (u: NormalizedUsage) =>
+  (u.input_tokens ?? 0) +
+  (u.cache_read_tokens ?? 0) +
+  (u.cache_write_tokens ?? 0) +
+  (u.output_tokens ?? 0);
 
 describe("quota usage normalization", () => {
   test.each([
@@ -36,7 +42,7 @@ describe("quota usage normalization", () => {
     ],
   ] as const)("does not double count caches/reasoning for %s", (protocol, raw) => {
     const usage = normalizeUsage(protocol, raw);
-    expect(usageTotal(usage)).toBe(1100);
+    expect(total(usage)).toBe(1100);
     expect(usage).toEqual({
       input_tokens: 200,
       cache_read_tokens: 800,
@@ -49,7 +55,7 @@ describe("quota usage normalization", () => {
 
   test("Anthropic cache creation is a separate input category", () => {
     expect(
-      usageTotal(
+      total(
         normalizeUsage("anthropic", {
           input_tokens: 100,
           cache_creation_input_tokens: 25,
@@ -66,7 +72,7 @@ describe("quota usage normalization", () => {
       expect(absent.complete).toBe(false);
       expect(absent.usage_present).toBe(false);
       expect(absent.input_tokens).toBeNull();
-      expect(usageTotal(absent)).toBe(0);
+      expect(total(absent)).toBe(0);
       const zero = normalizeUsage(protocol, {
         input_tokens: 0,
         output_tokens: 0,
@@ -77,7 +83,7 @@ describe("quota usage normalization", () => {
       });
       expect(zero.complete).toBe(true);
       expect(zero.usage_present).toBe(true);
-      expect(usageTotal(zero)).toBe(0);
+      expect(total(zero)).toBe(0);
     },
   );
 
@@ -137,7 +143,7 @@ describe("quota usage normalization", () => {
         output_tokens: 100,
         complete: false,
       });
-      expect(usageTotal(usage)).toBe(900);
+      expect(total(usage)).toBe(900);
     },
   );
 
@@ -148,7 +154,7 @@ describe("quota usage normalization", () => {
       cache_write_tokens: null,
       complete: false,
     });
-    expect(usageTotal(usage)).toBe(13);
+    expect(total(usage)).toBe(13);
   });
 });
 
@@ -159,7 +165,7 @@ describe("per-attempt usage collector", () => {
       ': heartbeat\r\ndata: {"usage":{"prompt_tokens":20,"completion_tokens":2}}\r\n\r\ndata:{"usage":{"prompt_tokens":20,"completion_tokens":9}}\ndata: \n\ndata: [DONE]';
     for (const character of stream) collector.push(character);
     const usage = collector.finish(true);
-    expect(usageTotal(usage)).toBe(29);
+    expect(total(usage)).toBe(29);
     expect(usage.complete).toBe(true);
   });
 

@@ -94,15 +94,6 @@ export function normalizeUsage(protocol: UsageProtocol, value: unknown): Normali
   };
 }
 
-export function usageTotal(usage: NormalizedUsage): number {
-  return (
-    (usage.input_tokens ?? 0) +
-    (usage.cache_read_tokens ?? 0) +
-    (usage.cache_write_tokens ?? 0) +
-    (usage.output_tokens ?? 0)
-  );
-}
-
 export function createUsageCollector(protocol: UsageProtocol, streaming: boolean) {
   let raw: Record<string, unknown> = {};
   let buffer = "";

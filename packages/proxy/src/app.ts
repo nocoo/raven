@@ -4,18 +4,14 @@ import { cors } from "hono/cors";
 import { state } from "./lib/state";
 import { apiKeyAuth, dashboardAuth } from "./middleware";
 import { createAnalyticsRoute } from "./routes/analytics";
-import { completionRoutes } from "./routes/chat-completions/route";
-import { decisionsRoutes } from "./routes/decisions/route";
 import { embeddingRoutes } from "./routes/embeddings/route";
 import { geminiErrorResponses, geminiRoutes } from "./routes/gemini/route";
-import { imageEditsRoutes, imagesRoutes } from "./routes/images/route";
+import { handleGeneration } from "./routes/generation";
 import { createManagementRoutes } from "./routes/management";
-import { messageRoutes } from "./routes/messages/route";
+import { handleCountTokens } from "./routes/messages/count-tokens-handler";
 import { modelRoutes } from "./routes/models/route";
-import { responsesRoutes } from "./routes/responses/route";
 import { createSettingsRoute } from "./routes/settings";
 import { createSocks5SettingsRoute } from "./routes/settings-socks5";
-import { systemoneRoutes } from "./routes/systemone/route";
 
 export interface AppDeps {
   db: Database;
@@ -49,14 +45,17 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/health", (c) => c.json({ status: "ok" }));
 
-  app.route("/v1/chat/completions", completionRoutes);
-  app.route("/chat/completions", completionRoutes);
-  app.route("/v1/messages", messageRoutes);
-  app.route("/v1/responses", responsesRoutes);
-  app.route("/v1/systemone", systemoneRoutes);
-  app.route("/v1/decisions", decisionsRoutes);
-  app.route("/v1/images/generations", imagesRoutes);
-  app.route("/v1/images/edits", imageEditsRoutes);
+  app.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
+  app.post("/chat/completions", (c) => handleGeneration(c, "openai"));
+  app.post("/v1/messages", (c) => handleGeneration(c, "anthropic"));
+  app.post("/v1/messages/count_tokens", handleCountTokens);
+  app.post("/v1/responses", (c) => handleGeneration(c, "responses"));
+  app.post("/v1/systemone", (c) => handleGeneration(c, "systemone"));
+  app.post("/v1/decisions", (c) => handleGeneration(c, "decisions"));
+  app.post("/v1/images/generations", (c) =>
+    handleGeneration(c, "images", "/v1/images/generations"),
+  );
+  app.post("/v1/images/edits", (c) => handleGeneration(c, "images", "/v1/images/edits"));
   app.route("/v1/models", modelRoutes);
   app.route("/v1beta/models", geminiRoutes);
   app.route("/v1/embeddings", embeddingRoutes);

@@ -10,8 +10,7 @@ import {
   type UpstreamOperationDetails,
 } from "../core/routing-types";
 import { selectRoutingTarget } from "../core/routing-selector";
-import { logRequestError, logRequestStart, requestIdentity } from "../core/request-log";
-import { routingLog } from "../core/routing-log";
+import { logRequestError, logRequestStart, requestIdentity, routingLog } from "../core/request-log";
 import { getProviderRecord } from "../db/providers";
 import { getQuotaStatus, recoverQuotaSettlements } from "../db/quota";
 import { logEmitter } from "../util/logger";

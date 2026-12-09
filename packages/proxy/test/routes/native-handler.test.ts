@@ -10,7 +10,9 @@ afterEach(() => {
   harness.close();
 });
 import { state } from "../../src/lib/state";
-import { handleCompletion } from "../../src/routes/messages/handler";
+import { handleGeneration } from "../../src/routes/generation";
+const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
+  handleGeneration(c, "anthropic");
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,

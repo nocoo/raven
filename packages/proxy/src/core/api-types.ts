@@ -1,4 +1,19 @@
-import type { RequestRoutingDetails } from "./routing-log";
+export interface RequestRoutingDetails {
+  requested_model: string;
+  resolved_model: string;
+  rule_id: string;
+  period_id: string | null;
+  upstream_id: string;
+  upstream_name: string;
+  quota_window_id: string | null;
+  multiplier: number;
+  weighted_tokens: number;
+  usage_complete: boolean;
+  accounting_healthy: boolean;
+  admitted_at: number;
+  skipped: { upstream_id: string; reason: string }[];
+  diagnostic: boolean;
+}
 
 export interface RequestRecord {
   client_ip?: string | null;

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { nativeCapabilities } from "../../src/core/protocol-capabilities";
 import {
+  nativeCapabilities,
   nativeProtocolEvidence,
   type NativeProtocolEvidence,
-} from "../../src/core/protocol-evidence";
+} from "../../src/core/protocol-capabilities";
 import { pickStrategy } from "../../src/core/router";
 import { upstreamRecord } from "../helpers/routing";
 

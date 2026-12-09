@@ -5,7 +5,9 @@ import { installTestRouting, routingHarness } from "../helpers/routing";
 import { state } from "../../src/lib/state";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
-import { handleCompletion } from "../../src/routes/chat-completions/handler";
+import { handleGeneration } from "../../src/routes/generation";
+const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
+  handleGeneration(c, "openai");
 
 // ---------------------------------------------------------------------------
 // Helpers

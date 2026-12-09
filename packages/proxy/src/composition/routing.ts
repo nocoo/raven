@@ -43,7 +43,6 @@ export function resolveRouting(
     quota_status: snapshots,
   });
   ctx.routing = selection;
-  ctx.ruleId = ruleId;
   ctx.admittedAt = now;
   ctx.quotaUsage = { weighted_tokens: 0, complete: true, healthy: true };
   return selection;

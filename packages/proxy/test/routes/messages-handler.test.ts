@@ -4,7 +4,9 @@ import { Hono } from "hono";
 import type { CreateProviderInput } from "../../src/core/routing-types";
 import * as tavilyModule from "../../src/lib/server-tools/tavily";
 import { state } from "../../src/lib/state";
-import { handleCompletion } from "../../src/routes/messages/handler";
+import { handleGeneration } from "../../src/routes/generation";
+const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
+  handleGeneration(c, "anthropic");
 import * as copilotOpenAIModule from "../../src/upstream/copilot-openai";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";

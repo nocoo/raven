@@ -22,9 +22,8 @@ import {
 import { startRequestSink } from "../../src/db/request-sink";
 import { state } from "../../src/lib/state";
 import { apiKeyAuth } from "../../src/middleware";
-import { handleCompletion } from "../../src/routes/chat-completions/handler";
-import { createMessageRoutes } from "../../src/routes/messages/route";
-import { handleResponses } from "../../src/routes/responses/handler";
+import { handleGeneration } from "../../src/routes/generation";
+import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
 import { NOW, providerInput, routingFixture, ruleInput } from "../db/routing-fixture";
 
 function model(id: string, endpoints: string[]) {
@@ -156,9 +155,10 @@ beforeEach(() => {
   stopSink = startRequestSink(db);
   app = new Hono();
   app.use("*", apiKeyAuth({ db, envApiKey: "fixture-env" }));
-  app.route("/v1/messages", createMessageRoutes());
-  app.post("/v1/chat/completions", handleCompletion);
-  app.post("/v1/responses", handleResponses);
+  app.post("/v1/messages", (c) => handleGeneration(c, "anthropic"));
+  app.post("/v1/messages/count_tokens", handleCountTokens);
+  app.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
+  app.post("/v1/responses", (c) => handleGeneration(c, "responses"));
 });
 
 afterEach(() => {
