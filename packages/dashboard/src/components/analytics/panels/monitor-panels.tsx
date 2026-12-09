@@ -1,7 +1,5 @@
 "use client";
 
-import Link from "next/link";
-import { ArrowRight, Activity, Clock3, Info, KeyRound, Route, Zap } from "@nocoo/basalt/icons";
 import {
   Badge,
   Button,
@@ -13,7 +11,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@nocoo/basalt";
+import { Activity, ArrowRight, Clock3, Info, KeyRound, Route, Zap } from "@nocoo/basalt/icons";
+import Link from "next/link";
 import type { ReactNode } from "react";
+import { IdentityHint } from "@/components/identity-hint";
+import { LocalTime } from "@/components/local-time";
 import type { AnalyticsFilters } from "@/lib/analytics-filters";
 import {
   cacheHitRate,
@@ -26,14 +28,12 @@ import {
   dimensionHref,
   keyIdentity,
   keyLabel,
+  type MonitorDimension,
   monitorHref,
   nativeShare,
   PROTOCOL_META,
   PROTOCOL_MODES,
-  type MonitorDimension,
 } from "@/lib/monitor";
-import { LocalTime } from "@/components/local-time";
-import { IdentityHint } from "@/components/identity-hint";
 import type { BreakdownEntry, Percentiles, ProtocolCounts, SummaryStats } from "@/lib/types";
 
 export function MonitorPanel({
@@ -117,16 +117,14 @@ export function UsageMetrics({ entry }: { entry: BreakdownEntry }) {
   );
 }
 
-export function MonitorLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Button variant="ghost" size="sm" className="shrink-0 gap-1 text-xs" asChild>
-      <Link prefetch={false} href={href}>
-        {children}
-        <ArrowRight className="size-3.5" />
-      </Link>
-    </Button>
-  );
-}
+export const MonitorLink = ({ href, children }: { href: string; children: ReactNode }) => (
+  <Button variant="ghost" size="sm" className="shrink-0 gap-1 text-xs" asChild>
+    <Link prefetch={false} href={href}>
+      {children}
+      <ArrowRight className="size-3.5" />
+    </Link>
+  </Button>
+);
 
 export function ProtocolBar({ counts }: { counts: ProtocolCounts }) {
   const total = counts.native_count + counts.translated_count + counts.unknown_count;
@@ -242,20 +240,20 @@ export function MonitorSummary({
   ];
   return (
     <div className="grid grid-cols-1 gap-3 @min-[22rem]/page:grid-cols-2 @min-[60rem]/page:grid-cols-4">
-      {stats.map((stat) => (
-        <LayerCard key={stat.label} padding="none" className="min-w-0 px-4 py-3">
+      {stats.map((s) => (
+        <LayerCard key={s.label} padding="none" className="min-w-0 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-medium text-basalt-muted-foreground">
-            <stat.icon className="size-3.5" />
-            {stat.label}
+            <s.icon className="size-3.5" />
+            {s.label}
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-2">
             <strong className="font-display text-2xl font-semibold tracking-tight tabular-nums">
-              {stat.value}
+              {s.value}
             </strong>
-            <span className="text-xs text-basalt-muted-foreground">{stat.unit}</span>
+            <span className="text-xs text-basalt-muted-foreground">{s.unit}</span>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-basalt-muted-foreground">
-            {stat.detail}
+            {s.detail}
           </div>
         </LayerCard>
       ))}
@@ -263,21 +261,15 @@ export function MonitorSummary({
   );
 }
 
-export function ProtocolPanel({
-  data,
-  summary,
-  filters,
-}: {
+export const ProtocolPanel = (props: {
   data: BreakdownEntry[];
   summary: SummaryStats;
   filters: AnalyticsFilters;
-}) {
-  return (
-    <MonitorPanel title="Protocol paths" description="Native, translated and unknown traffic.">
-      <ProtocolDistribution data={data} summary={summary} filters={filters} />
-    </MonitorPanel>
-  );
-}
+}) => (
+  <MonitorPanel title="Protocol paths" description="Native, translated and unknown traffic.">
+    <ProtocolDistribution {...props} />
+  </MonitorPanel>
+);
 
 export function ProtocolDistribution({
   data,
@@ -345,6 +337,110 @@ export function ProtocolDistribution({
   );
 }
 
+export function BreakdownList({
+  entries,
+  dimension,
+  filters,
+  mode,
+  total,
+  selected,
+}: {
+  entries: BreakdownEntry[];
+  dimension: MonitorDimension;
+  filters: AnalyticsFilters;
+  mode: "rank" | "protocol";
+  total?: number;
+  selected?: string | undefined;
+}) {
+  const peak = Math.max(...entries.map((e) => e.count), 1);
+  return (
+    <div
+      className={
+        mode === "rank"
+          ? "max-h-[620px] space-y-1 overflow-y-auto"
+          : "max-h-72 overflow-y-auto divide-y divide-basalt-border/50"
+      }
+    >
+      {entries.map((entry) => {
+        const label = dimension === "key_id" ? keyLabel(entry) : entry.key || "Unattributed";
+        const content = (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate text-sm font-medium" title={label}>
+                {label}
+              </span>
+              {mode === "rank" ? (
+                <span className="shrink-0 text-sm font-semibold tabular-nums">
+                  {formatCompact(entry.count)}
+                  <span className="ml-1 text-xs font-normal text-basalt-muted-foreground">req</span>
+                </span>
+              ) : (
+                <span className="shrink-0 text-xs tabular-nums">
+                  {formatCompact(entry.count)}{" "}
+                  <span className="text-basalt-muted-foreground">
+                    · {total && total > 0 ? formatPercent(entry.count / total) : "—"}
+                  </span>
+                </span>
+              )}
+            </div>
+            {mode === "rank" ? (
+              <div className="my-2 h-1 rounded-full bg-basalt-muted">
+                <div
+                  className="h-full rounded-full bg-basalt-primary/65"
+                  style={{ width: `${(entry.count / peak) * 100}%` }}
+                />
+              </div>
+            ) : (
+              <div className="my-1.5">
+                <ProtocolBar counts={entry} />
+              </div>
+            )}
+            <UsageMetrics entry={entry} />
+          </>
+        );
+        const cls =
+          mode === "rank"
+            ? `block rounded-lg border px-3 py-2 ${selected === entry.key ? "border-basalt-primary/40 bg-basalt-primary/5" : "border-transparent"}`
+            : "block rounded-md px-3 py-2";
+        const row = entry.key ? (
+          <Link
+            prefetch={false}
+            key={entry.key}
+            href={dimensionHref(dimension, entry.key, filters)}
+            aria-current={selected === entry.key ? "true" : undefined}
+            className={`${cls} transition-colors hover:bg-basalt-accent/50`}
+          >
+            {content}
+          </Link>
+        ) : (
+          <div key={entry.key} className={cls}>
+            {content}
+          </div>
+        );
+        return dimension === "key_id" && entry.key ? (
+          <IdentityHint
+            key={entry.key}
+            identity={keyIdentity(entry.key)}
+            {...(mode === "rank"
+              ? {
+                  details: (
+                    <p>
+                      Last in range <LocalTime timestamp={entry.last_seen} />
+                    </p>
+                  ),
+                }
+              : {})}
+          >
+            {row}
+          </IdentityHint>
+        ) : (
+          row
+        );
+      })}
+    </div>
+  );
+}
+
 export function RankPanel({
   title,
   description,
@@ -364,7 +460,6 @@ export function RankPanel({
   selected?: string | undefined;
   action?: ReactNode;
 }) {
-  const peak = Math.max(...data.map((entry) => entry.count), 1);
   return (
     <MonitorPanel title={title} description={description} action={action}>
       {data.length === 0 ? (
@@ -372,64 +467,13 @@ export function RankPanel({
           No activity in this scope
         </p>
       ) : (
-        <div className="max-h-[620px] space-y-1 overflow-y-auto">
-          {data.slice(0, limit).map((entry) => {
-            const label = dimension === "key_id" ? keyLabel(entry) : entry.key || "Unattributed";
-            const content = (
-              <>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="truncate text-sm font-medium" title={label}>
-                    {label}
-                  </span>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums">
-                    {formatCompact(entry.count)}
-                    <span className="ml-1 text-xs font-normal text-basalt-muted-foreground">
-                      req
-                    </span>
-                  </span>
-                </div>
-                <div className="my-2 h-1 rounded-full bg-basalt-muted">
-                  <div
-                    className="h-full rounded-full bg-basalt-primary/65"
-                    style={{ width: `${(entry.count / peak) * 100}%` }}
-                  />
-                </div>
-                <UsageMetrics entry={entry} />
-              </>
-            );
-            const className = `block rounded-lg border px-3 py-2 ${selected === entry.key ? "border-basalt-primary/40 bg-basalt-primary/5" : "border-transparent"}`;
-            const row = entry.key ? (
-              <Link
-                prefetch={false}
-                key={entry.key}
-                href={dimensionHref(dimension, entry.key, filters)}
-                aria-current={selected === entry.key ? "true" : undefined}
-                className={`${className} transition-colors hover:bg-basalt-accent/50`}
-              >
-                {content}
-              </Link>
-            ) : (
-              <div key={entry.key} className={className}>
-                {content}
-              </div>
-            );
-            return dimension === "key_id" && entry.key ? (
-              <IdentityHint
-                key={entry.key}
-                identity={keyIdentity(entry.key)}
-                details={
-                  <p>
-                    Last in range <LocalTime timestamp={entry.last_seen} />
-                  </p>
-                }
-              >
-                {row}
-              </IdentityHint>
-            ) : (
-              row
-            );
-          })}
-        </div>
+        <BreakdownList
+          entries={data.slice(0, limit)}
+          dimension={dimension}
+          filters={filters}
+          mode="rank"
+          selected={selected}
+        />
       )}
       {data.length >= limit && (
         <p className="mt-2 text-xs text-basalt-muted-foreground">
@@ -478,7 +522,7 @@ export function InvestigationPanel({
           <h3 className="mb-1.5 text-xs font-medium text-basalt-muted-foreground">{group.label}</h3>
           <div className="grid grid-cols-2 gap-2">
             {group.entries
-              .filter((entry) => entry.key)
+              .filter((e) => e.key)
               .slice(0, 6)
               .map((entry) => (
                 <Link

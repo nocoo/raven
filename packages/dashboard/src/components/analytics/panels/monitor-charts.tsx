@@ -1,10 +1,12 @@
 "use client";
 
+import { ChartTooltip, ChartTooltipRow, GRID_PROPS } from "@nocoo/basalt/components/chart";
 import { useRouter } from "next/navigation";
 import {
   Area,
   AreaChart,
   Bar,
+  CartesianGrid,
   ComposedChart,
   Line,
   ResponsiveContainer,
@@ -12,11 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  ChartTooltip,
-  ChartTooltipRow,
-  DashboardCartesianGrid,
-} from "@/components/dashboard/chart-primitives";
+import { LocalTime } from "@/components/local-time";
 import {
   ANIMATION_PROPS,
   AXIS_CONFIG,
@@ -42,7 +40,6 @@ import {
 } from "@/lib/monitor";
 import type { MonitorData } from "@/lib/monitor-data";
 import { MonitorLink, MonitorPanel } from "./monitor-panels";
-import { LocalTime } from "@/components/local-time";
 
 interface TooltipPayload {
   name?: string | undefined;
@@ -75,7 +72,10 @@ function TimelineTooltip({
 }) {
   if (!active || !payload?.length) return null;
   return (
-    <ChartTooltip title={formatMonitorTime(Number(label))}>
+    <ChartTooltip>
+      <p className="mb-1 font-medium text-basalt-popover-foreground">
+        {formatMonitorTime(Number(label))}
+      </p>
       {payload.map((item) => (
         <ChartTooltipRow
           key={String(item.dataKey)}
@@ -88,7 +88,7 @@ function TimelineTooltip({
   );
 }
 
-function ChartLegend({
+function LegendRow({
   items,
 }: {
   items: { label: string; color: string; hint?: string; dashed?: boolean }[];
@@ -116,9 +116,20 @@ function ChartLegend({
   );
 }
 
-export function TrafficChart({ data }: { data: MonitorData }) {
+function useBucketClick(data: MonitorData) {
   const router = useRouter();
+  return (state: { activeLabel?: string | number | undefined }) => {
+    if (state.activeLabel !== undefined)
+      router.push(
+        bucketHref(data.filters, Number(state.activeLabel), data.intervalMs, data.window),
+      );
+  };
+}
+
+export function TrafficChart({ data }: { data: MonitorData }) {
+  const onClick = useBucketClick(data);
   const points = trafficSeries(data.timeseries, data.window, data.intervalMs);
+  const span = data.window.to - data.window.from;
   return (
     <MonitorPanel
       title="Traffic & response time"
@@ -126,7 +137,7 @@ export function TrafficChart({ data }: { data: MonitorData }) {
       help="Request outcomes with P95 latency and time to first token. Empty intervals have no latency sample."
       action={<MonitorLink href={monitorHref("/requests", data.filters)}>Requests</MonitorLink>}
     >
-      <ChartLegend
+      <LegendRow
         items={[
           { label: "Success", color: CHART_COLORS.primary },
           { label: "Errors", color: CHART_COLORS.danger },
@@ -139,21 +150,14 @@ export function TrafficChart({ data }: { data: MonitorData }) {
           <ComposedChart
             data={points}
             margin={{ top: 8, right: 0, left: -18, bottom: 0 }}
-            onClick={(state) => {
-              if (state.activeLabel !== undefined)
-                router.push(
-                  bucketHref(data.filters, Number(state.activeLabel), data.intervalMs, data.window),
-                );
-            }}
+            onClick={onClick}
           >
-            <DashboardCartesianGrid />
+            <CartesianGrid {...GRID_PROPS} />
             <XAxis
               dataKey="bucket"
               {...AXIS_CONFIG}
               minTickGap={38}
-              tickFormatter={(value) =>
-                formatAxisTime(Number(value), data.window.to - data.window.from)
-              }
+              tickFormatter={(v) => formatAxisTime(Number(v), span)}
             />
             <YAxis
               yAxisId="count"
@@ -216,8 +220,9 @@ export function TrafficChart({ data }: { data: MonitorData }) {
 }
 
 export function TokenChart({ data }: { data: MonitorData }) {
-  const router = useRouter();
+  const onClick = useBucketClick(data);
   const points = tokenSeries(data.timeseries, data.window, data.intervalMs);
+  const span = data.window.to - data.window.from;
   const rateColor = getChartColor(8);
   const series = [
     { key: "input_tokens", label: "Uncached input", color: CHART_COLORS.primary },
@@ -231,29 +236,20 @@ export function TokenChart({ data }: { data: MonitorData }) {
       description="Upstream usage and cache hit rate."
       help="Cache counters are separate from input + output. Hit rate uses observed input only; empty or unobserved buckets stay blank."
     >
-      <ChartLegend
-        items={[...series, { label: "Cache hit rate", color: rateColor, dashed: true }]}
-      />
+      <LegendRow items={[...series, { label: "Cache hit rate", color: rateColor, dashed: true }]} />
       <div className="h-48 min-w-0">
         <ResponsiveContainer {...RESPONSIVE_CONTAINER_PROPS}>
           <ComposedChart
             data={points}
             margin={{ top: 8, right: 0, left: -16, bottom: 0 }}
-            onClick={(state) => {
-              if (state.activeLabel !== undefined)
-                router.push(
-                  bucketHref(data.filters, Number(state.activeLabel), data.intervalMs, data.window),
-                );
-            }}
+            onClick={onClick}
           >
-            <DashboardCartesianGrid />
+            <CartesianGrid {...GRID_PROPS} />
             <XAxis
               dataKey="bucket"
               {...AXIS_CONFIG}
               minTickGap={38}
-              tickFormatter={(value) =>
-                formatAxisTime(Number(value), data.window.to - data.window.from)
-              }
+              tickFormatter={(v) => formatAxisTime(Number(v), span)}
             />
             <YAxis yAxisId="tokens" {...AXIS_CONFIG} tickFormatter={formatCompact} />
             <YAxis
@@ -262,7 +258,7 @@ export function TokenChart({ data }: { data: MonitorData }) {
               {...AXIS_CONFIG}
               domain={[0, 1]}
               ticks={[0, 0.25, 0.5, 0.75, 1]}
-              tickFormatter={(value) => formatPercent(Number(value))}
+              tickFormatter={(v) => formatPercent(Number(v))}
               width={64}
             />
             <Tooltip content={<TimelineTooltip />} />
@@ -303,7 +299,8 @@ export function ActivityChart({
   data: MonitorData;
   dimension: UsageDimension;
 }) {
-  const router = useRouter();
+  const onClick = useBucketClick(data);
+  const span = data.window.to - data.window.from;
   const labels =
     dimension === "key_id"
       ? Object.fromEntries(data.keys.map((entry) => [entry.key, keyLabel(entry)]))
@@ -320,11 +317,11 @@ export function ActivityChart({
         <MonitorLink href={monitorHref("/requests", data.filters)}>Trace requests</MonitorLink>
       }
     >
-      <ChartLegend
-        items={grouped.series.map((item, index) => ({
+      <LegendRow
+        items={grouped.series.map((item, i) => ({
           label: item.label,
           hint: dimension === "key_id" ? `${item.label} · ${keyIdentity(item.key)}` : item.label,
-          color: getChartColor(index),
+          color: getChartColor(i),
         }))}
       />
       <div className="h-56 min-w-0">
@@ -332,25 +329,18 @@ export function ActivityChart({
           <AreaChart
             data={grouped.points}
             margin={{ top: 8, right: 4, left: -18, bottom: 0 }}
-            onClick={(state) => {
-              if (state.activeLabel !== undefined)
-                router.push(
-                  bucketHref(data.filters, Number(state.activeLabel), data.intervalMs, data.window),
-                );
-            }}
+            onClick={onClick}
           >
-            <DashboardCartesianGrid />
+            <CartesianGrid {...GRID_PROPS} />
             <XAxis
               dataKey="bucket"
               {...AXIS_CONFIG}
               minTickGap={38}
-              tickFormatter={(value) =>
-                formatAxisTime(Number(value), data.window.to - data.window.from)
-              }
+              tickFormatter={(v) => formatAxisTime(Number(v), span)}
             />
             <YAxis {...AXIS_CONFIG} allowDecimals={false} tickFormatter={formatCompact} />
             <Tooltip content={<TimelineTooltip />} />
-            {grouped.series.map((item, index) => (
+            {grouped.series.map((item, i) => (
               <Area
                 {...ANIMATION_PROPS}
                 key={item.id}
@@ -359,8 +349,8 @@ export function ActivityChart({
                   dimension === "key_id" ? `${item.label} · ${keyIdentity(item.key)}` : item.label
                 }
                 type="stepAfter"
-                stroke={getChartColor(index)}
-                fill={getChartColor(index)}
+                stroke={getChartColor(i)}
+                fill={getChartColor(i)}
                 fillOpacity={0.35}
                 stackId="requests"
               />

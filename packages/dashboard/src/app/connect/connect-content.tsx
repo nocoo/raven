@@ -1,33 +1,5 @@
 "use client";
 
-import type { RoutingRule } from "@/lib/routing-types";
-import { COPILOT_RULE_ID } from "@/lib/routing-model";
-import { RoutingSelect } from "@/components/routing/routing-ui";
-import { IPPolicyDialog } from "@/components/analytics/panels/ip-management";
-import Link from "next/link";
-import { KeyRuleBinding } from "./key-rule-binding";
-import { CopyButton } from "@/components/copy-button";
-import { LocalTime } from "@/components/local-time";
-import { CodeBlock } from "@/components/code-block";
-import { SectionIcon } from "@/components/section-icon";
-import type { ApiKeyPublic, ApiKeyCreated, ConnectionInfo, ModelInfo } from "@/lib/types";
-import { useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import {
-  Plus,
-  Key,
-  Trash2,
-  Ban,
-  AlertTriangle,
-  Terminal,
-  Code2,
-  Cpu,
-  ExternalLink,
-  ChevronRight,
-  Plug,
-  BookOpen,
-  Activity,
-} from "@nocoo/basalt/icons";
 import {
   Badge,
   Button,
@@ -53,6 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@nocoo/basalt";
+import { CodeBlock } from "@nocoo/basalt/components/code";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
   Table,
@@ -62,33 +35,82 @@ import {
   TableHeader,
   TableRow,
 } from "@nocoo/basalt/components/table";
+import {
+  Activity,
+  AlertTriangle,
+  Ban,
+  BookOpen,
+  ChevronRight,
+  Code2,
+  Cpu,
+  ExternalLink,
+  Key,
+  Plug,
+  Plus,
+  Terminal,
+  Trash2,
+} from "@nocoo/basalt/icons";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useState } from "react";
+import { IPPolicyDialog } from "@/components/analytics/panels/ip-management";
+import { CopyButton } from "@/components/copy-button";
+import { LocalTime } from "@/components/local-time";
+import { RoutingSelect } from "@/components/routing/routing-ui";
+import { SectionIcon } from "@/components/section-icon";
+import { COPILOT_RULE_ID } from "@/lib/routing-model";
+import type { RoutingRule } from "@/lib/routing-types";
+import type { ApiKeyCreated, ApiKeyPublic, ConnectionInfo, ModelInfo } from "@/lib/types";
+import { KeyRuleBinding } from "./key-rule-binding";
 
-interface ConnectContentProps {
+const COPILOT_VENDORS = new Set([
+  "openai",
+  "anthropic",
+  "google",
+  "mistralai",
+  "cohere",
+  "meta",
+  "xai",
+  "ai21",
+]);
+
+export function claudeCodeEnvConfig(baseUrl: string): string {
+  return `{
+  "ANTHROPIC_AUTH_TOKEN": "rk-...",
+  "ANTHROPIC_BASE_URL": "${baseUrl}",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL": "auto",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL": "auto",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL": "auto",
+  "ANTHROPIC_MODEL": "auto",
+  "ANTHROPIC_REASONING_MODEL": "auto"
+}`;
+}
+
+export function ConnectContent({
+  keys,
+  connectionInfo,
+  rules,
+}: {
   keys: ApiKeyPublic[];
   connectionInfo: ConnectionInfo;
   rules: RoutingRule[];
-}
-
-export function ConnectContent({ keys, connectionInfo, rules }: ConnectContentProps) {
-  // Use model_list if available, otherwise fall back to models array
+}) {
   const models: ModelInfo[] =
     connectionInfo.model_list ?? connectionInfo.models.map((id) => ({ id, owned_by: "unknown" }));
 
   return (
     <Tabs defaultValue="keys" className="w-full">
       <TabsList className="mb-4">
-        <TabsTrigger value="keys" className="gap-1.5">
-          <Key className="h-4 w-4" strokeWidth={1.5} />
-          <span className="inline">Keys</span>
-        </TabsTrigger>
-        <TabsTrigger value="code" className="gap-1.5">
-          <Code2 className="h-4 w-4" strokeWidth={1.5} />
-          <span className="inline">Code</span>
-        </TabsTrigger>
-        <TabsTrigger value="models" className="gap-1.5">
-          <Cpu className="h-4 w-4" strokeWidth={1.5} />
-          <span className="inline">Models</span>
-        </TabsTrigger>
+        {[
+          { value: "keys", label: "Keys", Icon: Key },
+          { value: "code", label: "Code", Icon: Code2 },
+          { value: "models", label: "Models", Icon: Cpu },
+        ].map(({ value, label, Icon }) => (
+          <TabsTrigger key={value} value={value} className="gap-1.5">
+            <Icon className="h-4 w-4" strokeWidth={1.5} />
+            <span className="inline">{label}</span>
+          </TabsTrigger>
+        ))}
       </TabsList>
 
       <TabsContent value="keys">
@@ -136,42 +158,39 @@ export function ConnectContent({ keys, connectionInfo, rules }: ConnectContentPr
   );
 }
 
-// ── Endpoints Section ──
-
 function EndpointsSection({ info }: { info: ConnectionInfo }) {
   const endpoints = [
-    { label: "Base URL", value: info.base_url },
-    { label: "Chat Completions", value: `${info.base_url}${info.endpoints.chat_completions}` },
-    { label: "OpenAI Responses", value: `${info.base_url}${info.endpoints.responses}` },
-    { label: "Anthropic Messages", value: `${info.base_url}${info.endpoints.messages}` },
-    { label: "Models", value: `${info.base_url}${info.endpoints.models}` },
-    { label: "Embeddings", value: `${info.base_url}${info.endpoints.embeddings}` },
-  ];
+    ["Base URL", info.base_url],
+    ["Chat Completions", `${info.base_url}${info.endpoints.chat_completions}`],
+    ["OpenAI Responses", `${info.base_url}${info.endpoints.responses}`],
+    ["Anthropic Messages", `${info.base_url}${info.endpoints.messages}`],
+    ["Models", `${info.base_url}${info.endpoints.models}`],
+    ["Embeddings", `${info.base_url}${info.endpoints.embeddings}`],
+  ] as const;
 
   return (
     <LayerCard className="min-w-0">
       <LayerCard.Header>
         <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
-          <SectionIcon icon={Plug} tone="blue" />
-          Endpoints
+          <SectionIcon icon={Plug} tone="blue" /> Endpoints
         </h2>
       </LayerCard.Header>
       <LayerCard.Body className="divide-y divide-basalt-border/50">
-        {endpoints.map((ep) => (
+        {endpoints.map(([label, value]) => (
           <div
-            key={ep.label}
+            key={label}
             className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
           >
             <div className="min-w-0 space-y-1">
-              <span className="block text-xs text-basalt-muted-foreground">{ep.label}</span>
+              <span className="block text-xs text-basalt-muted-foreground">{label}</span>
               <code
                 className="block truncate font-mono text-xs text-basalt-foreground"
-                title={ep.value}
+                title={value}
               >
-                {ep.value}
+                {value}
               </code>
             </div>
-            <CopyButton value={ep.value} />
+            <CopyButton value={value} />
           </div>
         ))}
       </LayerCard.Body>
@@ -179,64 +198,36 @@ function EndpointsSection({ info }: { info: ConnectionInfo }) {
   );
 }
 
-// ── Code Examples Section ──
-
-type CodeTab = "curl" | "python" | "typescript";
-
 function CodeExamplesSection({ info }: { info: ConnectionInfo }) {
-  const [activeTab, setActiveTab] = useState<CodeTab>("curl");
   const [selection, setSelection] = useState("auto");
   const [explicitModel, setExplicitModel] = useState("gpt-5.6-sol");
-  const exampleModel = JSON.stringify(selection === "auto" ? "auto" : explicitModel);
-
-  const tabs: { id: CodeTab; label: string; icon: React.ElementType }[] = [
-    { id: "curl", label: "curl", icon: Terminal },
-    { id: "python", label: "Python", icon: Code2 },
-    { id: "typescript", label: "TypeScript", icon: Code2 },
+  const model = JSON.stringify(selection === "auto" ? "auto" : explicitModel);
+  const examples = [
+    {
+      id: "curl",
+      label: "curl",
+      Icon: Terminal,
+      code: `curl ${info.base_url}${info.endpoints.chat_completions} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer rk-..." \\\n  -d '{"model": ${model.replace(/'/g, "'\\''")}, "stream": true, "messages": [{"role": "user", "content": "Hello!"}]}'`,
+    },
+    {
+      id: "python",
+      label: "Python",
+      Icon: Code2,
+      code: `from openai import OpenAI\n\nclient = OpenAI(base_url="${info.base_url}/v1", api_key="rk-...")\nresponse = client.chat.completions.create(model=${model}, messages=[{"role": "user", "content": "Hello!"}])\nprint(response.choices[0].message.content)`,
+    },
+    {
+      id: "typescript",
+      label: "TypeScript",
+      Icon: Code2,
+      code: `import Anthropic from "@anthropic-ai/sdk";\n\nconst client = new Anthropic({ baseURL: "${info.base_url}", apiKey: "rk-..." });\nconst message = await client.messages.create({ model: ${model}, max_tokens: 1024, messages: [{ role: "user", content: "Hello!" }] });\nconsole.log(message.content);`,
+    },
   ];
-
-  const examples: Record<CodeTab, string> = {
-    curl: `curl ${info.base_url}${info.endpoints.chat_completions} \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer rk-..." \\
-  -d '{
-    "model": ${exampleModel.replace(/'/g, "'\\''")},
-    "stream": true,
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'`,
-    python: `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${info.base_url}/v1",
-    api_key="rk-...",
-)
-
-response = client.chat.completions.create(
-    model=${exampleModel},
-    messages=[{"role": "user", "content": "Hello!"}],
-)
-print(response.choices[0].message.content)`,
-    typescript: `import Anthropic from "@anthropic-ai/sdk";
-
-const client = new Anthropic({
-  baseURL: "${info.base_url}",
-  apiKey: "rk-...",
-});
-
-const message = await client.messages.create({
-  model: ${exampleModel},
-  max_tokens: 1024,
-  messages: [{ role: "user", content: "Hello!" }],
-});
-console.log(message.content);`,
-  };
 
   return (
     <LayerCard className="min-w-0 overflow-hidden">
       <LayerCard.Header>
         <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
-          <SectionIcon icon={Code2} tone="purple" />
-          Code examples
+          <SectionIcon icon={Code2} tone="purple" /> Code examples
         </h2>
       </LayerCard.Header>
       <LayerCard.Body>
@@ -257,24 +248,23 @@ console.log(message.content);`,
                 id="example-model"
                 size="sm"
                 value={explicitModel}
-                onChange={(event) => setExplicitModel(event.target.value)}
+                onChange={(e) => setExplicitModel(e.target.value)}
               />
             </div>
           )}
         </div>
       </LayerCard.Body>
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as CodeTab)}>
+      <Tabs defaultValue="curl">
         <TabsList className="mx-4">
-          {tabs.map((tab) => (
-            <TabsTrigger key={tab.id} value={tab.id} className="gap-1.5">
-              <tab.icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {tab.label}
+          {examples.map(({ id, label, Icon }) => (
+            <TabsTrigger key={id} value={id} className="gap-1.5">
+              <Icon className="h-3.5 w-3.5" strokeWidth={1.5} /> {label}
             </TabsTrigger>
           ))}
         </TabsList>
-        {tabs.map((tab) => (
-          <TabsContent key={tab.id} value={tab.id}>
-            <CodeBlock code={examples[tab.id]} className="border-0 rounded-none" />
+        {examples.map(({ id, code }) => (
+          <TabsContent key={id} value={id}>
+            <CodeBlock attached>{code}</CodeBlock>
           </TabsContent>
         ))}
       </Tabs>
@@ -282,19 +272,7 @@ console.log(message.content);`,
   );
 }
 
-// ── Setup Guides Section ──
-
-type SetupTab = "claude-code" | "codex" | "cc-switch";
-
 function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
-  const [activeTab, setActiveTab] = useState<SetupTab>("claude-code");
-
-  const tabs: { id: SetupTab; label: string }[] = [
-    { id: "claude-code", label: "Claude Code" },
-    { id: "codex", label: "Codex" },
-    { id: "cc-switch", label: "CC Switch" },
-  ];
-
   return (
     <Collapsible asChild>
       <LayerCard padding="none">
@@ -302,30 +280,69 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
           <LayerCard.Header asChild>
             <CollapsibleTrigger className="border-solid text-sm font-semibold data-[state=open]:rounded-b-none">
               <span className="flex items-center gap-2.5">
-                <SectionIcon icon={BookOpen} tone="orange" />
-                Client setup guides
+                <SectionIcon icon={BookOpen} tone="orange" /> Client setup guides
               </span>
             </CollapsibleTrigger>
           </LayerCard.Header>
         </h2>
         <CollapsibleContent unstyled>
           <LayerCard.Body>
-            <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SetupTab)}>
+            <Tabs defaultValue="claude-code">
               <TabsList>
-                {tabs.map((tab) => (
-                  <TabsTrigger key={tab.id} value={tab.id}>
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
+                <TabsTrigger value="claude-code">Claude Code</TabsTrigger>
+                <TabsTrigger value="codex">Codex</TabsTrigger>
+                <TabsTrigger value="cc-switch">CC Switch</TabsTrigger>
               </TabsList>
-              <TabsContent value="claude-code" className="p-4">
-                <ClaudeCodeGuide baseUrl={baseUrl} />
+              <TabsContent value="claude-code" className="space-y-4 p-4">
+                <p className="text-sm text-basalt-muted-foreground">
+                  Add the following to your Claude Code{" "}
+                  <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">
+                    settings.json
+                  </code>{" "}
+                  env block:
+                </p>
+                <CodeBlock className="text-xs">{claudeCodeEnvConfig(baseUrl)}</CodeBlock>
+                <LayerCard.Well className="flex items-start gap-2 text-xs text-basalt-muted-foreground">
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <span>
+                    Replace <code className="bg-basalt-secondary/70 px-1 rounded">rk-...</code> with
+                    your API key from the Keys tab. Adjust model names as needed.
+                  </span>
+                </LayerCard.Well>
               </TabsContent>
-              <TabsContent value="codex" className="p-4">
-                <CodexGuide baseUrl={baseUrl} />
+              <TabsContent value="codex" className="space-y-4 p-4">
+                <p className="text-sm text-basalt-muted-foreground">
+                  Set these environment variables in your shell profile (<code>~/.bashrc</code>,{" "}
+                  <code>~/.zshrc</code>):
+                </p>
+                <CodeBlock className="text-xs">{`export OPENAI_BASE_URL="${baseUrl}/v1"\nexport OPENAI_API_KEY="rk-..."`}</CodeBlock>
+                <CodeBlock className="text-xs">{'codex "Explain this codebase"'}</CodeBlock>
               </TabsContent>
-              <TabsContent value="cc-switch" className="p-4">
-                <CCSwitchGuide />
+              <TabsContent value="cc-switch" className="space-y-4 p-4">
+                <p className="text-sm text-basalt-muted-foreground">
+                  <a
+                    href="https://github.com/farion1231/cc-switch"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-basalt-primary hover:underline"
+                  >
+                    CC Switch <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                  </a>{" "}
+                  toggles quickly between Raven and direct Anthropic API.
+                </p>
+                <CodeBlock title="Installation" className="text-xs">
+                  brew install farion1231/tap/cc-switch
+                </CodeBlock>
+                <CodeBlock title="Usage" className="text-xs">
+                  {"cc-switch raven\ncc-switch anthropic\ncc-switch status"}
+                </CodeBlock>
+                <div className="flex items-start gap-2 text-xs text-basalt-warning">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <span>
+                    Use the hyphenated ID (e.g. <code>claude-opus-4-8</code>) rather than the dotted
+                    form so the status line resolves the full marketing name.
+                  </span>
+                </div>
               </TabsContent>
             </Tabs>
           </LayerCard.Body>
@@ -334,119 +351,6 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
     </Collapsible>
   );
 }
-
-function ClaudeCodeGuide({ baseUrl }: { baseUrl: string }) {
-  const envConfig = `{
-  "ANTHROPIC_AUTH_TOKEN": "rk-...",
-  "ANTHROPIC_BASE_URL": "${baseUrl}",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL": "auto",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL": "auto",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL": "auto",
-  "ANTHROPIC_MODEL": "auto",
-  "ANTHROPIC_REASONING_MODEL": "auto"
-}`;
-
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-basalt-muted-foreground">
-        Add the following to your Claude Code{" "}
-        <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">settings.json</code>{" "}
-        env block:
-      </p>
-      <CodeBlock code={envConfig} className="text-xs" />
-      <LayerCard.Well className="flex items-start gap-2 text-xs text-basalt-muted-foreground">
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
-        <span>
-          Replace <code className="bg-basalt-secondary/70 px-1 rounded">rk-...</code> with your API
-          key from the Keys tab. Adjust model names as needed.
-        </span>
-      </LayerCard.Well>
-    </div>
-  );
-}
-
-function CodexGuide({ baseUrl }: { baseUrl: string }) {
-  const envVars = `export OPENAI_BASE_URL="${baseUrl}/v1"
-export OPENAI_API_KEY="rk-..."`;
-
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-basalt-muted-foreground">
-        Set these environment variables in your shell profile{" "}
-        <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">~/.bashrc</code>,{" "}
-        <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">~/.zshrc</code>, etc:
-      </p>
-      <CodeBlock code={envVars} className="text-xs" />
-      <p className="text-sm text-basalt-muted-foreground">Then run Codex:</p>
-      <CodeBlock code='codex "Explain this codebase"' className="text-xs" />
-    </div>
-  );
-}
-
-function CCSwitchGuide() {
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-basalt-muted-foreground">
-        <a
-          href="https://github.com/farion1231/cc-switch"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-medium text-basalt-primary hover:underline"
-        >
-          CC Switch
-          <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
-        </a>{" "}
-        is a command-line tool to quickly switch between Claude Code configurations — ideal for
-        toggling between Raven and direct Anthropic API.
-      </p>
-      <div className="space-y-3">
-        <div>
-          <p className="text-xs font-medium text-basalt-muted-foreground mb-2">Installation</p>
-          <CodeBlock code="brew install farion1231/tap/cc-switch" className="text-xs" />
-        </div>
-        <div>
-          <p className="text-xs font-medium text-basalt-muted-foreground mb-2">Usage</p>
-          <CodeBlock
-            code={`# Switch to Raven
-cc-switch raven
-
-# Switch to direct Anthropic
-cc-switch anthropic
-
-# Check current config
-cc-switch status`}
-            className="text-xs"
-          />
-        </div>
-      </div>
-      <div className="flex items-start gap-2 text-xs text-basalt-warning">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
-        <span>
-          When configuring the model, use the hyphenated ID (e.g.{" "}
-          <code className="bg-basalt-secondary/70 px-1 rounded">claude-opus-4-8</code>), not the
-          dotted form (<code className="bg-basalt-secondary/70 px-1 rounded">claude-opus-4.8</code>
-          ). Both work upstream, but the status line only resolves the marketing name (&ldquo;Opus
-          4.8&rdquo;) from the hyphenated form &mdash; the dotted form shows a generic &ldquo;Opus
-          4&rdquo;.
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// ── Models Section ──
-
-// Known Copilot vendors (models from GitHub Copilot API)
-const COPILOT_VENDORS = new Set([
-  "openai",
-  "anthropic",
-  "google",
-  "mistralai",
-  "cohere",
-  "meta",
-  "xai",
-  "ai21",
-]);
 
 function ModelsSection({ models }: { models: ModelInfo[] }) {
   if (models.length === 0) {
@@ -460,111 +364,77 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
       </LayerCard>
     );
   }
-
-  // Group models by owned_by
-  const grouped = models.reduce<Record<string, ModelInfo[]>>((acc, model) => {
-    const key = model.owned_by || "unknown";
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(model);
-    return acc;
-  }, {});
-
-  // Separate into Copilot vs Upstream
-  const copilotGroups: [string, ModelInfo[]][] = [];
-  const upstreamGroups: [string, ModelInfo[]][] = [];
-
-  for (const [vendor, vendorModels] of Object.entries(grouped)) {
-    if (COPILOT_VENDORS.has(vendor.toLowerCase())) {
-      copilotGroups.push([vendor, vendorModels]);
-    } else {
-      upstreamGroups.push([vendor, vendorModels]);
-    }
+  const grouped = new Map<string, ModelInfo[]>();
+  for (const m of models) {
+    const key = m.owned_by || "unknown";
+    const list = grouped.get(key) ?? [];
+    list.push(m);
+    grouped.set(key, list);
   }
-
-  // Sort groups alphabetically
-  copilotGroups.sort((a, b) => a[0].localeCompare(b[0]));
-  upstreamGroups.sort((a, b) => a[0].localeCompare(b[0]));
+  const sorted = [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const copilotGroups = sorted.filter(([v]) => COPILOT_VENDORS.has(v.toLowerCase()));
+  const upstreamGroups = sorted.filter(([v]) => !COPILOT_VENDORS.has(v.toLowerCase()));
 
   return (
     <div className="space-y-6">
-      {/* Summary */}
       <div className="flex items-center gap-4 text-sm text-basalt-muted-foreground">
         <span>{models.length} models available</span>
         {copilotGroups.length > 0 && (
           <Badge tone="neutral" className="text-xs">
-            {copilotGroups.reduce((sum, [, m]) => sum + m.length, 0)} Copilot
+            {copilotGroups.reduce((s, [, m]) => s + m.length, 0)} Copilot
           </Badge>
         )}
         {upstreamGroups.length > 0 && (
           <Badge variant="outline" className="text-xs">
-            {upstreamGroups.reduce((sum, [, m]) => sum + m.length, 0)} Upstream
+            {upstreamGroups.reduce((s, [, m]) => s + m.length, 0)} Upstream
           </Badge>
         )}
       </div>
-
-      {/* Copilot Models */}
-      {copilotGroups.length > 0 && (
-        <SectionRule title="Copilot Models">
-          <div className="space-y-4">
-            {copilotGroups.map(([vendor, vendorModels]) => (
-              <ModelGroup key={vendor} vendor={vendor} models={vendorModels} />
-            ))}
-          </div>
-        </SectionRule>
-      )}
-
-      {/* Upstream Models */}
-      {upstreamGroups.length > 0 && (
-        <SectionRule title="Upstream Providers">
-          <div className="space-y-4">
-            {upstreamGroups.map(([provider, providerModels]) => (
-              <ModelGroup key={provider} vendor={provider} models={providerModels} />
-            ))}
-          </div>
-        </SectionRule>
+      {[
+        ["Copilot Models", copilotGroups],
+        ["Upstream Providers", upstreamGroups],
+      ].map(([title, groups]) =>
+        (groups as [string, ModelInfo[]][]).length > 0 ? (
+          <SectionRule key={title as string} title={title as string}>
+            <div className="space-y-4">
+              {(groups as [string, ModelInfo[]][]).map(([vendor, list]) => (
+                <LayerCard key={vendor} padding="none" className="overflow-hidden">
+                  <LayerCard.Header className="items-center">
+                    <h3 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+                      <SectionIcon icon={Cpu} tone="purple" />
+                      {vendor.charAt(0).toUpperCase() + vendor.slice(1)}
+                    </h3>
+                    <Badge tone="neutral" className="text-xs">
+                      {list.length}
+                    </Badge>
+                  </LayerCard.Header>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableBody>
+                        {list.map((m) => (
+                          <TableRow
+                            key={m.id}
+                            className="group cursor-pointer"
+                            onClick={() => void navigator.clipboard.writeText(m.id)}
+                            title="Click to copy"
+                          >
+                            <TableCell className="py-2">
+                              <code className="font-mono text-xs">{m.id}</code>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </LayerCard>
+              ))}
+            </div>
+          </SectionRule>
+        ) : null,
       )}
     </div>
   );
 }
-
-function ModelGroup({ vendor, models }: { vendor: string; models: ModelInfo[] }) {
-  // Capitalize vendor name
-  const displayName = vendor.charAt(0).toUpperCase() + vendor.slice(1);
-
-  return (
-    <LayerCard padding="none" className="overflow-hidden">
-      <LayerCard.Header className="items-center">
-        <h3 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
-          <SectionIcon icon={Cpu} tone="purple" />
-          {displayName}
-        </h3>
-        <Badge tone="neutral" className="text-xs">
-          {models.length}
-        </Badge>
-      </LayerCard.Header>
-      <div className="overflow-x-auto">
-        <Table>
-          <TableBody>
-            {models.map((model) => (
-              <TableRow
-                key={model.id}
-                className="group cursor-pointer"
-                onClick={() => navigator.clipboard.writeText(model.id)}
-                title="Click to copy"
-              >
-                <TableCell className="py-2">
-                  <code className="font-mono text-xs">{model.id}</code>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    </LayerCard>
-  );
-}
-
-// ── API Keys Section ──
 
 function ApiKeysSection({
   keys: initialKeys,
@@ -579,19 +449,10 @@ function ApiKeysSection({
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Remount CreateKeyDialog on every open so its internal state (name input,
-  // createdKey, error) starts fresh. Without this, the previous createdKey
-  // sticks and the second open skips the name prompt while re-showing the
-  // stale key — no new key is actually created.
   const handleOpenChange = useCallback((open: boolean) => {
     setDialogOpen(open);
     if (open) setDialogInstance((n) => n + 1);
   }, []);
-
-  const handleCreated = useCallback(() => {
-    setDialogOpen(false);
-    router.refresh();
-  }, [router]);
 
   const handleAction = useCallback(
     async (id: string, action: "revoke" | "delete") => {
@@ -600,12 +461,13 @@ function ApiKeysSection({
       try {
         const res = await fetch(
           action === "revoke" ? `/api/keys/${id}/revoke` : `/api/keys/${id}`,
-          { method: action === "revoke" ? "POST" : "DELETE" },
+          {
+            method: action === "revoke" ? "POST" : "DELETE",
+          },
         );
         if (!res.ok) {
           const data = await res.json().catch(() => null);
-          const msg = data?.error?.message ?? `Request failed (${res.status})`;
-          setActionError(msg);
+          setActionError(data?.error?.message ?? `Request failed (${res.status})`);
           return;
         }
         router.refresh();
@@ -622,17 +484,22 @@ function ApiKeysSection({
     <LayerCard padding="none" className="overflow-hidden">
       <LayerCard.Header className="items-center gap-3">
         <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
-          <SectionIcon icon={Key} tone="teal" />
-          API keys
+          <SectionIcon icon={Key} tone="teal" /> API keys
         </h2>
         <Dialog open={dialogOpen} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
             <Button size="sm" variant="outline" className="gap-1.5">
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Create Key
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} /> Create Key
             </Button>
           </DialogTrigger>
-          <CreateKeyDialog key={dialogInstance} onCreated={handleCreated} rules={rules} />
+          <CreateKeyDialog
+            key={dialogInstance}
+            onCreated={() => {
+              setDialogOpen(false);
+              router.refresh();
+            }}
+            rules={rules}
+          />
         </Dialog>
       </LayerCard.Header>
 
@@ -761,8 +628,6 @@ function ApiKeysSection({
   );
 }
 
-// ── Create Key Dialog ──
-
 function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: RoutingRule[] }) {
   const [name, setName] = useState("");
   const [ruleId, setRuleId] = useState(COPILOT_RULE_ID);
@@ -771,10 +636,9 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
   const [error, setError] = useState<string | null>(null);
 
   const handleCreate = async () => {
-    if (!name.trim() || !rules.some((rule) => rule.id === ruleId) || loading) return;
+    if (!name.trim() || !rules.some((r) => r.id === ruleId) || loading) return;
     setLoading(true);
     setError(null);
-
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
@@ -782,16 +646,15 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
         body: JSON.stringify({ name: name.trim(), rule_id: ruleId }),
       });
       if (!res.ok) {
-        const data = await res.json();
-        const errMsg =
-          typeof data.error === "string"
+        const data = await res.json().catch(() => null);
+        setError(
+          typeof data?.error === "string"
             ? data.error
-            : (data.error?.message ?? "Failed to create key");
-        setError(errMsg);
+            : (data?.error?.message ?? "Failed to create key"),
+        );
         return;
       }
-      const data = (await res.json()) as ApiKeyCreated;
-      setCreatedKey(data.key);
+      setCreatedKey(((await res.json()) as ApiKeyCreated).key);
     } catch {
       setError("Failed to create key");
     } finally {
@@ -847,7 +710,7 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
           value={ruleId}
           onChange={setRuleId}
           disabled={loading}
-          options={rules.map((rule) => ({ value: rule.id, label: rule.name }))}
+          options={rules.map((r) => ({ value: r.id, label: r.name }))}
         />
         <p className="text-xs text-basalt-muted-foreground">
           The environment client key always uses the protected Copilot rule.
@@ -864,7 +727,7 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
         </DialogClose>
         <Button
           onClick={handleCreate}
-          disabled={loading || !name.trim() || !rules.some((rule) => rule.id === ruleId)}
+          disabled={loading || !name.trim() || !rules.some((r) => r.id === ruleId)}
         >
           {loading ? "Creating..." : "Create"}
         </Button>

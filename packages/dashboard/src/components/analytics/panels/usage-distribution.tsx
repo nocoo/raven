@@ -1,7 +1,8 @@
 "use client";
 
+import { ChartTooltip, ChartTooltipRow } from "@nocoo/basalt/components/chart";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
-import { ChartTooltip, ChartTooltipRow } from "@/components/dashboard/chart-primitives";
+import { IdentityHint } from "@/components/identity-hint";
 import {
   ANIMATION_PROPS,
   CHART_COLORS,
@@ -13,7 +14,6 @@ import {
 import { keyIdentity, keyLabel, type UsageDimension, usageDistribution } from "@/lib/monitor";
 import type { BreakdownEntry } from "@/lib/types";
 import { MonitorPanel } from "./monitor-panels";
-import { IdentityHint } from "@/components/identity-hint";
 
 export function UsageDistribution({
   entries,
@@ -42,6 +42,7 @@ export function UsageDistribution({
       color: slice.key === null ? CHART_COLORS.muted : getChartColor(index),
     };
   });
+
   return (
     <MonitorPanel
       title={isKey ? "Key distribution" : "Model distribution"}
@@ -80,7 +81,10 @@ export function UsageDistribution({
                   content={({ active, payload }) => {
                     const slice = payload?.[0]?.payload as (typeof slices)[number] | undefined;
                     return active && slice ? (
-                      <ChartTooltip title={slice.label}>
+                      <ChartTooltip>
+                        <p className="mb-1 font-medium text-basalt-popover-foreground">
+                          {slice.label}
+                        </p>
                         <ChartTooltipRow
                           color={slice.color}
                           label="Requests"

@@ -1,113 +1,26 @@
 "use client";
 
 import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from "@nocoo/basalt";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { UsageStatsSkeleton } from "@/components/layout/page-skeleton";
-import type { AnalyticsFilters } from "@/lib/analytics-filters";
-import { formatCompact, formatLatency, formatPercent } from "@/lib/chart-config";
-import {
-  dimensionHref,
-  keyIdentity,
-  keyLabel,
-  monitorHref,
-  type UsageDimension,
-} from "@/lib/monitor";
-import { LocalTime } from "@/components/local-time";
 import { IdentityHint } from "@/components/identity-hint";
+import { UsageStatsSkeleton } from "@/components/layout/page-skeleton";
+import { LocalTime } from "@/components/local-time";
+import { formatCompact, formatLatency } from "@/lib/chart-config";
+import { keyIdentity, keyLabel, monitorHref, type UsageDimension } from "@/lib/monitor";
 import type { MonitorData } from "@/lib/monitor-data";
-import type { BreakdownEntry } from "@/lib/types";
+import { IPDistribution } from "./ip-distribution";
 import { ActivityChart, TokenChart, TrafficChart } from "./monitor-charts";
 import {
+  BreakdownList,
   EmptyMonitor,
   InvestigationPanel,
   MonitorLink,
   MonitorPanel,
   MonitorSummary,
-  ProtocolBar,
   ProtocolDistribution,
-  UsageMetrics,
 } from "./monitor-panels";
-import { IPDistribution } from "./ip-distribution";
 import { UsageDistribution } from "./usage-distribution";
-
-function UsageBreakdown({
-  entries,
-  dimension,
-  filters,
-  total,
-}: {
-  entries: BreakdownEntry[];
-  dimension: UsageDimension;
-  filters: AnalyticsFilters;
-  total: number;
-}) {
-  const isKey = dimension === "key_id";
-  return (
-    <section className="min-w-0" aria-label={isKey ? "Calling keys" : "Models called"}>
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-semibold">{isKey ? "Calling keys" : "Models called"}</h3>
-        <span className="text-xs text-basalt-muted-foreground">Requests · share of selection</span>
-      </div>
-      <div className="max-h-72 overflow-y-auto divide-y divide-basalt-border/50">
-        {entries.map((entry) => {
-          const label = isKey ? keyLabel(entry) : entry.key || "Unattributed";
-          const content = (
-            <>
-              <div className="flex items-center justify-between gap-3">
-                <span className="min-w-0 truncate text-sm font-medium" title={label}>
-                  {label}
-                </span>
-                <span className="shrink-0 text-xs tabular-nums">
-                  {formatCompact(entry.count)}{" "}
-                  <span className="text-basalt-muted-foreground">
-                    · {total > 0 ? formatPercent(entry.count / total) : "—"}
-                  </span>
-                </span>
-              </div>
-              <div className="my-1.5">
-                <ProtocolBar counts={entry} />
-              </div>
-              <UsageMetrics entry={entry} />
-            </>
-          );
-          const row = entry.key ? (
-            <Link
-              prefetch={false}
-              key={entry.key}
-              href={dimensionHref(dimension, entry.key, filters)}
-              className="block rounded-md px-3 py-2 hover:bg-basalt-accent/50"
-            >
-              {content}
-            </Link>
-          ) : (
-            <div key={entry.key} className="px-3 py-2">
-              {content}
-            </div>
-          );
-          return isKey && entry.key ? (
-            <IdentityHint key={entry.key} identity={keyIdentity(entry.key)}>
-              {row}
-            </IdentityHint>
-          ) : (
-            row
-          );
-        })}
-        {entries.length === 0 && (
-          <p className="py-4 text-xs text-basalt-muted-foreground">
-            No recorded distribution in this selection
-          </p>
-        )}
-      </div>
-      {entries.length >= 50 && (
-        <p className="mt-2 text-xs text-basalt-muted-foreground">
-          Top 50 by requests · shares include the full selection
-        </p>
-      )}
-    </section>
-  );
-}
 
 export function UsageExplorer({
   data,
@@ -123,8 +36,8 @@ export function UsageExplorer({
   const selected = data.filters[dimension];
   const nameGroup = isKey && !selected ? data.filters.account : undefined;
   const entries = isKey ? data.keys : data.models;
-  const current = entries.find((entry) => entry.key === selected);
-  const available = entries.filter((entry) => entry.key);
+  const current = entries.find((e) => e.key === selected);
+  const available = entries.filter((e) => e.key);
   const tab = pending
     ? pendingTab
     : selected
@@ -150,6 +63,9 @@ export function UsageExplorer({
     setPendingTab(value);
     startTransition(() => router.push(href, { scroll: false }));
   }
+
+  const crossEntries = isKey ? data.models : data.keys;
+  const crossDim: UsageDimension = isKey ? "model" : "key_id";
 
   return (
     <Tabs value={tab} onValueChange={select} activationMode="manual" className="min-w-0">
@@ -262,12 +178,37 @@ export function UsageExplorer({
                   )}
                 </div>
                 <div className="grid min-w-0 gap-4 @min-[34rem]/panel:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <UsageBreakdown
-                    entries={isKey ? data.models : data.keys}
-                    dimension={isKey ? "model" : "key_id"}
-                    filters={data.filters}
-                    total={data.summary.total_requests}
-                  />
+                  <section
+                    className="min-w-0"
+                    aria-label={isKey ? "Models called" : "Calling keys"}
+                  >
+                    <div className="mb-2 flex items-baseline justify-between gap-2">
+                      <h3 className="text-xs font-semibold">
+                        {isKey ? "Models called" : "Calling keys"}
+                      </h3>
+                      <span className="text-xs text-basalt-muted-foreground">
+                        Requests · share of selection
+                      </span>
+                    </div>
+                    {crossEntries.length === 0 ? (
+                      <p className="py-4 text-xs text-basalt-muted-foreground">
+                        No recorded distribution in this selection
+                      </p>
+                    ) : (
+                      <BreakdownList
+                        entries={crossEntries}
+                        dimension={crossDim}
+                        filters={data.filters}
+                        mode="protocol"
+                        total={data.summary.total_requests}
+                      />
+                    )}
+                    {crossEntries.length >= 50 && (
+                      <p className="mt-2 text-xs text-basalt-muted-foreground">
+                        Top 50 by requests · shares include the full selection
+                      </p>
+                    )}
+                  </section>
                   <section className="min-w-0" aria-label="Protocol paths">
                     <h3 className="mb-3 text-xs font-semibold">Protocol paths</h3>
                     <ProtocolDistribution

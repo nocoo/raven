@@ -8,9 +8,10 @@ import { Button } from "@nocoo/basalt";
 interface CopyButtonProps {
   value: string;
   className?: string;
+  ariaLabel?: string;
 }
 
-export function CopyButton({ value, className }: CopyButtonProps) {
+export function CopyButton({ value, className, ariaLabel = "Copy to clipboard" }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = useCallback(async () => {
@@ -29,7 +30,7 @@ export function CopyButton({ value, className }: CopyButtonProps) {
       size="icon"
       onClick={handleCopy}
       className={cn("text-basalt-muted-foreground hover:text-basalt-foreground", className)}
-      aria-label="Copy to clipboard"
+      aria-label={ariaLabel}
     >
       {copied ? (
         <Check className="h-3.5 w-3.5 text-basalt-chart-5" strokeWidth={1.5} />

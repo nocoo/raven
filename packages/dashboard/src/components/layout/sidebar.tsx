@@ -33,12 +33,12 @@ import {
   Shield,
   Wrench,
 } from "@nocoo/basalt/icons";
-import { signOut, useSession } from "next-auth/react";
 import Image from "next/image";
+import { signOut, useSession } from "next-auth/react";
 import {
-  Suspense,
   type ElementType,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -49,18 +49,17 @@ import { useAppPathname, useAppSearchParams } from "@/lib/app-navigation";
 import { monitorHref } from "@/lib/monitor";
 import { APP_VERSION } from "@/lib/version";
 
-interface NavItem {
+export interface NavItem {
   href: string;
   label: string;
   icon: ElementType;
 }
-
-interface NavGroup {
+export interface NavGroup {
   label: string;
   items: NavItem[];
 }
 
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Monitor",
     items: [
@@ -98,57 +97,30 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 const MONITOR_ROUTES = ["/", "/models", "/keys", "/requests"];
-const EMPTY_SEARCH_PARAMS = new URLSearchParams();
+const EMPTY_PARAMS = new URLSearchParams();
+const SIDEBAR_KEY = "raven:sidebar-collapsed";
 
-const SIDEBAR_COLLAPSED_KEY = "raven:sidebar-collapsed";
-type SidebarCollapsedPreference = "false" | "true";
-
-function navActive(pathname: string, href: string): boolean {
-  return href === "/" || href === "/dashboard" || href === "/settings"
+const navActive = (pathname: string, href: string) =>
+  href === "/" || href === "/dashboard" || href === "/settings"
     ? pathname === href
     : pathname.startsWith(href);
-}
 
-function resolveNavHref(pathname: string, href: string, searchParams: URLSearchParams): string {
-  return MONITOR_ROUTES.includes(href) && MONITOR_ROUTES.includes(pathname)
-    ? monitorHref(href, searchParamsToFilters(searchParams))
+const resolveHref = (pathname: string, href: string, params: URLSearchParams) =>
+  MONITOR_ROUTES.includes(href) && MONITOR_ROUTES.includes(pathname)
+    ? monitorHref(href, searchParamsToFilters(params))
     : href;
-}
-
-function usePersistedSidebarCollapsed(
-  key: string,
-  defaultValue: SidebarCollapsedPreference,
-): [SidebarCollapsedPreference, (value: SidebarCollapsedPreference) => void] {
-  const [stored, setStored] = useState<SidebarCollapsedPreference>(defaultValue);
-
-  useEffect(() => {
-    const value = localStorage.getItem(key);
-    setStored(value === "true" || value === "false" ? value : defaultValue);
-  }, [key, defaultValue]);
-
-  const setValue = useCallback(
-    (next: SidebarCollapsedPreference) => {
-      setStored(next);
-      localStorage.setItem(key, next);
-    },
-    [key],
-  );
-
-  return [stored, setValue];
-}
 
 export function PersistedSidebarProvider({ children }: { children: ReactNode }) {
-  const [stored, setStored] = usePersistedSidebarCollapsed(SIDEBAR_COLLAPSED_KEY, "false");
-  const collapsed = stored === "true";
-  const onCollapsedChange = useCallback(
-    (next: boolean) => {
-      setStored(next ? "true" : "false");
-    },
-    [setStored],
-  );
-
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "true");
+  }, []);
+  const onCollapsedChange = useCallback((next: boolean) => {
+    setCollapsed(next);
+    localStorage.setItem(SIDEBAR_KEY, String(next));
+  }, []);
   return (
     <SidebarProvider collapsed={collapsed} onCollapsedChange={onCollapsedChange}>
       {children}
@@ -163,7 +135,7 @@ interface SidebarProps {
   onDismiss?: () => void;
 }
 
-function RavenSidebarNav({
+function NavContent({
   pathname,
   railCollapsed,
   searchParams,
@@ -179,111 +151,63 @@ function RavenSidebarNav({
   return (
     <SidebarNav aria-label={variant === "mobile" ? "Navigation menu" : "Main navigation"}>
       {railCollapsed
-        ? ALL_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = navActive(pathname, item.href);
-            return (
-              <Tooltip key={item.href} delayDuration={0}>
-                <TooltipTrigger asChild>
-                  <SidebarIconItem
-                    href={resolveNavHref(pathname, item.href, searchParams)}
-                    active={active}
-                    aria-label={item.label}
-                    {...(onNavigate ? { onClick: onNavigate } : {})}
-                  >
-                    <Icon className="size-basalt-icon-lg" aria-hidden="true" />
-                  </SidebarIconItem>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={8}>
-                  {item.label}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })
+        ? ALL_NAV_ITEMS.map(({ href, label, icon: Icon }) => (
+            <Tooltip key={href} delayDuration={0}>
+              <TooltipTrigger asChild>
+                <SidebarIconItem
+                  href={resolveHref(pathname, href, searchParams)}
+                  active={navActive(pathname, href)}
+                  aria-label={label}
+                  {...(onNavigate ? { onClick: onNavigate } : {})}
+                >
+                  <Icon className="size-basalt-icon-lg" aria-hidden="true" />
+                </SidebarIconItem>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                {label}
+              </TooltipContent>
+            </Tooltip>
+          ))
         : NAV_GROUPS.map((group) => (
             <SidebarGroup key={group.label} label={group.label}>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = navActive(pathname, item.href);
-                return (
-                  <SidebarItem
-                    key={item.href}
-                    href={resolveNavHref(pathname, item.href, searchParams)}
-                    active={active}
-                    {...(onNavigate ? { onClick: onNavigate } : {})}
-                  >
-                    <Icon className="size-basalt-icon-lg shrink-0" aria-hidden="true" />
-                    <span className="flex-1 truncate text-left">{item.label}</span>
-                  </SidebarItem>
-                );
-              })}
+              {group.items.map(({ href, label, icon: Icon }) => (
+                <SidebarItem
+                  key={href}
+                  href={resolveHref(pathname, href, searchParams)}
+                  active={navActive(pathname, href)}
+                  {...(onNavigate ? { onClick: onNavigate } : {})}
+                >
+                  <Icon className="size-basalt-icon-lg shrink-0" aria-hidden="true" />
+                  <span className="flex-1 truncate text-left">{label}</span>
+                </SidebarItem>
+              ))}
             </SidebarGroup>
           ))}
     </SidebarNav>
   );
 }
 
-function RavenSidebarNavWithSearchParams({
-  pathname,
-  railCollapsed,
-  variant,
-  onNavigate,
-}: {
+function NavWithParams(props: {
   pathname: string;
   railCollapsed: boolean;
   variant?: SidebarProps["variant"] | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
-  const searchParams = useAppSearchParams();
-  return (
-    <RavenSidebarNav
-      pathname={pathname}
-      railCollapsed={railCollapsed}
-      searchParams={searchParams}
-      variant={variant}
-      onNavigate={onNavigate}
-    />
-  );
+  return <NavContent {...props} searchParams={useAppSearchParams()} />;
 }
 
-function RavenSidebarBody({
-  variant,
-  onNavigate,
-  onDismiss,
-}: {
-  variant?: SidebarProps["variant"] | undefined;
-  onNavigate?: (() => void) | undefined;
-  onDismiss?: (() => void) | undefined;
-}) {
+function RavenSidebarBody({ variant, onNavigate, onDismiss }: Omit<SidebarProps, "ariaLabel">) {
   const pathname = useAppPathname();
   const { collapsed, peek, peeking } = useSidebar();
   const railCollapsed = collapsed && !(peek && peeking);
-  const { data: session, status: sessionStatus } = useSession();
-  const { authEnabled, isLoading: authLoading, hasError } = useAuthConfig();
+  const { data: session, status } = useSession();
+  const { authEnabled, isLoading, hasError } = useAuthConfig();
 
-  const sessionLoading = sessionStatus === "loading";
-  const hasSession = !!session?.user;
-
-  let showAsAuth: boolean;
-  if (authLoading) {
-    showAsAuth = sessionLoading || hasSession;
-  } else if (hasError) {
-    showAsAuth = sessionLoading || hasSession;
-  } else {
-    showAsAuth = authEnabled;
-  }
-
+  const showAsAuth =
+    isLoading || hasError ? status === "loading" || Boolean(session?.user) : authEnabled;
   const userName = showAsAuth ? (session?.user?.name ?? "User") : "Local";
   const userEmail = showAsAuth ? (session?.user?.email ?? "") : "Local mode";
   const userImage = showAsAuth ? session?.user?.image : undefined;
-  const userInitial = userName[0] ?? "?";
-
-  const avatar = (
-    <Avatar>
-      {userImage ? <AvatarImage src={userImage} alt={userName} /> : null}
-      <AvatarFallback>{userInitial}</AvatarFallback>
-    </Avatar>
-  );
 
   return (
     <>
@@ -316,16 +240,16 @@ function RavenSidebarBody({
       </SidebarHeader>
       <Suspense
         fallback={
-          <RavenSidebarNav
+          <NavContent
             pathname={pathname}
             railCollapsed={railCollapsed}
-            searchParams={EMPTY_SEARCH_PARAMS}
+            searchParams={EMPTY_PARAMS}
             variant={variant}
             onNavigate={onNavigate}
           />
         }
       >
-        <RavenSidebarNavWithSearchParams
+        <NavWithParams
           pathname={pathname}
           railCollapsed={railCollapsed}
           variant={variant}
@@ -336,7 +260,12 @@ function RavenSidebarBody({
         <SidebarUser
           name={userName}
           email={userEmail || undefined}
-          avatar={avatar}
+          avatar={
+            <Avatar>
+              {userImage ? <AvatarImage src={userImage} alt={userName} /> : null}
+              <AvatarFallback>{userName[0] ?? "?"}</AvatarFallback>
+            </Avatar>
+          }
           tooltip={userName}
           {...(showAsAuth
             ? { onSignOut: () => signOut({ callbackUrl: "/login" }), signOutLabel: "Sign out" }
@@ -358,6 +287,3 @@ export function Sidebar({ ariaLabel, variant = "desktop", onNavigate, onDismiss 
     </BasaltSidebar>
   );
 }
-
-export { NAV_GROUPS, ALL_NAV_ITEMS };
-export type { NavItem, NavGroup };
