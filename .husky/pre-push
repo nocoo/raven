@@ -1,14 +1,3 @@
 #!/bin/sh
-# Pre-push gates — HARD, parallel.
-#
-# - G2 security  (osv-scanner + gitleaks)
-# - L1 coverage  (scripts/check-coverage.ts — same baseline gate as CI)
-# - G1 arch      (dep-cruiser layering + fetch-boundary)
-# - G1 lint      (full biome)
-#
-# All run concurrently — see scripts/pre-push.ts
-#
-# Not in this hook (by design):
-#   L2 — manual-only: bun run test:e2e (real Copilot API, anti-ban)
-#   L3 — manual-only: bun run test:ui  (Playwright)
-bun run scripts/pre-push.ts
+# Pre-push gates — parallel via scripts/run-hooks.ts
+bun run scripts/run-hooks.ts pre-push

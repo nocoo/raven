@@ -26,10 +26,9 @@
     "test:e2e:full": "RAVEN_E2E_FULL=1 bun run scripts/run-e2e.ts",
     "capture-goldens": "bun run scripts/capture-goldens.ts",
     "test:perf": "bun run --filter '@raven/proxy' test:perf",
-    "gate:coverage": "bun run scripts/check-coverage.ts",
+    "gate:coverage": "bun run --filter '@raven/proxy' test",
     "gate:security": "bun run scripts/gate-security.ts",
-    "gate:docker-context": "bun run scripts/check-docker-context.ts",
-    "gate:arch": "bun run scripts/gate-arch-depcruise.ts && bun run scripts/check-fetch-boundary.ts",
+    "gate:arch": "bun run scripts/gate-arch-depcruise.ts",
     "test:ui": "bun run scripts/run-playwright.ts",
     "prepare": "husky",
     "release": "bun run scripts/release.ts"

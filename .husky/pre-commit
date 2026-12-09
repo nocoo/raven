@@ -98,4 +98,4 @@ for pkg_dir in "$repo"/packages/*/; do
 done
 cd "$snapshot"
 
-bun run scripts/pre-commit.ts
+bun run scripts/run-hooks.ts pre-commit

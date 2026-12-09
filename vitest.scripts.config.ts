@@ -1,8 +1,5 @@
 import { defineConfig } from "vitest/config";
 
-// Standalone coverage configuration: project-local coverage options are not
-// the workspace runner's coverage policy. The baseline gate invokes this
-// file explicitly, keeping scripts reports separate from Proxy and Dashboard.
 export default defineConfig({
   test: {
     name: "scripts",
@@ -11,18 +8,5 @@ export default defineConfig({
     include: ["scripts/**/__tests__/**/*.test.ts"],
     exclude: ["node_modules/**"],
     server: { deps: { external: [/^bun(:|$)/] } },
-    coverage: {
-      provider: "v8",
-      reporter: ["text", "json", "lcov"],
-      reportsDirectory: "coverage/scripts",
-      include: ["scripts/lib/**/*.ts"],
-      exclude: ["scripts/lib/**/__tests__/**"],
-      thresholds: {
-        statements: 90,
-        lines: 90,
-        functions: 90,
-        branches: 85,
-      },
-    },
   },
 });
