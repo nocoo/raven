@@ -5,9 +5,9 @@ import type {
   ChatCompletionResponse,
   ChatCompletionsPayload,
   Message,
+  ResponsesPayload,
   ToolCall,
-} from "../../upstream/copilot-openai";
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
+} from "../../upstream/types";
 import { isRecord, parseJsonObject, sseJson } from "../shared";
 import { rejectUnsupportedResponses } from "./reject";
 

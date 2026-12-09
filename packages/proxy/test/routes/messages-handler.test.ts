@@ -7,7 +7,7 @@ import { state } from "../../src/lib/state";
 import { handleGeneration } from "../../src/routes/generation";
 const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
   handleGeneration(c, "anthropic");
-import * as copilotOpenAIModule from "../../src/upstream/copilot-openai";
+import * as transport from "../../src/upstream/transport";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
 import type { ServerSentEvent } from "../../src/util/sse";
@@ -767,7 +767,7 @@ describe("messages handler (streaming tool call debug & server-side tools)", () 
       textContent: "Example result body",
     });
     const createSpy = vi
-      .spyOn(copilotOpenAIModule.CopilotOpenAIClient.prototype, "send")
+      .spyOn(transport, "sendCopilotOpenAI")
       .mockResolvedValueOnce(createMockStream("Synthesized answer"));
 
     const res = await makeApp().request(

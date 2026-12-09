@@ -2,20 +2,17 @@ import type { SSEMessage } from "hono/streaming";
 import type { Strategy } from "../core/strategy";
 import { normalizeUsage, type UsageProtocol } from "../core/usage";
 import { isRecord, type NativeJsonPayload } from "../protocols/native-json";
-import type {
-  CopilotNativeJsonClient,
-  CopilotNativeJsonResult,
-} from "../upstream/copilot-native-json";
+import type { CopilotNativeJsonResult } from "../upstream/types";
 
-export interface CopilotNativeJsonStrategyDeps {
-  name: "copilot-decisions" | "copilot-images";
-  client: CopilotNativeJsonClient;
+export interface NativeJsonStrategyDeps {
+  name: "copilot-systemone" | "copilot-decisions" | "copilot-images";
+  send(payload: NativeJsonPayload, signal?: AbortSignal): Promise<CopilotNativeJsonResult>;
   usageProtocol: UsageProtocol;
   imageEdits?: boolean;
 }
 
-export function makeCopilotNativeJson(
-  deps: CopilotNativeJsonStrategyDeps,
+export function makeNativeJsonStrategy(
+  deps: NativeJsonStrategyDeps,
 ): Strategy<
   NativeJsonPayload,
   NativeJsonPayload,
@@ -28,7 +25,7 @@ export function makeCopilotNativeJson(
   return {
     name: deps.name,
     prepare: (req) => req,
-    dispatch: async (req, ctx) => ({ kind: "json", body: await deps.client.send(req, ctx.signal) }),
+    dispatch: async (req, ctx) => ({ kind: "json", body: await deps.send(req, ctx.signal) }),
     adaptJson: (resp) =>
       new Response(resp.text || null, {
         status: resp.status,
@@ -42,6 +39,16 @@ export function makeCopilotNativeJson(
       if (result.kind !== "json") return { model: result.req.model };
       const data = isRecord(result.resp.data) ? result.resp.data : {};
       const usage = normalizeUsage(deps.usageProtocol, data.usage);
+      const error =
+        result.resp.failed && deps.imageEdits
+          ? "Upstream returned an image edit error"
+          : result.resp.status >= 300
+            ? result.resp.text.slice(0, 512)
+            : result.resp.failed
+              ? deps.usageProtocol === "systemone"
+                ? "Upstream returned a decision error or refusal"
+                : "Upstream returned a decision or image error or refusal"
+              : undefined;
       return {
         model: result.req.model,
         resolvedModel: typeof data.model === "string" ? data.model : null,
@@ -49,13 +56,7 @@ export function makeCopilotNativeJson(
         outputTokens: usage.output_tokens,
         cacheReadTokens: usage.cache_read_tokens,
         cacheWriteTokens: usage.cache_write_tokens,
-        ...(result.resp.failed && deps.imageEdits
-          ? { error: "Upstream returned an image edit error" }
-          : result.resp.status >= 300
-            ? { error: result.resp.text.slice(0, 512) }
-            : result.resp.failed
-              ? { error: "Upstream returned a decision or image error or refusal" }
-              : {}),
+        ...(error ? { error } : {}),
       };
     },
   };

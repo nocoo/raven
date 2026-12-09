@@ -10,13 +10,13 @@ import { HTTPError } from "../lib/error";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";
 import { captureOperationFetch, redactUpstreamText } from "../lib/upstream-operation";
+import { joinCustomApiUrl } from "./copilot-payloads";
 
 export async function discoverModels(provider: UpstreamRecord): Promise<CatalogModel[]> {
   const copilot = provider.kind === "copilot";
-  const base = provider.base_url.replace(/\/+$/, "");
   const url = copilot
     ? `${copilotBaseUrl(state)}/models`
-    : `${base.endsWith("/v1") ? base : `${base}/v1`}/models`;
+    : joinCustomApiUrl(provider.base_url, "models");
   const details: UpstreamOperationDetails = { operation: "model_discovery" };
   const secrets = [provider.api_key];
   const failure = (message: string) =>

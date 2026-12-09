@@ -7,6 +7,7 @@ import type {
 } from "../../src/protocols/anthropic/types";
 import { consumeStreamToResponse } from "../../src/protocols/translate/consume-stream";
 import { translateToAnthropic } from "../../src/protocols/translate/non-stream-translation";
+import type { RequestContext } from "../../src/core/context";
 import { decorate } from "../../src/strategies/support/server-tools";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
@@ -91,12 +92,24 @@ async function verify(synthesized: AnthropicResponse, stream: boolean) {
     const executor = vi.fn().mockResolvedValue({ content: [], textContent: "result" });
     const sendRequest = vi.fn().mockResolvedValue(synthesized);
     const app = new Hono();
-    app.post("/x", (c) =>
-      decorate({
-        c,
+    app.post("/x", (c) => {
+      const ctx: RequestContext = {
         requestId: "tools-refusal",
         startTime: performance.now(),
         stream,
+        path: "/x",
+        format: "anthropic",
+        accountName: "test",
+        keyId: "test",
+        userAgent: null,
+        anthropicBeta: null,
+        sessionId: "test",
+        clientName: "test",
+        clientVersion: null,
+      };
+      return decorate({
+        c,
+        ctx,
         model: "test",
         payload,
         serverToolContext: {
@@ -106,17 +119,8 @@ async function verify(synthesized: AnthropicResponse, stream: boolean) {
         },
         sendRequest,
         options: { executor },
-        log: {
-          path: "/x",
-          format: "anthropic",
-          accountName: "test",
-          apiKeyId: "test",
-          sessionId: "test",
-          clientName: "test",
-          clientVersion: null,
-        },
-      }),
-    );
+      });
+    });
     const response = await app.request("/x", { method: "POST" });
     expect(response.status).toBe(200);
     const expectedText = synthesized.content

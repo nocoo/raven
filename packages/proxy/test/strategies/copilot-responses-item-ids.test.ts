@@ -3,11 +3,8 @@ import { Hono } from "hono";
 
 import { execute } from "../../src/core/runner";
 import type { RequestContext } from "../../src/core/context";
-import { makeCopilotResponses } from "../../src/strategies/copilot-responses";
-import type {
-  CopilotResponsesClient,
-  ResponsesPayload,
-} from "../../src/upstream/copilot-responses";
+import { makePassthroughStrategy } from "../../src/strategies/passthrough";
+import type { ResponsesPayload, UpstreamResult } from "../../src/upstream/types";
 import { events, type ServerSentEvent } from "../../src/util/sse";
 
 const ctx: RequestContext = {
@@ -29,8 +26,21 @@ function frame(value: Record<string, unknown>): ServerSentEvent {
   return { event: String(value.type), data: JSON.stringify(value), id: "sse-id", retry: 1500 };
 }
 
-function fakeClient(send: CopilotResponsesClient["send"]): CopilotResponsesClient {
-  return { send } as CopilotResponsesClient;
+function makeCopilotResponses(opts: {
+  client: { send: (payload: unknown, signal?: AbortSignal) => Promise<UpstreamResult<unknown>> };
+}) {
+  return makePassthroughStrategy({
+    name: "copilot-responses",
+    protocol: "responses",
+    copilot: true,
+    send: (p, signal) => opts.client.send(p, signal),
+  });
+}
+
+function fakeClient(
+  send: (payload: unknown, signal?: AbortSignal) => Promise<UpstreamResult<unknown>>,
+) {
+  return { send };
 }
 
 describe("Copilot Responses stream identity through Runner", () => {

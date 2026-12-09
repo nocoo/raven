@@ -19,14 +19,7 @@ export default defineConfig({
       reporter: ["text", "lcov"],
       reportsDirectory: "coverage",
       include: ["src/**/*.ts"],
-      exclude: [
-        "src/**/*.d.ts",
-        // Intentionally-uncovered legacy entry points / shims. Mirrors
-        // baseline.enforcement.allowUntestedFiles so the coverage
-        // aggregate doesn't double-count them as regressions.
-        "src/index.ts",
-        "src/upstream/interface.ts",
-      ],
+      exclude: ["src/**/*.d.ts", "src/index.ts"],
       thresholds: {
         statements: 90,
         lines: 90,

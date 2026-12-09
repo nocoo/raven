@@ -1,4 +1,4 @@
-import type { ChatCompletionChunk } from "../../upstream/copilot-openai";
+import type { ChatCompletionChunk } from "../../upstream/types";
 import type { AnthropicStreamEventData, AnthropicStreamState } from "../anthropic/types";
 import { mapOpenAIStopReasonToAnthropic } from "./non-stream-translation";
 

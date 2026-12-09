@@ -12,10 +12,7 @@ import {
   finalizeAnthropicStream,
   translateChunkToAnthropicEvents,
 } from "../../../src/protocols/translate/stream-translation";
-import type {
-  ChatCompletionChunk,
-  ChatCompletionResponse,
-} from "../../../src/upstream/copilot-openai";
+import type { ChatCompletionChunk, ChatCompletionResponse } from "../../../src/upstream/types";
 
 function payload(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {
   return {

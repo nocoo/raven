@@ -1,8 +1,4 @@
-import type {
-  ChatCompletionChunk,
-  ChatCompletionResponse,
-  ToolCall,
-} from "../../upstream/copilot-openai";
+import type { ChatCompletionChunk, ChatCompletionResponse, ToolCall } from "../../upstream/types";
 import type { ServerSentEvent } from "../../util/sse";
 
 export async function consumeStreamToResponse(

@@ -5,9 +5,25 @@ import {
   initChatToResponsesStreamState,
   MissingChatFinishReasonError,
 } from "../../../src/protocols/cross-format/responses-chat";
-import { makeProtocolConverted } from "../../../src/strategies/protocol-converted";
+import { makeTranslatedStrategy, type TranslationMode } from "../../../src/strategies/translated";
 import type { RequestContext } from "../../../src/core/context";
-import type { ChatCompletionChunk } from "../../../src/upstream/copilot-openai";
+import type { ChatCompletionChunk, UpstreamResult } from "../../../src/upstream/types";
+
+function makeProtocolConverted(opts: {
+  source: "responses";
+  target: "chat_completions" | "anthropic_messages";
+  exactModel?: boolean;
+  client: { send: (body: unknown, signal?: AbortSignal) => Promise<UpstreamResult<unknown>> };
+}) {
+  const mode: TranslationMode =
+    opts.target === "chat_completions" ? "responses-to-chat" : "responses-to-messages";
+  return makeTranslatedStrategy({
+    name: "protocol-converted",
+    mode,
+    exactModel: opts.exactModel ?? true,
+    send: (body, signal) => opts.client.send(body, signal),
+  });
+}
 
 const chunk = (delta: Record<string, unknown> = {}, finish: string | null = null) =>
   ({

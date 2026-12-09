@@ -1,6 +1,6 @@
 import type { SSEMessage } from "hono/streaming";
 import { ClientInputError } from "../../lib/error";
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import type { ResponsesPayload } from "../../upstream/types";
 import type { ServerSentEvent } from "../../util/sse";
 import type {
   AnthropicMessagesPayload,

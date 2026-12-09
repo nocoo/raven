@@ -22,11 +22,57 @@ import {
   initChatToResponsesStreamState,
   responsesRequestToChat,
 } from "../../src/protocols/cross-format/responses-chat";
-import { makeProtocolConverted } from "../../src/strategies/protocol-converted";
+import type { AnyStrategy } from "../../src/composition";
+import { makePassthroughStrategy } from "../../src/strategies/passthrough";
+import { makeTranslatedStrategy, type TranslationMode } from "../../src/strategies/translated";
 import type { RequestContext } from "../../src/core/context";
-import type { ChatCompletionsPayload } from "../../src/upstream/copilot-openai";
-import type { ResponsesPayload } from "../../src/upstream/copilot-responses";
-import type { ChatCompletionChunk } from "../../src/upstream/copilot-openai";
+import type {
+  ChatCompletionChunk,
+  ChatCompletionsPayload,
+  ResponsesPayload,
+  UpstreamResult,
+} from "../../src/upstream/types";
+
+function makeProtocolConverted(opts: {
+  source: "anthropic_messages" | "chat_completions" | "responses";
+  target: "anthropic_messages" | "chat_completions" | "responses";
+  client: { send: (body: unknown, signal?: AbortSignal) => Promise<UpstreamResult<unknown>> };
+  copilotSanitize?: boolean;
+  exactModel?: boolean;
+  sanitizeOrphanedToolResults?: boolean;
+  reorderToolResults?: boolean;
+}): AnyStrategy {
+  if (opts.source === "responses" && opts.target === "responses") {
+    return makePassthroughStrategy({
+      name: "protocol-converted",
+      protocol: "responses",
+      copilot: false,
+      requireTerminalOnEof: true,
+      routingPath: "responses-passthrough",
+      send: (body, signal) => opts.client.send(body, signal),
+    }) as unknown as AnyStrategy;
+  }
+  const modes: Record<string, TranslationMode> = {
+    "anthropic_messages:responses": "messages-to-responses",
+    "chat_completions:anthropic_messages": "chat-to-messages",
+    "chat_completions:responses": "chat-to-responses",
+    "responses:chat_completions": "responses-to-chat",
+    "responses:anthropic_messages": "responses-to-messages",
+  };
+  return makeTranslatedStrategy({
+    name: "protocol-converted",
+    mode: modes[`${opts.source}:${opts.target}`]!,
+    send: (body, signal) => opts.client.send(body, signal),
+    exactModel: opts.exactModel ?? true,
+    ...(opts.copilotSanitize !== undefined ? { copilotSanitize: opts.copilotSanitize } : {}),
+    ...(opts.sanitizeOrphanedToolResults !== undefined
+      ? { sanitizeOrphanedToolResults: opts.sanitizeOrphanedToolResults }
+      : {}),
+    ...(opts.reorderToolResults !== undefined
+      ? { reorderToolResults: opts.reorderToolResults }
+      : {}),
+  }) as unknown as AnyStrategy;
+}
 
 const ctx = { anthropicBeta: null, requestId: "req" } as RequestContext;
 
@@ -109,7 +155,7 @@ describe("messages to responses", () => {
         messages: [{ role: "user", content: "hi" }],
       }),
       ctx,
-    );
+    ) as ResponsesPayload;
     expect(up.model).toBe("claude-sonnet-4-5-20250514");
     const state = strategy.initStreamState(up, ctx);
     expect(() =>
@@ -622,7 +668,7 @@ describe("chat messages responses matrix", () => {
         temperature: 0.2,
       },
       ctx,
-    );
+    ) as ResponsesPayload;
     expect(prepared.model).toBe("exact-model");
     expect("input" in prepared ? prepared.temperature : undefined).toBe(0.2);
     const stream = custom.initStreamState(prepared, ctx);
@@ -725,7 +771,7 @@ describe("chat messages responses matrix", () => {
     ).toMatchObject({
       inputTokens: 5,
       cacheReadTokens: 2,
-      cacheCreationTokens: 1,
+      cacheWriteTokens: 1,
       outputTokens: 0,
     });
 
@@ -772,7 +818,7 @@ describe("chat messages responses matrix", () => {
       inputTokens: 7,
       outputTokens: 4,
       cacheReadTokens: 3,
-      cacheCreationTokens: 0,
+      cacheWriteTokens: 0,
     });
   });
 });

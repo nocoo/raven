@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { translateToAnthropic } from "../../src/protocols/translate/non-stream-translation";
-import type { ChatCompletionResponse } from "../../src/upstream/copilot-openai";
+import type { ChatCompletionResponse } from "../../src/upstream/types";
 
 // ---------------------------------------------------------------------------
 // Helper: minimal valid OpenAI response

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { sanitizeCopilotResponsesSampling } from "../../../src/protocols/responses/copilot-compat";
-import type { ResponsesPayload } from "../../../src/upstream/copilot-responses";
+import type { ResponsesPayload } from "../../../src/upstream/types";
 
 function req(over: Record<string, unknown> = {}): ResponsesPayload {
   return { model: "gpt-5.4", input: "hi", ...over } as ResponsesPayload;

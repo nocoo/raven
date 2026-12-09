@@ -3,12 +3,9 @@
  */
 import { describe, expect, test } from "vitest";
 
-import { makeCopilotResponses } from "../../src/strategies/copilot-responses";
+import { makePassthroughStrategy } from "../../src/strategies/passthrough";
 import type { RequestContext } from "../../src/core/context";
-import type {
-  CopilotResponsesClient,
-  ResponsesPayload,
-} from "../../src/upstream/copilot-responses";
+import type { ResponsesPayload, UpstreamResult } from "../../src/upstream/types";
 
 function makeCtx(): RequestContext {
   return {
@@ -27,7 +24,20 @@ function makeCtx(): RequestContext {
   };
 }
 
-const noopClient = { send: async () => ({}) } as unknown as CopilotResponsesClient;
+const noopClient = { send: async () => ({}) };
+
+function makeCopilotResponses(opts: {
+  client: { send: (payload: unknown, signal?: AbortSignal) => Promise<UpstreamResult<unknown>> };
+  plaintextAgentTasks?: boolean;
+}) {
+  return makePassthroughStrategy({
+    name: "copilot-responses",
+    protocol: "responses",
+    copilot: true,
+    send: (p, signal) => opts.client.send(p, signal),
+    ...(opts.plaintextAgentTasks ? { plaintextAgentTasks: true } : {}),
+  });
+}
 
 describe("opt-in native collaboration task compatibility", () => {
   const declaration = () => ({
@@ -276,11 +286,14 @@ describe("opt-in native collaboration task compatibility", () => {
       };
       const before = structuredClone(request);
       const prepared = strategy.prepare(request, makeCtx());
-      expect(prepared.tool_choice).toEqual({ type: "function", name: asTools(prepared)[0]?.name });
+      expect((prepared as ResponsesPayload).tool_choice).toEqual({
+        type: "function",
+        name: asTools(prepared)[0]?.name,
+      });
       const allowed = strategy.prepare(
         { ...request, tool_choice: { type: "allowed_tools", mode: "required", tools: [choice] } },
         makeCtx(),
-      );
+      ) as ResponsesPayload;
       expect(allowed.tool_choice).toMatchObject({
         tools: [{ type: "function", name: asTools(allowed)[0]?.name }],
       });
@@ -359,7 +372,7 @@ describe("opt-in native collaboration task compatibility", () => {
   );
 });
 
-function asTools(prepared: ResponsesPayload): Array<Record<string, unknown>> {
+function asTools(prepared: unknown): Array<Record<string, unknown>> {
   const tools = (prepared as Record<string, unknown>).tools;
   if (tools == null) return [];
   if (!Array.isArray(tools)) throw new Error("tools must be an array (or null)");
@@ -451,7 +464,7 @@ describe("Gap 3: Codex Responses tool type filtering", () => {
         },
       ],
     } as unknown as ResponsesPayload;
-    const prepared = s.prepare(req, makeCtx());
+    const prepared = s.prepare(req, makeCtx()) as ResponsesPayload;
     const resp = {
       id: "resp_1",
       output: [
@@ -490,7 +503,7 @@ describe("Gap 3: Codex Responses tool type filtering", () => {
         },
       ],
     } as unknown as ResponsesPayload;
-    const prepared = s.prepare(req, makeCtx());
+    const prepared = s.prepare(req, makeCtx()) as ResponsesPayload;
     expect(prepared).not.toBe(req);
     expect(prepared.temperature).toBeUndefined();
     expect(prepared.top_p).toBeUndefined();
@@ -527,7 +540,7 @@ describe("Gap 3: Codex Responses tool type filtering", () => {
         },
       ],
     } as unknown as ResponsesPayload;
-    const prepared = s.prepare(req, makeCtx());
+    const prepared = s.prepare(req, makeCtx()) as ResponsesPayload;
     const state = s.initStreamState(prepared, makeCtx());
     const out = s.adaptChunk(
       {
@@ -778,7 +791,7 @@ describe("Gap 3: Codex Responses tool type filtering", () => {
         },
       ],
     } as unknown as ResponsesPayload;
-    const prepared = s.prepare(req, makeCtx());
+    const prepared = s.prepare(req, makeCtx()) as ResponsesPayload;
     const state = s.initStreamState(prepared, makeCtx());
     const out = s.adaptChunk(
       { event: "response.text.delta", data: "not valid json{{{", id: null, retry: null },

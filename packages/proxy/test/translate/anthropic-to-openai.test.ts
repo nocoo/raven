@@ -4,7 +4,7 @@ import {
   translateToAnthropic,
   translateToOpenAI,
 } from "../../src/protocols/translate/non-stream-translation";
-import type { ChatCompletionResponse } from "../../src/upstream/copilot-openai";
+import type { ChatCompletionResponse } from "../../src/upstream/types";
 
 function makeRequest(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {
   return {

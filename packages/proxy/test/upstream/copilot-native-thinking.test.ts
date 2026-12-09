@@ -12,11 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { state } from "../../src/lib/state";
-import {
-  CopilotNativeClient,
-  defaultCopilotNativeConfig,
-  type CopilotNativeRequest,
-} from "../../src/upstream/copilot-native";
+import { sendCopilotNative } from "../../src/upstream/transport";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 import type { ModelsResponse } from "../../src/services/github";
 
@@ -125,11 +121,7 @@ afterEach(() => {
 });
 
 async function send(payload: AnthropicMessagesPayload, copilotModel = "claude-opus-4-6") {
-  const client = new CopilotNativeClient(defaultCopilotNativeConfig());
-  await client.send({
-    payload,
-    options: { copilotModel },
-  } as CopilotNativeRequest);
+  await sendCopilotNative(payload, { copilotModel });
 }
 
 describe("copilot-native normalizeNativeThinkingPayload", () => {

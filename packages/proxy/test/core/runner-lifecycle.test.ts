@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { buildContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";
 import { forwardError, HTTPError } from "../../src/lib/error";
-import { makeCopilotChatViaResponses } from "../../src/strategies/copilot-chat-via-responses";
+import { makeTranslatedStrategy } from "../../src/strategies/translated";
 import { logEmitter } from "../../src/util/logger";
 import { events } from "../../src/util/sse";
 
@@ -14,9 +14,11 @@ function fixture(stream: ReadableStream<Uint8Array>) {
   const log = vi.spyOn(logEmitter, "emitLog").mockImplementation((event) => {
     if (event.type === "request_end") end.resolve(event.data!);
   });
-  const strategy = makeCopilotChatViaResponses({
+  const strategy = makeTranslatedStrategy({
+    name: "copilot-chat-via-responses",
+    mode: "chat-to-responses",
     toolCallDebug: false,
-    client: { send: async (_payload, signal) => events(new Response(stream), signal) },
+    send: async (_payload, signal) => events(new Response(stream), signal),
   });
   const app = new Hono();
   app.onError((error, c) => forwardError(c, error));
@@ -58,7 +60,7 @@ test("parsing a terminal event does not make a partially delivered footer succes
   const reader = response.body!.getReader();
   const first = new TextDecoder().decode((await reader.read()).value);
   expect(first).not.toContain("[DONE]");
-  expect(adapted.mock.calls[0]![1].done).toBe(true);
+  expect(adapted.mock.calls[0]?.[1].respToChat?.done).toBe(true);
   controller.abort();
   expect(await end.promise).toMatchObject({ status: "cancelled", statusCode: 200 });
   expect(log.mock.calls.filter(([event]) => event.type === "request_end")).toHaveLength(1);
@@ -125,13 +127,13 @@ test.each(["cancel", "timeout", "upstream-error"] as const)(
     vi.spyOn(logEmitter, "emitLog").mockImplementation((event) => {
       if (event.type === "request_end") end.resolve(event.data!);
     });
-    const strategy = makeCopilotChatViaResponses({
+    const strategy = makeTranslatedStrategy({
+      name: "copilot-chat-via-responses",
+      mode: "chat-to-responses",
       toolCallDebug: false,
-      client: {
-        send: async () => {
-          controller.abort(new DOMException("client left", "AbortError"));
-          throw error;
-        },
+      send: async () => {
+        controller.abort(new DOMException("client left", "AbortError"));
+        throw error;
       },
     });
     const app = new Hono();

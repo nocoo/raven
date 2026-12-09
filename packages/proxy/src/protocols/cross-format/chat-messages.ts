@@ -5,7 +5,7 @@ import type {
   ChatCompletionsPayload,
   Message,
   ToolCall,
-} from "../../upstream/copilot-openai";
+} from "../../upstream/types";
 import type {
   AnthropicMessage,
   AnthropicMessagesPayload,

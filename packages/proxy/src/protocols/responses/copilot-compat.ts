@@ -1,4 +1,4 @@
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import type { ResponsesPayload } from "../../upstream/types";
 import { isRecord, parseJsonObject } from "../shared";
 
 const TERMINAL_RESPONSE_EVENTS = new Set([

@@ -1,10 +1,5 @@
 import type { Model } from "../services/github";
-import type {
-  ChatCompletionsPayload,
-  ContentPart,
-  Message,
-  ToolCall,
-} from "../upstream/copilot-openai";
+import type { ChatCompletionsPayload, ContentPart, Message, ToolCall } from "../upstream/types";
 
 const ENCODINGS = {
   o200k_base: () => import("gpt-tokenizer/encoding/o200k_base"),

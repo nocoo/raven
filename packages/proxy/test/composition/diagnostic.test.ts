@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Hono } from "hono";
 import { runUpstreamDiagnostic } from "../../src/composition/diagnostic";
-import * as strategyRegistry from "../../src/composition/strategy-registry";
+import * as strategyRegistry from "../../src/composition";
 import { createProvider } from "../../src/db/providers";
 import { forwardError } from "../../src/lib/error";
 import { logEmitter } from "../../src/util/logger";

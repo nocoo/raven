@@ -1,6 +1,5 @@
 import { ClientInputError } from "../../lib/error";
-import type { ChatCompletionsPayload, Message } from "../../upstream/copilot-openai";
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import type { ChatCompletionsPayload, Message, ResponsesPayload } from "../../upstream/types";
 import { sanitizeCopilotResponsesSampling } from "../responses/copilot-compat";
 import { isRecord } from "../shared";
 

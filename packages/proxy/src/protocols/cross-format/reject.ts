@@ -1,6 +1,5 @@
 import { ClientInputError } from "../../lib/error";
-import type { ChatCompletionsPayload } from "../../upstream/copilot-openai";
-import type { ResponsesPayload } from "../../upstream/copilot-responses";
+import type { ChatCompletionsPayload, ResponsesPayload } from "../../upstream/types";
 import { type AnthropicMessagesPayload, isServerSideTool } from "../anthropic/types";
 import { isRecord } from "../shared";
 

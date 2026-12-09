@@ -1,9 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import { Hono } from "hono";
-import { buildStrategy } from "../../src/composition/strategy-registry";
+import { buildStrategy } from "../../src/composition";
 import { buildContext } from "../../src/core/context";
 import { pickStrategy, type ClientProtocol } from "../../src/core/router";
 import type { UpstreamFormat } from "../../src/core/routing-types";
+import { state } from "../../src/lib/state";
 import { jsonResponse, messageResponse, upstreamRecord } from "../helpers/routing";
 
 const protocols: [ClientProtocol, UpstreamFormat, string][] = [
@@ -91,61 +92,52 @@ describe("strategy registry", () => {
       const fetcher = vi
         .fn<typeof fetch>()
         .mockResolvedValueOnce(jsonResponse(messageResponse(model)));
-      const snapshotAuth = vi.fn((options: { anthropicBeta: string | null }) => ({
-        token: "fixture-token",
-        headers: {
-          authorization: "Bearer fixture-token",
-          ...(options.anthropicBeta ? { "anthropic-beta": options.anthropicBeta } : {}),
-        },
-      }));
-      const strategy = buildStrategy(decision, {
-        toolCallDebug: false,
-        provider,
-        ...(anthropicBeta ? { anthropicBeta } : {}),
-        transport: {
-          fetch: fetcher,
-          allowReplay: false,
-          copilotNative: {
-            getToken: () => "fixture-token",
-            getBaseUrl: () => "https://copilot.invalid",
-            getHeaders: () => ({}),
-            getProxyUrl: () => undefined,
-            snapshotAuth,
-          },
-        },
-      });
-      const signal = new AbortController().signal;
-      const app = new Hono().post("/chat", async (c) => {
-        const ctx = buildContext(c, "openai");
-        ctx.signal = signal;
-        const wire = strategy.prepare(
-          { model, stream: false, messages: [{ role: "user", content: "hello" }] },
-          ctx,
-        );
-        const result = await strategy.dispatch(wire, ctx);
-        if (result.kind !== "json") throw new Error("Expected a JSON completion");
-        return Response.json(strategy.adaptJson(result.body, wire, ctx));
-      });
+      const savedToken = state.copilotToken;
+      const savedBaseUrl = state.copilotApiBaseUrl;
+      state.copilotToken = "fixture-token";
+      state.copilotApiBaseUrl = "https://copilot.invalid";
+      try {
+        const strategy = buildStrategy(decision, {
+          toolCallDebug: false,
+          provider,
+          ...(anthropicBeta ? { anthropicBeta } : {}),
+          transport: { fetch: fetcher, allowReplay: false },
+        });
+        const signal = new AbortController().signal;
+        const app = new Hono().post("/chat", async (c) => {
+          const ctx = buildContext(c, "openai");
+          ctx.signal = signal;
+          const wire = strategy.prepare(
+            { model, stream: false, messages: [{ role: "user", content: "hello" }] },
+            ctx,
+          );
+          const result = await strategy.dispatch(wire, ctx);
+          if (result.kind !== "json") throw new Error("Expected a JSON completion");
+          return Response.json(strategy.adaptJson(result.body, wire, ctx));
+        });
 
-      const response = await app.request("/chat", { method: "POST" });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        model,
-        choices: [{ message: { role: "assistant", content: "pong" } }],
-      });
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(fetcher.mock.calls[0]?.[0]).toBe("https://copilot.invalid/v1/messages");
-      expect(fetcher.mock.calls[0]?.[1]?.signal).toBe(signal);
-      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({
-        model,
-        stream: false,
-        messages: [{ role: "user" }],
-      });
-      expect(snapshotAuth).toHaveBeenCalledWith({
-        anthropicBeta: anthropicBeta ?? null,
-        visionRequest: false,
-        isAgentCall: false,
-      });
+        const response = await app.request("/chat", { method: "POST" });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          model,
+          choices: [{ message: { role: "assistant", content: "pong" } }],
+        });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(fetcher.mock.calls[0]?.[0]).toBe("https://copilot.invalid/v1/messages");
+        expect(fetcher.mock.calls[0]?.[1]?.signal).toBe(signal);
+        const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers);
+        expect(headers.get("authorization")).toBe("Bearer fixture-token");
+        expect(headers.get("anthropic-beta")).toBe(anthropicBeta ?? null);
+        expect(headers.get("x-initiator")).toBe("user");
+        expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({
+          model,
+          stream: false,
+          messages: [{ role: "user" }],
+        });
+      } finally {
+        state.copilotToken = savedToken;
+        state.copilotApiBaseUrl = savedBaseUrl;
+      }
     },
   );
 });

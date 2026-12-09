@@ -5,7 +5,7 @@ import type {
   Message,
   Tool,
   ToolCall,
-} from "../../upstream/copilot-openai";
+} from "../../upstream/types";
 import { translateModelName } from "../anthropic/preprocess";
 import type {
   AnthropicAssistantContentBlock,

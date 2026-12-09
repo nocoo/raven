@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import { dispatchEmbedding } from "../../composition/embeddings";
+import { dispatchEmbedding } from "../../composition";
 import { buildContext } from "../../core/context";
 import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
 import { ClientInputError, forwardError } from "../../lib/error";
-import type { EmbeddingRequest } from "../../upstream/copilot-embeddings";
+import type { EmbeddingRequest } from "../../upstream/types";
 
 export const embeddingRoutes = new Hono();
 

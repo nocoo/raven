@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { getTokenCount, getTokenizerFromModel } from "../../src/lib/tokenizer";
 import type { Model } from "../../src/services/github";
-import type { ChatCompletionsPayload } from "../../src/upstream/copilot-openai";
+import type { ChatCompletionsPayload } from "../../src/upstream/types";
 
 const makeModel = (tokenizer = "o200k_base", id = "gpt-4o"): Model => ({
   id,

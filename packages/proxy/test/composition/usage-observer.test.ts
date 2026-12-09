@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { observeModelFetch, type AttemptUsage } from "../../src/composition/usage-observer";
+import { observeModelFetch, type AttemptUsage } from "../../src/composition/routing";
 
 function fakeFetch(
   callback: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,

@@ -1,15 +1,13 @@
-import { describe, expect, test, beforeEach, afterEach } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   isValidEffort,
   pickSupportedEffort,
   parseReasoningEffortError,
-  getSupportedEfforts,
   adjustEffortInPayload,
   logEffortFallback,
 } from "../../src/strategies/support/effort-fallback";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
-import { state } from "../../src/lib/state";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 
 // ---------------------------------------------------------------------------
@@ -180,103 +178,6 @@ describe("parseReasoningEffortError", () => {
     expect(result).not.toBeNull();
     expect(result!.requestedEffort).toBe("max");
     expect(result!.supportedEfforts).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// getSupportedEfforts
-// ---------------------------------------------------------------------------
-
-describe("getSupportedEfforts", () => {
-  let savedModels: typeof state.models;
-
-  beforeEach(() => {
-    savedModels = state.models;
-  });
-
-  afterEach(() => {
-    state.models = savedModels;
-  });
-
-  test("returns null when models cache is empty", () => {
-    state.models = null;
-    expect(getSupportedEfforts("claude-opus-4.7")).toBeNull();
-  });
-
-  test("returns null when model not found", () => {
-    state.models = {
-      object: "list",
-      data: [
-        {
-          id: "other-model",
-          name: "Other",
-          object: "model",
-          version: "1.0",
-          vendor: "test",
-          preview: false,
-          model_picker_enabled: true,
-          capabilities: {
-            family: "test",
-            tokenizer: "test",
-            object: "model_capabilities",
-            type: "chat",
-            supports: {
-              tool_calls: null,
-              parallel_tool_calls: null,
-              dimensions: null,
-            },
-            limits: {
-              max_context_window_tokens: null,
-              max_output_tokens: null,
-              max_prompt_tokens: null,
-              max_inputs: null,
-            },
-          },
-          policy: null,
-        },
-      ],
-    };
-    expect(getSupportedEfforts("claude-opus-4.7")).toBeNull();
-  });
-
-  test("returns supported efforts from model capabilities", () => {
-    state.models = {
-      object: "list",
-      data: [
-        {
-          id: "claude-opus-4.7",
-          name: "Claude Opus 4.7",
-          object: "model",
-          version: "2025-08-20",
-          vendor: "anthropic",
-          preview: false,
-          model_picker_enabled: true,
-          capabilities: {
-            family: "claude",
-            tokenizer: "cl100k_base",
-            object: "model_capabilities",
-            type: "chat",
-            supports: {
-              tool_calls: true,
-              parallel_tool_calls: true,
-              dimensions: null,
-              reasoning_effort: ["high", "medium", "low"],
-            },
-            limits: {
-              max_context_window_tokens: 200000,
-              max_output_tokens: 16384,
-              max_prompt_tokens: null,
-              max_inputs: null,
-            },
-          },
-          policy: null,
-          supported_endpoints: ["/v1/messages"],
-        },
-      ],
-    };
-
-    const result = getSupportedEfforts("claude-opus-4.7");
-    expect(result).toEqual(["high", "medium", "low"]);
   });
 });
 

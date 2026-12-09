@@ -1,5 +1,5 @@
 import type { SSEMessage } from "hono/streaming";
-import type { ChatCompletionChunk } from "../../upstream/copilot-openai";
+import type { ChatCompletionChunk } from "../../upstream/types";
 import type { ServerSentEvent } from "../../util/sse";
 import { buildChatChunk, buildChatUsageChunk, isRecord, parseJsonObject, sseJson } from "../shared";
 import type { ChatFinishReason } from "./request";

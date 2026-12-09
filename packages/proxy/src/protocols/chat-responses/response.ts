@@ -1,4 +1,4 @@
-import type { ChatCompletionResponse, ToolCall } from "../../upstream/copilot-openai";
+import type { ChatCompletionResponse, ToolCall } from "../../upstream/types";
 import { isRecord } from "../shared";
 import type { ChatFinishReason } from "./request";
 

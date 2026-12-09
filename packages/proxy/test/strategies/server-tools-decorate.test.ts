@@ -2,6 +2,7 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { Hono, type Context } from "hono";
 
+import type { RequestContext } from "../../src/core/context";
 import {
   decorate,
   type DecorateInput,
@@ -65,21 +66,30 @@ function makeResp(overrides: Partial<AnthropicResponse> = {}): AnthropicResponse
   };
 }
 
-function baseLogFields(): DecorateInput["log"] {
+function baseRequestCtx(overrides: Partial<RequestContext> = {}): RequestContext {
   return {
+    requestId: "01TESTDEC0000000000000000",
+    startTime: performance.now(),
     path: "/v1/messages",
     format: "anthropic",
+    stream: false,
     accountName: "acct",
-    apiKeyId: "key-acct",
+    keyId: "key-acct",
+    userAgent: null,
+    anthropicBeta: null,
     sessionId: "sess",
     clientName: "test",
     clientVersion: null,
-    extras: { routingPath: "translated" },
+    ...overrides,
   };
 }
 
 async function runDecorate(
-  inputOverrides: Partial<DecorateInput> & { handler?: (c: Context) => Promise<Response> } = {},
+  inputOverrides: Partial<DecorateInput> & {
+    handler?: (c: Context) => Promise<Response>;
+    stream?: boolean;
+    noExtras?: boolean;
+  } = {},
 ): Promise<{ response: Response; events: LogEvent[] }> {
   const events: LogEvent[] = [];
   const h = (e: LogEvent) => {
@@ -90,18 +100,19 @@ async function runDecorate(
     const app = new Hono();
     app.post("/x", async (c) => {
       const payload = inputOverrides.payload ?? makePayload();
-      const base = {
+      const base: DecorateInput = {
         c,
-        requestId: inputOverrides.requestId ?? "01TESTDEC0000000000000000",
-        startTime: inputOverrides.startTime ?? performance.now(),
-        stream: inputOverrides.stream ?? false,
+        ctx: inputOverrides.ctx ?? baseRequestCtx({ stream: inputOverrides.stream ?? false }),
         model: inputOverrides.model ?? payload.model,
         payload,
         serverToolContext: inputOverrides.serverToolContext ?? makeCtx(),
         sendRequest: inputOverrides.sendRequest ?? (async () => makeResp()),
-        log: inputOverrides.log ?? baseLogFields(),
+        ...(inputOverrides.noExtras
+          ? {}
+          : { getExtras: inputOverrides.getExtras ?? (() => ({ routingPath: "translated" })) }),
+        ...(inputOverrides.options ? { options: inputOverrides.options } : {}),
       };
-      return decorate(inputOverrides.options ? { ...base, options: inputOverrides.options } : base);
+      return decorate(base);
     });
     const response = await app.request("http://localhost/x", { method: "POST" });
     return {
@@ -138,9 +149,7 @@ describe("decorate()", () => {
       app.post("/x", (c) =>
         decorate({
           c,
-          requestId: "cancel-tools",
-          startTime: performance.now(),
-          stream: true,
+          ctx: baseRequestCtx({ requestId: "cancel-tools", stream: true }),
           model: "claude-sonnet-4",
           payload: makePayload(),
           sendRequest,
@@ -149,7 +158,7 @@ describe("decorate()", () => {
             allServerSide: true,
             serverSideToolNames: ["web_search"],
           }),
-          log: baseLogFields(),
+          getExtras: () => ({ routingPath: "translated" }),
           options: { executor },
         }),
       );
@@ -170,9 +179,11 @@ describe("decorate()", () => {
   });
 
   test("logs zero usage when an upstream omits token metadata and no strategy extras exist", async () => {
-    const { extras: _extras, ...log } = baseLogFields();
     const sparse = { ...makeResp(), usage: undefined } as unknown as AnthropicResponse;
-    const { response, events } = await runDecorate({ log, sendRequest: async () => sparse });
+    const { response, events } = await runDecorate({
+      noExtras: true,
+      sendRequest: async () => sparse,
+    });
     expect(response.status).toBe(200);
     const end = events.find((event) => event.type === "request_end");
     expect(end?.data).toMatchObject({ inputTokens: 0, outputTokens: 0, status: "success" });
@@ -180,9 +191,8 @@ describe("decorate()", () => {
   });
 
   test("records an upstream failure without requiring optional strategy log extras", async () => {
-    const { extras: _extras, ...log } = baseLogFields();
     const { response, events } = await runDecorate({
-      log,
+      noExtras: true,
       sendRequest: async () => {
         throw new Error("fixture denied");
       },

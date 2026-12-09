@@ -2,9 +2,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { RequestContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";
-import { makeCustomAnthropic } from "../../src/strategies/custom-anthropic";
-import type { CustomAnthropicUpReq } from "../../src/strategies/custom-anthropic";
-import { CustomAnthropicClient } from "../../src/upstream/custom-anthropic";
+import { makePassthroughStrategy } from "../../src/strategies/passthrough";
 import { logEmitter } from "../../src/util/logger";
 import type { LogEvent } from "../../src/util/logger";
 
@@ -31,8 +29,7 @@ describe("Runner stream lifecycle contracts", () => {
     const finished = Promise.withResolvers<void>();
     let adapted = 0;
     let consumed = 0;
-    const client = new CustomAnthropicClient({ getProxyUrl: () => undefined });
-    vi.spyOn(client, "send").mockResolvedValue(
+    const send = vi.fn().mockResolvedValue(
       (async function* () {
         try {
           yield { event: "ping", data: '{"type":"ping"}', id: null, retry: null };
@@ -46,7 +43,12 @@ describe("Runner stream lifecycle contracts", () => {
         }
       })(),
     );
-    const strategy = makeCustomAnthropic({ client });
+    const strategy = makePassthroughStrategy({
+      name: "custom-anthropic",
+      protocol: "anthropic",
+      copilot: false,
+      send,
+    });
     const originalAdapt = strategy.adaptChunk;
     strategy.adaptChunk = (...args) => {
       adapted++;
@@ -61,10 +63,7 @@ describe("Runner stream lifecycle contracts", () => {
           startTime: performance.now(),
         },
         strategy,
-        {
-          payload: { model: "claude-audit" },
-          provider: { name: "audit", format: "anthropic_messages" },
-        } as CustomAnthropicUpReq,
+        { model: "claude-audit", stream: true },
       ),
     );
     const response = await app.request("/v1/messages", { method: "POST" });
@@ -84,8 +83,7 @@ describe("Runner stream lifecycle contracts", () => {
     const onLog = (entry: LogEvent) => recorded.push(entry);
     logEmitter.on("log", onLog);
     try {
-      const client = new CustomAnthropicClient({ getProxyUrl: () => undefined });
-      vi.spyOn(client, "send").mockResolvedValue(
+      const send = vi.fn().mockResolvedValue(
         (async function* () {
           yield {
             event: "error",
@@ -95,7 +93,12 @@ describe("Runner stream lifecycle contracts", () => {
           };
         })(),
       );
-      const strategy = makeCustomAnthropic({ client });
+      const strategy = makePassthroughStrategy({
+        name: "custom-anthropic",
+        protocol: "anthropic",
+        copilot: false,
+        send,
+      });
       const finalize = vi.fn(() => [{ data: "success footer" }]);
       strategy.finalizeStream = finalize;
       const app = new Hono();
@@ -107,10 +110,7 @@ describe("Runner stream lifecycle contracts", () => {
             startTime: performance.now(),
           },
           strategy,
-          {
-            payload: { model: "claude-audit" },
-            provider: { name: "audit", format: "anthropic_messages" },
-          } as CustomAnthropicUpReq,
+          { model: "claude-audit", stream: true },
         ),
       );
       const response = await app.request("/v1/messages", { method: "POST" });

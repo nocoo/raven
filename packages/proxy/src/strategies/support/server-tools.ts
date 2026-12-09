@@ -1,57 +1,29 @@
-/**
- * Unified server-side tools interception layer.
- *
- * This module handles server-side tools (Tavily web_search) at the Anthropic payload level,
- * making it protocol-agnostic. Both native passthrough and translated paths use the same logic.
- *
- * Key design:
- * - Works on Anthropic payloads directly (no dependency on OpenAI translation)
- * - Uses `sendRequest` injection for testability and path flexibility
- * - Pure mode: all tools are server-side, execute directly
- * - Mixed mode: strip server tools, loop with client tools
- */
-
 import type { Context } from "hono";
-
-import { state } from "../../lib/state";
-import { logEmitter } from "../../util/logger";
-import { searchTavily, TavilyError } from "../../lib/server-tools/tavily";
+import { type SSEMessage, streamSSE } from "hono/streaming";
+import type { RequestContext } from "../../core/context";
+import { requestIdentity } from "../../core/request-log";
 import {
-  HTTPError,
   extractErrorDetails,
+  HTTPError,
   normalizeRequestError,
   RequestCancelledError,
 } from "../../lib/error";
+import { searchTavily, TavilyError } from "../../lib/server-tools/tavily";
+import { state } from "../../lib/state";
+import type { ServerToolContext } from "../../protocols/anthropic/preprocess";
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
-  AnthropicTool,
   AnthropicToolUseBlock,
   AnthropicWebSearchResult,
-  AnthropicToolResultBlock,
-  AnthropicMessage,
 } from "../../protocols/anthropic/types";
-import type { ServerToolContext } from "../../protocols/anthropic/preprocess";
-import { streamAnthropicResponse } from "./anthropic-stream-writer";
+import { logEmitter } from "../../util/logger";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * A function that sends an Anthropic request and returns a non-streaming response.
- * This abstraction allows the same interception logic to work with:
- * - Native path: sendNativeMessages
- * - Translated path: translate → send → translate back
- */
 export type SendAnthropicRequestFn = (
   payload: AnthropicMessagesPayload,
   signal?: AbortSignal,
 ) => Promise<AnthropicResponse>;
 
-/**
- * Server tool executor function type (for dependency injection in tests).
- */
 export type ServerToolExecutorFn = (
   toolName: string,
   input: Record<string, unknown>,
@@ -59,41 +31,92 @@ export type ServerToolExecutorFn = (
   signal?: AbortSignal,
 ) => Promise<{ content: unknown; textContent: string }>;
 
-/**
- * Result from server-side tool execution.
- */
-export interface ServerToolExecutionResult {
-  toolName: string;
-  toolUseId: string;
-  input: Record<string, unknown>;
-  content: unknown;
-}
-
-// ---------------------------------------------------------------------------
-// Main Interception Function
-// ---------------------------------------------------------------------------
-
-/**
- * Options for server tool interception.
- */
 export interface ServerToolInterceptionOptions {
-  /** Optional executor for testing (defaults to executeServerTool) */
   executor?: ServerToolExecutorFn;
   signal?: AbortSignal;
 }
 
-/**
- * Wrap a request with server-side tool interception.
- *
- * If no server-side tools are present, the request is sent directly.
- * Otherwise, handles pure mode or mixed mode interception.
- *
- * @param payload - Cleaned Anthropic payload
- * @param serverToolContext - Detection result from preprocessPayload()
- * @param sendRequest - Function to send the Anthropic request
- * @param requestId - For logging correlation
- * @param options - Optional configuration (executor for testing)
- */
+const MAX_ITERATIONS = 5;
+
+export function streamAnthropicResponse(
+  c: Context,
+  resp: AnthropicResponse,
+  onEnd: (error: unknown | null) => void,
+) {
+  return streamSSE(c, async (sseStream) => {
+    let error: unknown | null = null;
+    const signal = c.req.raw.signal;
+    const onAbort = () => sseStream.abort();
+    const write = async (event: string, data: Record<string, unknown>) => {
+      if (signal.aborted || sseStream.aborted) throw new RequestCancelledError(signal.reason);
+      await sseStream.writeSSE({
+        event,
+        data: JSON.stringify({ type: event, ...data }),
+      } as SSEMessage);
+      if (signal.aborted || sseStream.aborted) throw new RequestCancelledError(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      await write("message_start", {
+        message: {
+          id: resp.id,
+          type: "message",
+          role: "assistant",
+          content: [],
+          model: resp.model,
+          stop_reason: null,
+          stop_sequence: null,
+          usage: resp.usage,
+        },
+      });
+      for (const [index, block] of resp.content.entries()) {
+        if (block.type === "server_tool_use") {
+          await write("content_block_start", {
+            index,
+            content_block: { type: "server_tool_use", id: block.id, name: block.name },
+          });
+          await write("content_block_delta", {
+            index,
+            delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) },
+          });
+        } else if (block.type === "web_search_tool_result") {
+          await write("content_block_start", {
+            index,
+            content_block: {
+              type: "web_search_tool_result",
+              tool_use_id: block.tool_use_id,
+              content: block.content,
+            },
+          });
+        } else if (block.type === "text") {
+          await write("content_block_start", { index, content_block: { type: "text", text: "" } });
+          if (block.text)
+            await write("content_block_delta", {
+              index,
+              delta: { type: "text_delta", text: block.text },
+            });
+        }
+        await write("content_block_stop", { index });
+      }
+      await write("message_delta", {
+        delta: { stop_reason: resp.stop_reason, stop_sequence: resp.stop_sequence },
+        usage: {
+          input_tokens: null,
+          output_tokens: resp.usage.output_tokens,
+          cache_creation_input_tokens: resp.usage.cache_creation_input_tokens,
+          cache_read_input_tokens: resp.usage.cache_read_input_tokens,
+        },
+      });
+      await write("message_stop", {});
+    } catch (err) {
+      error = err;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      onEnd(error);
+    }
+  });
+}
+
 export async function withServerToolInterception(
   payload: AnthropicMessagesPayload,
   serverToolContext: ServerToolContext,
@@ -104,7 +127,6 @@ export async function withServerToolInterception(
   const executor = options?.executor ?? executeServerTool;
   const signal = options?.signal;
   signal?.throwIfAborted();
-
   if (!serverToolContext.hasServerSideTools) {
     const response = await sendRequest(payload, signal);
     signal?.throwIfAborted();
@@ -124,29 +146,18 @@ export async function withServerToolInterception(
     },
   });
 
-  if (serverToolContext.allServerSide) {
-    return handlePureServerSideTools(
-      payload,
-      serverToolContext,
-      sendRequest,
-      requestId,
-      executor,
-      signal,
-    );
-  }
-
-  return handleMixedTools(payload, serverToolContext, sendRequest, requestId, executor, signal);
+  return serverToolContext.allServerSide
+    ? handlePureServerSideTools(
+        payload,
+        serverToolContext,
+        sendRequest,
+        requestId,
+        executor,
+        signal,
+      )
+    : handleMixedTools(payload, serverToolContext, sendRequest, requestId, executor, signal);
 }
 
-// ---------------------------------------------------------------------------
-// Pure Mode: All tools are server-side
-// ---------------------------------------------------------------------------
-
-/**
- * Pure server-side tool handling.
- * Extract query from user message, call Tavily, inject results,
- * then call upstream (no tools) for the model to synthesize an answer.
- */
 async function handlePureServerSideTools(
   payload: AnthropicMessagesPayload,
   serverToolContext: ServerToolContext,
@@ -155,17 +166,22 @@ async function handlePureServerSideTools(
   executor: ServerToolExecutorFn,
   signal?: AbortSignal,
 ): Promise<AnthropicResponse> {
-  // Extract search query from the last user message
-  const query = extractQueryFromPayload(payload);
-
+  const lastUser = [...(payload.messages ?? [])].reverse().find((m) => m.role === "user");
+  const query = !lastUser
+    ? ""
+    : typeof lastUser.content === "string"
+      ? lastUser.content
+      : Array.isArray(lastUser.content)
+        ? lastUser.content
+            .filter(
+              (b): b is { type: "text"; text: string } =>
+                b.type === "text" && typeof b.text === "string",
+            )
+            .map((b) => b.text)
+            .join("\n")
+        : "";
   if (!query) {
-    // No extractable query - send without tools for plain response
-    const noToolsPayload: AnthropicMessagesPayload = {
-      ...payload,
-      tools: null,
-      tool_choice: null,
-    };
-    const response = await sendRequest(noToolsPayload, signal);
+    const response = await sendRequest({ ...payload, tools: null, tool_choice: null }, signal);
     signal?.throwIfAborted();
     return response;
   }
@@ -174,7 +190,6 @@ async function handlePureServerSideTools(
     serverToolContext.serverSideToolNames.find((n) => n === "web_search") ??
     serverToolContext.serverSideToolNames[0] ??
     "web_search";
-
   logEmitter.emitLog({
     ts: Date.now(),
     level: "info",
@@ -184,10 +199,8 @@ async function handlePureServerSideTools(
     data: { eventType: "server_tool_direct", toolName, query },
   });
 
-  // Execute web search
   const searchResult = await executor(toolName, { query }, requestId, signal);
   signal?.throwIfAborted();
-
   logEmitter.emitLog({
     ts: Date.now(),
     level: "info",
@@ -201,24 +214,23 @@ async function handlePureServerSideTools(
     },
   });
 
-  // Inject search results and call upstream for synthesis
-  const synthesisPayload: AnthropicMessagesPayload = {
-    ...payload,
-    tools: null,
-    tool_choice: null,
-    messages: [
-      ...payload.messages,
-      {
-        role: "user",
-        content: `[web_search results for "${query}"]\n\n${searchResult.textContent}`,
-      },
-    ],
-  };
-
-  const synthesisResp = await sendRequest(synthesisPayload, signal);
+  const synthesisResp = await sendRequest(
+    {
+      ...payload,
+      tools: null,
+      tool_choice: null,
+      messages: [
+        ...payload.messages,
+        {
+          role: "user",
+          content: `[web_search results for "${query}"]\n\n${searchResult.textContent}`,
+        },
+      ],
+    },
+    signal,
+  );
   signal?.throwIfAborted();
 
-  // Build native response with server_tool_use + web_search_tool_result + synthesized text
   const toolUseId = `srvtoolu_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const synthesizedText =
     synthesisResp.content
@@ -234,21 +246,13 @@ async function handlePureServerSideTools(
     stop_reason: synthesisResp.stop_reason,
     stop_sequence: synthesisResp.stop_sequence,
     content: [
-      {
-        type: "server_tool_use",
-        id: toolUseId,
-        name: toolName,
-        input: { query },
-      },
+      { type: "server_tool_use", id: toolUseId, name: toolName, input: { query } },
       {
         type: "web_search_tool_result",
         tool_use_id: toolUseId,
         content: searchResult.content as AnthropicWebSearchResult[],
       },
-      {
-        type: "text",
-        text: synthesizedText,
-      },
+      { type: "text", text: synthesizedText },
     ],
     usage: {
       input_tokens: synthesisResp.usage?.input_tokens ?? 0,
@@ -261,17 +265,6 @@ async function handlePureServerSideTools(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Mixed Mode: Client tools + server-side tools
-// ---------------------------------------------------------------------------
-
-const MAX_ITERATIONS = 5;
-
-/**
- * Mixed tool handling: client tools + server-side tools.
- * Strip server-side tool defs, send to upstream with client tools only.
- * If model calls a server-side tool name, execute it and loop.
- */
 async function handleMixedTools(
   payload: AnthropicMessagesPayload,
   serverToolContext: ServerToolContext,
@@ -280,178 +273,90 @@ async function handleMixedTools(
   executor: ServerToolExecutorFn,
   signal?: AbortSignal,
 ): Promise<AnthropicResponse> {
-  // Filter out server-side tools from definitions
-  const clientTools = filterServerSideTools(
-    payload.tools ?? [],
-    serverToolContext.serverSideToolNames,
-  );
-
-  // Rewrite tool_choice if it points to a server-side tool
-  // Otherwise the request references a tool that's no longer in the definition list
-  let adjustedToolChoice = payload.tool_choice;
-  if (adjustedToolChoice?.type === "tool" && adjustedToolChoice.name) {
-    if (serverToolContext.serverSideToolNames.includes(adjustedToolChoice.name)) {
-      logEmitter.emitLog({
-        ts: Date.now(),
-        level: "info",
-        type: "sse_chunk",
-        requestId,
-        msg: `tool_choice rewritten: ${adjustedToolChoice.name} → auto (server-side tool)`,
-        data: {
-          originalToolChoice: adjustedToolChoice.name,
-          newToolChoice: "auto",
-        },
-      });
-      adjustedToolChoice = { type: "auto" };
-    }
+  const serverSet = new Set(serverToolContext.serverSideToolNames);
+  const clientTools = (payload.tools ?? []).filter((t) => !serverSet.has(t.name));
+  let toolChoice = payload.tool_choice;
+  if (toolChoice?.type === "tool" && toolChoice.name && serverSet.has(toolChoice.name)) {
+    logEmitter.emitLog({
+      ts: Date.now(),
+      level: "info",
+      type: "sse_chunk",
+      requestId,
+      msg: `tool_choice rewritten: ${toolChoice.name} → auto (server-side tool)`,
+      data: { originalToolChoice: toolChoice.name, newToolChoice: "auto" },
+    });
+    toolChoice = { type: "auto" };
   }
 
-  let iteration = 0;
-  let currentPayload: AnthropicMessagesPayload = {
+  let current: AnthropicMessagesPayload = {
     ...payload,
     tools: clientTools.length > 0 ? clientTools : null,
-    tool_choice: adjustedToolChoice,
+    tool_choice: toolChoice,
   };
-
-  while (iteration < MAX_ITERATIONS) {
+  for (let i = 1; i <= MAX_ITERATIONS; i++) {
     signal?.throwIfAborted();
-    iteration++;
-
     const response = await sendRequest(
       {
-        ...currentPayload,
-        tool_choice:
-          iteration > 1 ? { type: "auto" } : (currentPayload.tool_choice ?? { type: "auto" }),
+        ...current,
+        tool_choice: i > 1 ? { type: "auto" } : (current.tool_choice ?? { type: "auto" }),
       },
       signal,
     );
     signal?.throwIfAborted();
-
-    // Check for tool_use blocks in response
-    const toolUseBlocks = (response.content ?? []).filter(
-      (b): b is AnthropicToolUseBlock => b.type === "tool_use",
-    );
-
-    if (toolUseBlocks.length === 0) {
-      // No tool calls - return response
-      return response;
-    }
-
-    // Find server-side tool call
-    const serverToolUse = toolUseBlocks.find((tu) =>
-      serverToolContext.serverSideToolNames.includes(tu.name),
-    );
-
-    if (!serverToolUse) {
-      // Client-side tool call - return to client
-      return response;
-    }
-
-    // Execute server-side tool
-    const toolName = serverToolUse.name;
-    const toolInput = serverToolUse.input as Record<string, unknown>;
+    const serverToolUse = (response.content ?? [])
+      .filter((b): b is AnthropicToolUseBlock => b.type === "tool_use")
+      .find((tu) => serverSet.has(tu.name));
+    if (!serverToolUse) return response;
 
     logEmitter.emitLog({
       ts: Date.now(),
       level: "info",
       type: "sse_chunk",
       requestId,
-      msg: `intercepting server-side tool: ${toolName}`,
-      data: { eventType: "server_tool_intercept", toolName, toolInput },
-    });
-
-    const toolResult = await executor(toolName, toolInput, requestId, signal);
-    signal?.throwIfAborted();
-
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: "info",
-      type: "sse_chunk",
-      requestId,
-      msg: `server tool result injected: ${toolName}`,
+      msg: `intercepting server-side tool: ${serverToolUse.name}`,
       data: {
-        eventType: "server_tool_result",
-        toolName,
-        resultLength: JSON.stringify(toolResult.content).length,
+        eventType: "server_tool_intercept",
+        toolName: serverToolUse.name,
+        toolInput: serverToolUse.input,
       },
     });
-
-    // Inject tool result and continue loop
-    const toolResultBlock: AnthropicToolResultBlock = {
-      type: "tool_result",
-      tool_use_id: serverToolUse.id,
-      content: JSON.stringify(toolResult.content),
-      is_error: null,
-    };
-    const assistantMessage: AnthropicMessage = {
-      role: "assistant",
-      content: response.content,
-    };
-    const userMessage: AnthropicMessage = {
-      role: "user",
-      content: [toolResultBlock],
-    };
-    currentPayload = {
-      ...currentPayload,
-      messages: [...currentPayload.messages, assistantMessage, userMessage],
+    const toolResult = await executor(serverToolUse.name, serverToolUse.input, requestId, signal);
+    signal?.throwIfAborted();
+    const serialized = JSON.stringify(toolResult.content);
+    logEmitter.emitLog({
+      ts: Date.now(),
+      level: "info",
+      type: "sse_chunk",
+      requestId,
+      msg: `server tool result injected: ${serverToolUse.name}`,
+      data: {
+        eventType: "server_tool_result",
+        toolName: serverToolUse.name,
+        resultLength: serialized.length,
+      },
+    });
+    current = {
+      ...current,
+      messages: [
+        ...current.messages,
+        { role: "assistant", content: response.content },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: serverToolUse.id,
+              content: serialized,
+              is_error: null,
+            },
+          ],
+        },
+      ],
     };
   }
-
   throw new Error("Server tool loop exceeded maximum iterations");
 }
 
-// ---------------------------------------------------------------------------
-// Helper Functions
-// ---------------------------------------------------------------------------
-
-/**
- * Extract a search query from the payload's last user message.
- */
-function extractQueryFromPayload(payload: AnthropicMessagesPayload): string {
-  const messages = payload.messages;
-  if (!messages || messages.length === 0) return "";
-
-  // Find last user message
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i] as AnthropicMessage | undefined;
-    if (msg && msg.role === "user") {
-      return extractTextFromContent(msg.content);
-    }
-  }
-  return "";
-}
-
-/**
- * Extract plain text from Anthropic message content.
- */
-function extractTextFromContent(content: string | Array<{ type: string; text?: string }>): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter(
-        (b): b is { type: "text"; text: string } => b.type === "text" && typeof b.text === "string",
-      )
-      .map((b) => b.text)
-      .join("\n");
-  }
-  return "";
-}
-
-/**
- * Filter out server-side tools from tool definitions.
- */
-function filterServerSideTools(
-  tools: AnthropicTool[],
-  serverSideToolNames: string[],
-): AnthropicTool[] {
-  const serverSet = new Set(serverSideToolNames);
-  return tools.filter((t) => !serverSet.has(t.name));
-}
-
-/**
- * Execute a server-side tool by name.
- * Currently only supports web_search via Tavily.
- */
 async function executeServerTool(
   toolName: string,
   input: Record<string, unknown>,
@@ -461,18 +366,13 @@ async function executeServerTool(
   signal?.throwIfAborted();
   if (toolName === "web_search" && state.stWebSearchApiKey) {
     try {
-      // Build search input, only including optional fields if they have values
-      const searchInput: { query: string; count?: number; offset?: number } = {
+      const searchInput = {
         query: (input.query as string) || "",
+        ...(typeof input.count === "number" ? { count: input.count } : {}),
+        ...(typeof input.offset === "number" ? { offset: input.offset } : {}),
       };
-      if (typeof input.count === "number") searchInput.count = input.count;
-      if (typeof input.offset === "number") searchInput.offset = input.offset;
-
       const result = await searchTavily(state.stWebSearchApiKey, searchInput, signal);
-      return {
-        content: result.content,
-        textContent: result.textContent,
-      };
+      return { content: result.content, textContent: result.textContent };
     } catch (err) {
       if (err instanceof TavilyError) {
         logEmitter.emitLog({
@@ -493,7 +393,6 @@ async function executeServerTool(
       throw err;
     }
   }
-
   throw new HTTPError(
     `Server tool ${toolName} is not available`,
     500,
@@ -501,89 +400,39 @@ async function executeServerTool(
   );
 }
 
-// ---------------------------------------------------------------------------
-// decorate() — single entry point used by routes that need the server-tool
-// loop. Encapsulates:
-//   1. withServerToolInterception call
-//   2. request_end log (success + error)
-//   3. JSON vs. SSE replay decision
-// Callers pass a `sendRequest` closure that translates Anthropic → upstream
-// and back. The helper is strategy-agnostic: it only sees Anthropic shapes.
-// ---------------------------------------------------------------------------
-
-/**
- * Log fields the route knows that this helper can't derive from the payload.
- * `extras` is spread into the success request_end; per-strategy fields like
- * `routingPath`, `copilotModel`, `translatedModel` live here.
- */
-export interface DecorateLogFields {
-  path: string;
-  format: string;
-  accountName: string;
-  clientIP?: string | null;
-  peerIP?: string | null;
-  ipSource?: string | null;
-  apiKeyId: string;
-  sessionId: string;
-  clientName: string | null;
-  clientVersion: string | null;
-  extras?: Record<string, unknown>;
-}
-
 export interface DecorateInput {
   c: Context;
-  requestId: string;
-  startTime: number;
-  stream: boolean;
+  ctx: RequestContext;
   model: string;
   payload: AnthropicMessagesPayload;
   serverToolContext: ServerToolContext;
   sendRequest: SendAnthropicRequestFn;
-  log: DecorateLogFields;
+  getExtras?: () => Record<string, unknown>;
   options?: Pick<ServerToolInterceptionOptions, "executor">;
 }
 
-/**
- * Run a server-tool-decorated request. Returns a Hono-ready Response.
- * Throws on failure (after emitting a request_end error log) so the caller
- * can hand off to `forwardError`.
- */
 export async function decorate(input: DecorateInput): Promise<Response> {
-  const {
-    c,
-    requestId,
-    startTime,
-    stream,
-    model,
-    payload,
-    serverToolContext,
-    sendRequest,
-    log,
-    options,
-  } = input;
+  const { c, ctx, model, payload, serverToolContext, sendRequest, getExtras, options } = input;
   const signal = c.req.raw.signal;
-
   try {
     const response = await withServerToolInterception(
       payload,
       serverToolContext,
       sendRequest,
-      requestId,
+      ctx.requestId,
       { ...options, signal },
     );
-
     const emitEnd = (error: unknown | null = null) => {
       const cancelled = error instanceof RequestCancelledError;
-      const latencyMs = Math.round(performance.now() - startTime);
+      const latencyMs = Math.round(performance.now() - ctx.startTime);
       logEmitter.emitLog({
         ts: Date.now(),
         level: error && !cancelled ? "error" : "info",
         type: "request_end",
-        requestId,
+        requestId: ctx.requestId,
         msg: `${error ? (cancelled ? "cancelled" : "error") : "200"} ${model} ${latencyMs}ms (server-tools)`,
         data: {
-          path: log.path,
-          format: log.format,
+          ...requestIdentity(ctx),
           model,
           resolvedModel: response.model,
           inputTokens: response.usage?.input_tokens ?? 0,
@@ -591,59 +440,40 @@ export async function decorate(input: DecorateInput): Promise<Response> {
           latencyMs,
           ttftMs: null,
           processingMs: null,
-          stream,
           status: error ? (cancelled ? "cancelled" : "error") : "success",
           statusCode: 200,
           upstreamStatus: 200,
           serverToolsUsed: true,
-          accountName: log.accountName,
-          apiKeyId: log.apiKeyId,
-          clientIP: log.clientIP ?? null,
-          peerIP: log.peerIP ?? null,
-          ipSource: log.ipSource ?? null,
-          sessionId: log.sessionId,
-          clientName: log.clientName,
-          clientVersion: log.clientVersion,
-          ...(log.extras ?? {}),
+          ...(getExtras?.() ?? {}),
           stopReason: response.stop_reason,
           ...(error ? { error: extractErrorDetails(error).errorDetail } : {}),
         },
       });
     };
-    if (stream) return streamAnthropicResponse(c, response, emitEnd);
+    if (ctx.stream) return streamAnthropicResponse(c, response, emitEnd);
     emitEnd();
     return c.json(response as unknown as Record<string, unknown>);
   } catch (err) {
     const error = normalizeRequestError(err, signal);
     const cancelled = error instanceof RequestCancelledError;
-    const latencyMs = Math.round(performance.now() - startTime);
+    const latencyMs = Math.round(performance.now() - ctx.startTime);
     const { errorDetail, upstreamStatus, statusCode } = extractErrorDetails(error);
     logEmitter.emitLog({
       ts: Date.now(),
       level: cancelled ? "info" : "error",
       type: "request_end",
-      requestId,
+      requestId: ctx.requestId,
       msg: `${statusCode} ${model} ${latencyMs}ms (server-tools)`,
       data: {
-        path: log.path,
-        format: log.format,
+        ...requestIdentity(ctx),
         model,
-        stream,
         latencyMs,
         status: cancelled ? "cancelled" : "error",
         statusCode,
         upstreamStatus,
         error: errorDetail,
         serverToolsUsed: true,
-        accountName: log.accountName,
-        apiKeyId: log.apiKeyId,
-        clientIP: log.clientIP ?? null,
-        peerIP: log.peerIP ?? null,
-        ipSource: log.ipSource ?? null,
-        sessionId: log.sessionId,
-        clientName: log.clientName,
-        clientVersion: log.clientVersion,
-        ...(log.extras ?? {}),
+        ...(getExtras?.() ?? {}),
       },
     });
     throw error;

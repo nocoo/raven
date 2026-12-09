@@ -6,7 +6,7 @@ import type {
   ImagePart,
   Message,
   ToolCall,
-} from "../../upstream/copilot-openai";
+} from "../../upstream/types";
 import { isRecord } from "../shared";
 
 const jsonObject = z.record(z.string(), z.json());

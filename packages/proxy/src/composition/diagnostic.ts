@@ -1,59 +1,52 @@
 import type { Database } from "bun:sqlite";
 import type { Context } from "hono";
 import { buildContext } from "../core/context";
-import { pickStrategy, type ClientProtocol } from "../core/router";
 import { nativeCapabilities } from "../core/protocol-capabilities";
+import { logRequestError, logRequestStart, logRequestSuccess } from "../core/request-log";
+import { type ClientProtocol, pickStrategy } from "../core/router";
+import { selectRoutingTarget } from "../core/routing-selector";
 import {
   RoutingError,
   type RoutingRule,
   type UpstreamDiagnostic,
   type UpstreamOperationDetails,
 } from "../core/routing-types";
-import { selectRoutingTarget } from "../core/routing-selector";
-import { logRequestError, logRequestStart, requestIdentity, routingLog } from "../core/request-log";
 import { getProviderRecord } from "../db/providers";
 import { getQuotaStatus, recoverQuotaSettlements } from "../db/quota";
-import { logEmitter } from "../util/logger";
 import { ClientInputError, HTTPError } from "../lib/error";
 import { Socks5BridgeUnavailableError } from "../lib/socks5-bridge";
 import { captureOperationFetch, redactUpstreamText } from "../lib/upstream-operation";
-import { buildStrategy } from "./strategy-registry";
+import { isRecord } from "../protocols/shared";
+import { buildStrategy } from "./index";
 import { accountedFetch } from "./routing";
+
+const UNSUPPORTED_DIAGNOSTIC: Partial<Record<ClientProtocol, string>> = {
+  systemone:
+    "The text ping diagnostic does not support decision models. Use an explicitly authorized /v1/systemone request.",
+  decisions:
+    "The text ping diagnostic does not support native decisions. Use an explicitly authorized /v1/decisions request.",
+  images:
+    "The text ping diagnostic does not support native images. Use an explicitly authorized /v1/images/generations or /v1/images/edits request.",
+};
 
 function textBlocks(value: unknown, type: string): string {
   if (!Array.isArray(value)) return "";
   return value
-    .map((block: unknown) =>
-      block &&
-      typeof block === "object" &&
-      "type" in block &&
-      block.type === type &&
-      "text" in block &&
-      typeof block.text === "string"
-        ? block.text
-        : "",
-    )
+    .map((b) => (isRecord(b) && b.type === type && typeof b.text === "string" ? b.text : ""))
     .join("");
 }
 
 function answerText(value: unknown, protocol: ClientProtocol): string {
-  if (!value || typeof value !== "object") return "";
-  const body = value as Record<string, unknown>;
-  if (protocol === "anthropic") return textBlocks(body.content, "text");
+  if (!isRecord(value)) return "";
+  if (protocol === "anthropic") return textBlocks(value.content, "text");
   if (protocol === "openai") {
-    const content = (
-      Array.isArray(body.choices) ? body.choices[0]?.message?.content : null
-    ) as unknown;
+    const content = Array.isArray(value.choices) ? value.choices[0]?.message?.content : null;
     return typeof content === "string" ? content : textBlocks(content, "text");
   }
-  if (typeof body.output_text === "string") return body.output_text;
-  return Array.isArray(body.output)
-    ? body.output
-        .map((item: unknown) =>
-          item && typeof item === "object" && "content" in item
-            ? textBlocks(item.content, "output_text")
-            : "",
-        )
+  if (typeof value.output_text === "string") return value.output_text;
+  return Array.isArray(value.output)
+    ? value.output
+        .map((item) => (isRecord(item) ? textBlocks(item.content, "output_text") : ""))
         .join("")
     : "";
 }
@@ -81,6 +74,7 @@ export async function runUpstreamDiagnostic(
   const secrets = [upstream.api_key];
   c.set("routingDb", db);
   logRequestStart(ctx, model);
+
   try {
     recoverQuotaSettlements(db, id);
     const rule: RoutingRule = {
@@ -108,21 +102,9 @@ export async function runUpstreamDiagnostic(
         "copilot_capabilities_unavailable",
         503,
       );
-    if (protocol === "systemone")
-      throw new RoutingError(
-        "The text ping diagnostic does not support decision models. Use an explicitly authorized /v1/systemone request.",
-        "protocol_mismatch",
-      );
-    if (protocol === "decisions")
-      throw new RoutingError(
-        "The text ping diagnostic does not support native decisions. Use an explicitly authorized /v1/decisions request.",
-        "protocol_mismatch",
-      );
-    if (protocol === "images")
-      throw new RoutingError(
-        "The text ping diagnostic does not support native images. Use an explicitly authorized /v1/images/generations or /v1/images/edits request.",
-        "protocol_mismatch",
-      );
+    const unsupportedMsg = UNSUPPORTED_DIAGNOSTIC[protocol];
+    if (unsupportedMsg) throw new RoutingError(unsupportedMsg, "protocol_mismatch");
+
     const decision = pickStrategy({
       protocol,
       provider: upstream,
@@ -155,17 +137,7 @@ export async function runUpstreamDiagnostic(
         : protocol === "anthropic"
           ? { model: decision.model, messages, max_tokens: 32, stream: false }
           : { model: decision.model, messages, max_completion_tokens: 32, stream: false };
-    const input =
-      decision.name === "copilot-native"
-        ? {
-            payload: body,
-            options: { copilotModel: decision.model, anthropicBeta: null },
-            originalModel: model,
-          }
-        : decision.name === "custom-anthropic" || decision.name === "custom-openai"
-          ? { provider: upstream, payload: body }
-          : body;
-    const wire = strategy.prepare(input, ctx);
+    const wire = strategy.prepare(body, ctx);
     const result = await strategy.dispatch(wire, ctx);
     if (result.kind !== "json") {
       await result.chunks[Symbol.asyncIterator]().return?.();
@@ -175,23 +147,12 @@ export async function runUpstreamDiagnostic(
     const safeAnswer = redactUpstreamText(rawAnswer, secrets);
     const answer = safeAnswer.slice(0, 1024);
     const latency_ms = Math.round(performance.now() - ctx.startTime);
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: "info",
-      type: "request_end",
-      requestId: ctx.requestId,
-      msg: `200 diagnostic ${latency_ms}ms`,
-      data: {
-        ...requestIdentity(ctx),
-        ...strategy.describeEndLog({ kind: "json", req: wire, resp: result.body }, ctx),
-        ...routingLog(ctx),
-        strategy: strategy.name,
-        upstreamFormat: protocol,
-        latencyMs: latency_ms,
-        status: "success",
-        statusCode: 200,
-        upstreamStatus: 200,
-      },
+    logRequestSuccess(ctx, `200 diagnostic ${latency_ms}ms`, {
+      ...strategy.describeEndLog({ kind: "json", req: wire, resp: result.body }, ctx),
+      strategy: strategy.name,
+      upstreamFormat: protocol,
+      latencyMs: latency_ms,
+      upstreamStatus: 200,
     });
     return {
       success: true,
