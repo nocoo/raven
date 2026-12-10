@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -23,7 +22,6 @@ import {
   Rocket,
   Shield,
   Terminal,
-  X,
 } from "@nocoo/basalt/icons";
 import { useEffect, useState } from "react";
 import { claudeCodeEnvConfig } from "@/app/connect/connect-content";
@@ -196,12 +194,6 @@ export function SetupWizard() {
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent size="xl">
-        <DialogClose
-          aria-label="Close"
-          className="absolute top-4 right-4 inline-flex h-8 w-8 items-center justify-center rounded-lg text-basalt-muted-foreground hover:bg-basalt-accent hover:text-basalt-foreground"
-        >
-          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        </DialogClose>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pr-8">
             <Rocket className="h-5 w-5 text-basalt-primary" strokeWidth={1.5} /> Welcome to Raven

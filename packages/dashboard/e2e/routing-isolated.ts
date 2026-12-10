@@ -259,6 +259,7 @@ export async function runRoutingBrowser(options: BrowserOptions) {
     await page.getByRole("button", { name: "IP access", exact: true }).click();
     await page.getByRole("switch", { name: "Whitelist only" }).click();
     await page.getByRole("button", { name: "Save policy", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await ipReq("1.1.1.1")).status).toBe(200);
     await page.reload();
     await page.getByRole("button").filter({ hasText: "1.1.1.1" }).click();

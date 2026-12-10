@@ -5,7 +5,6 @@ import {
   Button,
   LayerCard,
   Sheet,
-  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -13,7 +12,7 @@ import {
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { CodeHighlighted } from "@nocoo/basalt/components/code";
-import { Copy, Terminal, TriangleAlert, X } from "@nocoo/basalt/icons";
+import { Copy, Terminal, TriangleAlert } from "@nocoo/basalt/icons";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { IPLookup } from "@/components/analytics/panels/ip-management";
@@ -148,12 +147,6 @@ export function RequestDetailDrawer({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
-        <SheetClose
-          aria-label="Close"
-          className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-lg text-basalt-muted-foreground hover:bg-basalt-accent hover:text-basalt-foreground"
-        >
-          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-        </SheetClose>
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2 pr-8">
             <Badge
