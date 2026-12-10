@@ -1,5 +1,36 @@
 # Changelog
 
+## v3.4.3
+
+### Added
+- Restore curated live & typed evals
+
+### Changed
+- Cover cross-format edge branches
+- Deduplicate lib, util & app suites
+- Deduplicate db, core & strategies
+- Deduplicate protocol & translate suites
+- Deduplicate route test suites
+- Deduplicate routing & tests
+- Slim monitor, connect & shell
+- Slim settings, logs & tables
+- Collapse bff, lib & base ui
+- Collapse upstream & strategies
+- Collapse core & route wrappers
+- Collapse protocols & sse parsing
+- Collapse db & management routes
+- Collapse infra, sentinel and util layers
+- Prune dead code, legacy tests and scripts
+- Use native vitest thresholds and slim hooks
+- Normalize agents.md to v3
+- Invoke bun script path directly without run prefix
+
+### Fixed
+- Drop duplicate modal close buttons
+
+### Removed
+- Drop unused picomatch and sync AGENTS.md
+
 ## v3.4.2
 
 ### Changed
