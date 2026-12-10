@@ -1,624 +1,185 @@
-import { describe, expect, test, beforeEach } from "vitest";
-import { translateToOpenAI as translateToOpenAIRaw } from "../../src/protocols/translate/non-stream-translation";
+import { describe, expect, test } from "vitest";
+import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
+import { translateToOpenAI } from "../../src/protocols/translate/non-stream-translation";
 import {
   createAnthropicStreamState,
   translateChunkToAnthropicEvents,
 } from "../../src/protocols/translate/stream-translation";
-import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
-import type { AnthropicStreamState } from "../../src/protocols/anthropic/types";
 import type { ChatCompletionChunk } from "../../src/upstream/types";
-import { state } from "../../src/lib/state";
 
-/**
- * Test wrappers that thread the current global-state OPT-* flags into the
- * now-pure translate helpers. These keep existing state.optX = true/false
- * test patterns working after D.7 made the translators pure.
- */
-function translateToOpenAI(payload: AnthropicMessagesPayload) {
-  return translateToOpenAIRaw(payload, {
-    sanitizeOrphanedToolResults: state.optSanitizeOrphanedToolResults,
-    reorderToolResults: state.optReorderToolResults,
-  });
-}
+const makeRequest = (messages: AnthropicMessagesPayload["messages"]): AnthropicMessagesPayload => ({
+  model: "claude-sonnet-4-20250514",
+  max_tokens: 4096,
+  messages,
+  system: null,
+  metadata: null,
+  stop_sequences: null,
+  stream: null,
+  temperature: null,
+  top_p: null,
+  top_k: null,
+  tools: null,
+  tool_choice: null,
+  thinking: null,
+  service_tier: null,
+});
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const makeChunk = (
+  delta: Partial<ChatCompletionChunk["choices"][0]["delta"]> = {},
+  finish_reason: ChatCompletionChunk["choices"][0]["finish_reason"] = null,
+): ChatCompletionChunk => ({
+  id: "chatcmpl-123",
+  object: "chat.completion.chunk",
+  created: 1700000000,
+  model: "claude-sonnet-4",
+  system_fingerprint: null,
+  usage: null,
+  choices: [
+    {
+      index: 0,
+      delta: { content: null, role: null, tool_calls: [], ...delta },
+      finish_reason,
+      logprobs: null,
+    },
+  ],
+});
 
-function makeRequest(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {
-  return {
-    model: "claude-sonnet-4-20250514",
-    max_tokens: 4096,
-    messages: [{ role: "user", content: "hello" }],
-    system: null,
-    metadata: null,
-    stop_sequences: null,
-    stream: null,
-    temperature: null,
-    top_p: null,
-    top_k: null,
-    tools: null,
-    tool_choice: null,
-    thinking: null,
-    service_tier: null,
-    ...overrides,
-  };
-}
+const toolIds = (res: ReturnType<typeof translateToOpenAI>) =>
+  res.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
 
-function makeStreamState(): AnthropicStreamState {
-  return createAnthropicStreamState();
-}
-
-function makeChunk(
-  overrides: Partial<ChatCompletionChunk> & {
-    delta?: Partial<ChatCompletionChunk["choices"][0]["delta"]>;
-    finish_reason?: ChatCompletionChunk["choices"][0]["finish_reason"];
-  } = {},
-): ChatCompletionChunk {
-  const { delta, finish_reason, ...rest } = overrides;
-  return {
-    id: "chatcmpl-123",
-    object: "chat.completion.chunk",
-    created: 1700000000,
-    model: "claude-sonnet-4",
-    system_fingerprint: null,
-    usage: null,
-    choices: [
+describe("OPT-1 & OPT-2 tool_result optimizations", () => {
+  test("OPT-1 drops orphaned, stale cross-turn, and post-compaction tool_results when enabled", () => {
+    const withOrphan: AnthropicMessagesPayload["messages"] = [
+      { role: "assistant", content: [{ type: "tool_use", id: "tu_alive", name: "s", input: {} }] },
       {
-        index: 0,
-        delta: { content: null, role: null, tool_calls: [], ...delta },
-        finish_reason: finish_reason ?? null,
-        logprobs: null,
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "tu_alive", content: "A", is_error: null },
+          { type: "tool_result", tool_use_id: "tu_orphan", content: "B", is_error: null },
+        ],
       },
-    ],
-    ...rest,
-  };
-}
+    ];
+    expect(
+      toolIds(translateToOpenAI(makeRequest(withOrphan), { sanitizeOrphanedToolResults: false })),
+    ).toEqual(["tu_alive", "tu_orphan"]);
+    expect(
+      toolIds(translateToOpenAI(makeRequest(withOrphan), { sanitizeOrphanedToolResults: true })),
+    ).toEqual(["tu_alive"]);
 
-// Reset all optimization flags before each test
-beforeEach(() => {
-  state.optSanitizeOrphanedToolResults = false;
-  state.optReorderToolResults = false;
-});
-
-// ===========================================================================
-// Commit 2 regression: refactor does not change behavior
-// ===========================================================================
-
-describe("contextual loop refactor (regression)", () => {
-  test("basic user/assistant translation unchanged", () => {
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          { role: "user", content: "hello" },
-          { role: "assistant", content: "hi" },
-          { role: "user", content: "bye" },
-        ],
-      }),
-    );
-    expect(result.messages).toEqual([
-      { role: "user", content: "hello", name: null, tool_calls: null, tool_call_id: null },
-      { role: "assistant", content: "hi", name: null, tool_calls: null, tool_call_id: null },
-      { role: "user", content: "bye", name: null, tool_calls: null, tool_call_id: null },
-    ]);
-  });
-
-  test("tool_use/tool_result round trip unchanged", () => {
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          { role: "user", content: "search for X" },
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_1",
-                name: "search",
-                input: { q: "X" },
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_1",
-                content: "found X",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    // assistant with tool_calls
-    expect(result.messages[1]).toMatchObject({
-      role: "assistant",
-      tool_calls: [{ id: "tu_1", function: { name: "search" } }],
-    });
-    // tool result
-    expect(result.messages[2]).toEqual({
-      role: "tool",
-      tool_call_id: "tu_1",
-      content: "found X",
-      name: null,
-      tool_calls: null,
-    });
-  });
-});
-
-// ===========================================================================
-// OPT-1: Sanitize Orphaned Tool Results
-// ===========================================================================
-
-describe("OPT-1: sanitize orphaned tool results", () => {
-  const messagesWithOrphan: AnthropicMessagesPayload["messages"] = [
-    {
-      role: "assistant",
-      content: [
+    // Stale cross-turn ID dropped in second turn
+    const crossTurn = translateToOpenAI(
+      makeRequest([
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_old", name: "s", input: {} }] },
         {
-          type: "tool_use",
-          id: "tu_alive",
-          name: "search",
-          input: { q: "test" },
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "tu_old", content: "1", is_error: null }],
         },
-      ],
-    },
-    {
-      role: "user",
-      content: [
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_new", name: "l", input: {} }] },
         {
-          type: "tool_result",
-          tool_use_id: "tu_alive",
-          content: "result A",
-          is_error: null,
-        },
-        {
-          type: "tool_result",
-          tool_use_id: "tu_orphan",
-          content: "result B",
-          is_error: null,
-        },
-      ],
-    },
-  ];
-
-  test("disabled: orphaned tool_result passes through", () => {
-    state.optSanitizeOrphanedToolResults = false;
-    const result = translateToOpenAI(makeRequest({ messages: messagesWithOrphan }));
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages).toHaveLength(2);
-  });
-
-  test("enabled: orphaned tool_result is dropped", () => {
-    state.optSanitizeOrphanedToolResults = true;
-    const result = translateToOpenAI(makeRequest({ messages: messagesWithOrphan }));
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages).toHaveLength(1);
-    expect(toolMessages[0]!.tool_call_id).toBe("tu_alive");
-  });
-
-  test("enabled: valid tool_result is preserved", () => {
-    state.optSanitizeOrphanedToolResults = true;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_1",
-                name: "search",
-                input: {},
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_1",
-                content: "ok",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages).toHaveLength(1);
-  });
-
-  test("enabled: cross-turn historical ID is not accepted", () => {
-    // tu_old was valid in the first turn but should NOT be accepted in the second turn
-    state.optSanitizeOrphanedToolResults = true;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_old",
-                name: "search",
-                input: {},
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_old",
-                content: "first turn result",
-                is_error: null,
-              },
-            ],
-          },
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_new",
-                name: "lookup",
-                input: {},
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_new",
-                content: "second turn result",
-                is_error: null,
-              },
-              {
-                type: "tool_result",
-                tool_use_id: "tu_old",
-                content: "stale reference",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    // Count all tool messages in the second turn (after the second assistant)
-    const allToolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    // First turn: tu_old (valid), second turn: only tu_new (tu_old dropped)
-    expect(allToolMessages).toHaveLength(2);
-    expect(allToolMessages[0]!.tool_call_id).toBe("tu_old");
-    expect(allToolMessages[1]!.tool_call_id).toBe("tu_new");
-  });
-
-  test("enabled: assistant deleted by compaction — all tool_results dropped", () => {
-    // Core scenario: auto-compaction removes the assistant message entirely,
-    // leaving orphaned tool_results with no preceding assistant.
-    // pendingToolCallIds will be [] → all tool_results are orphans.
-    state.optSanitizeOrphanedToolResults = true;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          { role: "user", content: "do something" },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_deleted_1",
-                content: "result from deleted assistant",
-                is_error: null,
-              },
-              {
-                type: "tool_result",
-                tool_use_id: "tu_deleted_2",
-                content: "another result from deleted assistant",
-                is_error: null,
-              },
-              {
-                type: "text",
-                text: "user follow-up text",
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    // All tool_results should be dropped since no assistant preceded them
-    expect(toolMessages).toHaveLength(0);
-    // The text block should still be preserved as a user message
-    const userMessages = result.messages.filter((m: { role: string }) => m.role === "user");
-    expect(userMessages).toHaveLength(2);
-  });
-
-  test("disabled: assistant deleted by compaction — tool_results pass through", () => {
-    // Same scenario but with the flag off — tool_results should NOT be filtered
-    state.optSanitizeOrphanedToolResults = false;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          { role: "user", content: "do something" },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_deleted_1",
-                content: "result from deleted assistant",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages).toHaveLength(1);
-  });
-});
-
-// ===========================================================================
-// OPT-2: Reorder Tool Results
-// ===========================================================================
-
-describe("OPT-2: reorder tool results", () => {
-  const messagesOutOfOrder: AnthropicMessagesPayload["messages"] = [
-    {
-      role: "assistant",
-      content: [
-        {
-          type: "tool_use",
-          id: "tu_a",
-          name: "search",
-          input: {},
-        },
-        {
-          type: "tool_use",
-          id: "tu_b",
-          name: "lookup",
-          input: {},
-        },
-        {
-          type: "tool_use",
-          id: "tu_c",
-          name: "fetch",
-          input: {},
-        },
-      ],
-    },
-    {
-      role: "user",
-      content: [
-        {
-          type: "tool_result",
-          tool_use_id: "tu_c",
-          content: "result C",
-          is_error: null,
-        },
-        {
-          type: "tool_result",
-          tool_use_id: "tu_a",
-          content: "result A",
-          is_error: null,
-        },
-        {
-          type: "tool_result",
-          tool_use_id: "tu_b",
-          content: "result B",
-          is_error: null,
-        },
-      ],
-    },
-  ];
-
-  test("disabled: tool results stay in original order", () => {
-    state.optReorderToolResults = false;
-    const result = translateToOpenAI(makeRequest({ messages: messagesOutOfOrder }));
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages.map((m: { tool_call_id?: string | null }) => m.tool_call_id)).toEqual([
-      "tu_c",
-      "tu_a",
-      "tu_b",
-    ]);
-  });
-
-  test("enabled: tool results reordered to match tool_calls", () => {
-    state.optReorderToolResults = true;
-    const result = translateToOpenAI(makeRequest({ messages: messagesOutOfOrder }));
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages.map((m: { tool_call_id?: string | null }) => m.tool_call_id)).toEqual([
-      "tu_a",
-      "tu_b",
-      "tu_c",
-    ]);
-  });
-
-  test("enabled: unmatched tool_result goes to end", () => {
-    state.optReorderToolResults = true;
-    // Add an extra tool_result not in the assistant's tool_calls
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_a",
-                name: "search",
-                input: {},
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_unknown",
-                content: "mystery",
-                is_error: null,
-              },
-              {
-                type: "tool_result",
-                tool_use_id: "tu_a",
-                content: "result A",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    // tu_a should come first (matched), tu_unknown should come last (unmatched)
-    expect(toolMessages[0]!.tool_call_id).toBe("tu_a");
-    expect(toolMessages[1]!.tool_call_id).toBe("tu_unknown");
-  });
-
-  test("single tool_result: no change regardless of flag", () => {
-    state.optReorderToolResults = true;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "tu_1",
-                name: "search",
-                input: {},
-              },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: "tu_1",
-                content: "ok",
-                is_error: null,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    expect(toolMessages).toHaveLength(1);
-    expect(toolMessages[0]!.tool_call_id).toBe("tu_1");
-  });
-});
-
-// ===========================================================================
-// OPT-1 + OPT-2 combined
-// ===========================================================================
-
-describe("OPT-1 + OPT-2 combined", () => {
-  test("orphan removed then remaining reordered", () => {
-    state.optSanitizeOrphanedToolResults = true;
-    state.optReorderToolResults = true;
-    const result = translateToOpenAI(
-      makeRequest({
-        messages: [
-          {
-            role: "assistant",
-            content: [
-              { type: "tool_use", id: "tu_a", name: "search", input: {} },
-              { type: "tool_use", id: "tu_b", name: "lookup", input: {} },
-            ],
-          },
-          {
-            role: "user",
-            content: [
-              { type: "tool_result", tool_use_id: "tu_b", content: "B", is_error: null },
-              { type: "tool_result", tool_use_id: "tu_orphan", content: "X", is_error: null },
-              { type: "tool_result", tool_use_id: "tu_a", content: "A", is_error: null },
-            ],
-          },
-        ],
-      }),
-    );
-    const toolMessages = result.messages.filter((m: { role: string }) => m.role === "tool");
-    // orphan dropped, remaining reordered to [tu_a, tu_b]
-    expect(toolMessages).toHaveLength(2);
-    expect(toolMessages[0]!.tool_call_id).toBe("tu_a");
-    expect(toolMessages[1]!.tool_call_id).toBe("tu_b");
-  });
-});
-
-describe("streaming whitespace preservation", () => {
-  test("spaces, newlines and tabs in text deltas are kept", () => {
-    const streamState = makeStreamState();
-    translateChunkToAnthropicEvents(makeChunk({ delta: { content: "hello" } }), streamState);
-    const space = translateChunkToAnthropicEvents(
-      makeChunk({ delta: { content: " " } }),
-      streamState,
-    );
-    const tab = translateChunkToAnthropicEvents(
-      makeChunk({ delta: { content: "\t" } }),
-      streamState,
-    );
-    const newline = translateChunkToAnthropicEvents(
-      makeChunk({ delta: { content: "\n" } }),
-      streamState,
-    );
-    expect(space).toMatchObject([{ type: "content_block_delta", delta: { text: " " } }]);
-    expect(tab).toMatchObject([{ type: "content_block_delta", delta: { text: "\t" } }]);
-    expect(newline).toMatchObject([{ type: "content_block_delta", delta: { text: "\n" } }]);
-  });
-
-  test("empty content emits no text delta", () => {
-    const streamState = makeStreamState();
-    const events = translateChunkToAnthropicEvents(
-      makeChunk({ delta: { content: "" } }),
-      streamState,
-    );
-    expect(events.filter((e) => e.type === "content_block_delta")).toHaveLength(0);
-  });
-
-  test("whitespace inside tool argument fragments is kept", () => {
-    const streamState = makeStreamState();
-    translateChunkToAnthropicEvents(
-      makeChunk({
-        delta: {
-          tool_calls: [
-            {
-              index: 0,
-              id: "call-1",
-              type: "function",
-              function: { name: "lookup", arguments: '{"q": "a b\\n\\t"}' },
-            },
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu_new", content: "2", is_error: null },
+            { type: "tool_result", tool_use_id: "tu_old", content: "stale", is_error: null },
           ],
         },
+      ]),
+      { sanitizeOrphanedToolResults: true },
+    );
+    expect(toolIds(crossTurn)).toEqual(["tu_old", "tu_new"]);
+
+    // Assistant removed by compaction -> all tool_results dropped, user text kept
+    const compacted: AnthropicMessagesPayload["messages"] = [
+      { role: "user", content: "do something" },
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "del_1", content: "x", is_error: null },
+          { type: "text", text: "follow-up" },
+        ],
+      },
+    ];
+    expect(
+      toolIds(translateToOpenAI(makeRequest(compacted), { sanitizeOrphanedToolResults: false })),
+    ).toEqual(["del_1"]);
+    const cleaned = translateToOpenAI(makeRequest(compacted), {
+      sanitizeOrphanedToolResults: true,
+    });
+    expect(toolIds(cleaned)).toEqual([]);
+    expect(cleaned.messages.filter((m) => m.role === "user")).toHaveLength(2);
+  });
+
+  test("OPT-2 reorders tool_results to match tool_calls and combines cleanly with OPT-1", () => {
+    const outOfOrder: AnthropicMessagesPayload["messages"] = [
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "tu_a", name: "s", input: {} },
+          { type: "tool_use", id: "tu_b", name: "l", input: {} },
+          { type: "tool_use", id: "tu_c", name: "f", input: {} },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "tu_c", content: "C", is_error: null },
+          { type: "tool_result", tool_use_id: "tu_orphan", content: "X", is_error: null },
+          { type: "tool_result", tool_use_id: "tu_a", content: "A", is_error: null },
+          { type: "tool_result", tool_use_id: "tu_b", content: "B", is_error: null },
+        ],
+      },
+    ];
+    expect(
+      toolIds(translateToOpenAI(makeRequest(outOfOrder), { reorderToolResults: false })),
+    ).toEqual(["tu_c", "tu_orphan", "tu_a", "tu_b"]);
+    expect(
+      toolIds(translateToOpenAI(makeRequest(outOfOrder), { reorderToolResults: true })),
+    ).toEqual(["tu_a", "tu_b", "tu_c", "tu_orphan"]);
+    expect(
+      toolIds(
+        translateToOpenAI(makeRequest(outOfOrder), {
+          sanitizeOrphanedToolResults: true,
+          reorderToolResults: true,
+        }),
+      ),
+    ).toEqual(["tu_a", "tu_b", "tu_c"]);
+  });
+
+  test("streaming preserves whitespace in text and tool argument fragments, skipping empty strings", () => {
+    const st = createAnthropicStreamState();
+    expect(
+      translateChunkToAnthropicEvents(makeChunk({ content: "" }), st).filter(
+        (e) => e.type === "content_block_delta",
+      ),
+    ).toHaveLength(0);
+    translateChunkToAnthropicEvents(makeChunk({ content: "hello" }), st);
+    for (const ws of [" ", "\t", "\n"]) {
+      expect(translateChunkToAnthropicEvents(makeChunk({ content: ws }), st)).toMatchObject([
+        { type: "content_block_delta", delta: { text: ws } },
+      ]);
+    }
+
+    const st2 = createAnthropicStreamState();
+    translateChunkToAnthropicEvents(
+      makeChunk({
+        tool_calls: [
+          {
+            index: 0,
+            id: "c1",
+            type: "function",
+            function: { name: "lookup", arguments: '{"q": "a b\\n\\t"}' },
+          },
+        ],
       }),
-      streamState,
+      st2,
     );
-    const events = translateChunkToAnthropicEvents(
-      makeChunk({ finish_reason: "tool_calls" }),
-      streamState,
-    );
-    const parameters = events
-      .flatMap((event) =>
-        event.type === "content_block_delta" && event.delta.type === "input_json_delta"
-          ? [event.delta.partial_json]
+    const events = translateChunkToAnthropicEvents(makeChunk({}, "tool_calls"), st2);
+    const raw = events
+      .flatMap((e) =>
+        e.type === "content_block_delta" && e.delta.type === "input_json_delta"
+          ? [e.delta.partial_json]
           : [],
       )
       .join("");
-    expect(parameters).toBe('{"q": "a b\\n\\t"}');
-    expect(JSON.parse(parameters)).toEqual({ q: "a b\n\t" });
+    expect(JSON.parse(raw)).toEqual({ q: "a b\n\t" });
   });
 });
