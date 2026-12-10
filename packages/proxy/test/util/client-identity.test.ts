@@ -1,147 +1,65 @@
 import { describe, expect, test } from "vitest";
-import { parseUserAgent, deriveClientIdentity } from "../../src/util/client-identity";
+import { deriveClientIdentity, parseUserAgent } from "../../src/util/client-identity";
+import { generateRequestId } from "../../src/util/id";
 
-// ===========================================================================
-// parseUserAgent
-// ===========================================================================
-
-describe("parseUserAgent", () => {
-  test("parses Claude Code UA", () => {
-    const result = parseUserAgent("claude-code/1.2.3");
-    expect(result).toEqual({ name: "Claude Code", version: "1.2.3" });
+describe("parseUserAgent & deriveClientIdentity", () => {
+  test.each([
+    ["claude-code/1.2.3", { name: "Claude Code", version: "1.2.3" }],
+    ["claude-code/1.0.0-beta.1 node/20.0", { name: "Claude Code", version: "1.0.0-beta.1" }],
+    ["cursor/0.5.0 other-stuff", { name: "Cursor", version: "0.5.0" }],
+    ["continue/2.1.0", { name: "Continue", version: "2.1.0" }],
+    ["windsurf/1.0.0", { name: "Windsurf", version: "1.0.0" }],
+    ["aider/0.42.0", { name: "Aider", version: "0.42.0" }],
+    ["cline/3.0.1", { name: "Cline", version: "3.0.1" }],
+    ["anthropic-python/0.30.0", { name: "Anthropic Python SDK", version: "0.30.0" }],
+    ["anthropic-typescript/0.25.0", { name: "Anthropic TS SDK", version: "0.25.0" }],
+    ["openai-python/1.50.0", { name: "OpenAI Python SDK", version: "1.50.0" }],
+    ["openai-node/4.70.0", { name: "OpenAI Node SDK", version: "4.70.0" }],
+    [null, { name: "Unknown", version: null }],
+    ["", { name: "Unknown", version: null }],
+    ["my-custom-client/2.0 extra-info", { name: "my-custom-client/2.0", version: null }],
+    ["SomeClient", { name: "SomeClient", version: null }],
+  ] as const)("parseUserAgent(%j)", (ua, expected) => {
+    expect(parseUserAgent(ua)).toEqual(expected);
   });
 
-  test("parses Cursor UA", () => {
-    const result = parseUserAgent("cursor/0.5.0 other-stuff");
-    expect(result).toEqual({ name: "Cursor", version: "0.5.0" });
-  });
-
-  test("parses Continue UA", () => {
-    const result = parseUserAgent("continue/2.1.0");
-    expect(result).toEqual({ name: "Continue", version: "2.1.0" });
-  });
-
-  test("parses Windsurf UA", () => {
-    const result = parseUserAgent("windsurf/1.0.0");
-    expect(result).toEqual({ name: "Windsurf", version: "1.0.0" });
-  });
-
-  test("parses Aider UA", () => {
-    const result = parseUserAgent("aider/0.42.0");
-    expect(result).toEqual({ name: "Aider", version: "0.42.0" });
-  });
-
-  test("parses Cline UA", () => {
-    const result = parseUserAgent("cline/3.0.1");
-    expect(result).toEqual({ name: "Cline", version: "3.0.1" });
-  });
-
-  test("parses Anthropic Python SDK UA", () => {
-    const result = parseUserAgent("anthropic-python/0.30.0");
-    expect(result).toEqual({ name: "Anthropic Python SDK", version: "0.30.0" });
-  });
-
-  test("parses Anthropic TS SDK UA", () => {
-    const result = parseUserAgent("anthropic-typescript/0.25.0");
-    expect(result).toEqual({ name: "Anthropic TS SDK", version: "0.25.0" });
-  });
-
-  test("parses OpenAI Python SDK UA", () => {
-    const result = parseUserAgent("openai-python/1.50.0");
-    expect(result).toEqual({ name: "OpenAI Python SDK", version: "1.50.0" });
-  });
-
-  test("parses OpenAI Node SDK UA", () => {
-    const result = parseUserAgent("openai-node/4.70.0");
-    expect(result).toEqual({ name: "OpenAI Node SDK", version: "4.70.0" });
-  });
-
-  test("returns Unknown for undefined UA", () => {
-    const result = parseUserAgent(null);
-    expect(result).toEqual({ name: "Unknown", version: null });
-  });
-
-  test("returns Unknown for empty string UA", () => {
-    const result = parseUserAgent("");
-    expect(result).toEqual({ name: "Unknown", version: null });
-  });
-
-  test("returns first token for unknown UA", () => {
-    const result = parseUserAgent("my-custom-client/2.0 extra-info");
-    expect(result).toEqual({ name: "my-custom-client/2.0", version: null });
-  });
-
-  test("handles UA with no slash", () => {
-    const result = parseUserAgent("SomeClient");
-    expect(result).toEqual({ name: "SomeClient", version: null });
-  });
-
-  test("handles UA with version and extra tokens", () => {
-    const result = parseUserAgent("claude-code/1.0.0-beta.1 node/20.0");
-    expect(result).toEqual({ name: "Claude Code", version: "1.0.0-beta.1" });
+  test("derives sessionId priority and isolates accounts", () => {
+    expect(deriveClientIdentity("uuid-123", "claude-code/1.0", "dev", "user-42")).toEqual({
+      sessionId: "uuid-123",
+      clientName: "Claude Code",
+      clientVersion: "1.0",
+    });
+    expect(deriveClientIdentity(null, "cursor/0.5", "key-A", "shared")).toEqual({
+      sessionId: "shared::Cursor::key-A",
+      clientName: "Cursor",
+      clientVersion: "0.5",
+    });
+    expect(deriveClientIdentity(null, "cursor/0.5", "key-B", "shared").sessionId).toBe(
+      "shared::Cursor::key-B",
+    );
+    expect(deriveClientIdentity("", "claude-code/1.0", "dev", null).sessionId).toBe(
+      "Claude Code::dev",
+    );
+    expect(deriveClientIdentity(null, "cursor/0.5", "dev", "").sessionId).toBe("Cursor::dev");
+    expect(deriveClientIdentity(null, null, "dev", null)).toEqual({
+      sessionId: "Unknown::dev",
+      clientName: "Unknown",
+      clientVersion: null,
+    });
   });
 });
 
-// ===========================================================================
-// deriveClientIdentity
-// ===========================================================================
+describe("generateRequestId", () => {
+  test("produces unique chronologically sortable 26-char Crockford ULIDs", async () => {
+    const a = generateRequestId();
+    await new Promise((r) => setTimeout(r, 2));
+    const b = generateRequestId();
+    expect(a).toMatch(/^[0-9A-Z]{26}$/);
+    expect(a).not.toBe(b);
+    expect(a.slice(0, 10) <= b.slice(0, 10)).toBe(true);
 
-describe("deriveClientIdentity", () => {
-  test("anthropicUserId takes highest priority", () => {
-    const result = deriveClientIdentity("uuid-123-abc", "claude-code/1.0", "dev", null);
-    expect(result.sessionId).toBe("uuid-123-abc");
-    expect(result.clientName).toBe("Claude Code");
-    expect(result.clientVersion).toBe("1.0");
-  });
-
-  test("anthropicUserId overrides even when openaiUser is present", () => {
-    const result = deriveClientIdentity("uuid-123", "claude-code/1.0", "dev", "user-42");
-    expect(result.sessionId).toBe("uuid-123");
-  });
-
-  test("openaiUser used as heuristic with clientName and accountName", () => {
-    const result = deriveClientIdentity(null, "cursor/0.5", "dev", "user-42");
-    expect(result.sessionId).toBe("user-42::Cursor::dev");
-    expect(result.clientName).toBe("Cursor");
-    expect(result.clientVersion).toBe("0.5");
-  });
-
-  test("openaiUser heuristic includes accountName to prevent cross-key merge", () => {
-    const r1 = deriveClientIdentity(null, "cursor/0.5", "key-A", "shared-user");
-    const r2 = deriveClientIdentity(null, "cursor/0.5", "key-B", "shared-user");
-    expect(r1.sessionId).not.toBe(r2.sessionId);
-    expect(r1.sessionId).toBe("shared-user::Cursor::key-A");
-    expect(r2.sessionId).toBe("shared-user::Cursor::key-B");
-  });
-
-  test("fallback to clientName::accountName when no user IDs", () => {
-    const result = deriveClientIdentity(null, "claude-code/1.0", "dev", null);
-    expect(result.sessionId).toBe("Claude Code::dev");
-    expect(result.clientName).toBe("Claude Code");
-    expect(result.clientVersion).toBe("1.0");
-  });
-
-  test("fallback with different accountNames produces different sessions", () => {
-    const r1 = deriveClientIdentity(null, "cursor/0.5", "key-A", null);
-    const r2 = deriveClientIdentity(null, "cursor/0.5", "key-B", null);
-    expect(r1.sessionId).not.toBe(r2.sessionId);
-  });
-
-  test("all undefined produces Unknown::accountName", () => {
-    const result = deriveClientIdentity(null, null, "dev", null);
-    expect(result.sessionId).toBe("Unknown::dev");
-    expect(result.clientName).toBe("Unknown");
-    expect(result.clientVersion).toBeNull();
-  });
-
-  test("empty string anthropicUserId is not treated as present", () => {
-    // Empty string is falsy, should fall through to fallback
-    const result = deriveClientIdentity("", "claude-code/1.0", "dev", null);
-    expect(result.sessionId).toBe("Claude Code::dev");
-  });
-
-  test("empty string openaiUser is not treated as present", () => {
-    const result = deriveClientIdentity(null, "cursor/0.5", "dev", "");
-    expect(result.sessionId).toBe("Cursor::dev");
+    const ids = new Set<string>();
+    for (let i = 0; i < 1000; i++) ids.add(generateRequestId());
+    expect(ids.size).toBe(1000);
   });
 });

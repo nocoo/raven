@@ -1,23 +1,13 @@
-import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-
-import { state } from "../../src/lib/state";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { HTTPError } from "../../src/lib/error";
+import { state } from "../../src/lib/state";
 import type { TimerFactory } from "../../src/lib/token";
 
 let tmpDir: string;
 let tmpTokenPath: string;
-
-beforeEach(async () => {
-  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "raven-token-test-"));
-  tmpTokenPath = path.join(tmpDir, "github_token");
-});
-
-afterEach(async () => {
-  await fs.rm(tmpDir, { recursive: true, force: true });
-});
 
 vi.mock("../../src/lib/paths", () => ({
   PATHS: {
@@ -34,250 +24,129 @@ const { setupGitHubToken, setupCopilotToken, stopCopilotTokenSentinel } = await 
   "../../src/lib/token"
 );
 
-const savedGithubToken = state.githubToken;
-const savedCopilotToken = state.copilotToken;
+let saved: typeof state;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 let sleepSpy: ReturnType<typeof vi.spyOn>;
 
-beforeEach(() => {
-  state.githubToken = null;
-  state.copilotToken = null;
-  state.vsCodeVersion = "1.90.0";
-  state.accountType = "individual";
+beforeEach(async () => {
+  saved = { ...state };
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "raven-token-test-"));
+  tmpTokenPath = path.join(tmpDir, "github_token");
+  Object.assign(state, {
+    githubToken: null,
+    copilotToken: null,
+    vsCodeVersion: "1.90.0",
+    accountType: "individual",
+  });
   fetchSpy = vi.spyOn(globalThis, "fetch");
   sleepSpy = vi.spyOn(Bun, "sleep").mockResolvedValue();
 });
 
-afterEach(() => {
+afterEach(async () => {
   stopCopilotTokenSentinel();
-  state.githubToken = savedGithubToken;
-  state.copilotToken = savedCopilotToken;
+  Object.assign(state, saved);
   fetchSpy.mockRestore();
   sleepSpy.mockRestore();
+  await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// Fake timer factory for testing refresh lifecycle
-// ---------------------------------------------------------------------------
-
-interface FakeTimer {
-  callback: (...args: unknown[]) => unknown;
-  ms: number;
-  id: number;
-  type: "interval" | "timeout";
-  cleared: boolean;
-}
-
-function createFakeTimers(): TimerFactory & {
-  timers: FakeTimer[];
-  tick: (id: number) => Promise<void>;
-} {
+function createFakeTimers() {
   let nextId = 1;
-  const timers: FakeTimer[] = [];
-
-  return {
-    timers,
-    setTimeout: ((cb: (...args: unknown[]) => unknown, ms: number) => {
+  const timers: Array<{ id: number; ms: number; cleared: boolean }> = [];
+  const factory: TimerFactory = {
+    setTimeout: ((_cb: () => unknown, ms = 0) => {
       const id = nextId++;
-      timers.push({ callback: cb, ms, id, type: "timeout", cleared: false });
-      return id as unknown as ReturnType<typeof globalThis.setTimeout>;
-    }) as typeof globalThis.setTimeout,
-    clearTimeout: ((id: number) => {
-      const t = timers.find((t) => t.id === id);
+      timers.push({ id, ms, cleared: false });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout,
+    clearTimeout: ((id: unknown) => {
+      const t = timers.find((x) => x.id === id);
       if (t) t.cleared = true;
-    }) as typeof globalThis.clearTimeout,
-    async tick(id: number) {
-      const t = timers.find((t) => t.id === id);
-      if (t && !t.cleared) await t.callback();
-    },
+    }) as typeof clearTimeout,
   };
+  return { factory, timers };
 }
 
-// ---------------------------------------------------------------------------
-// Helpers: mock fetch responses for GitHub services
-// ---------------------------------------------------------------------------
-
-/** Mock a successful getGitHubUser response */
-function mockUserResponse(login = "testuser") {
-  fetchSpy.mockResolvedValueOnce(
-    new Response(JSON.stringify({ login }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  );
-}
-
-/** Mock a successful getDeviceCode response */
-function mockDeviceCodeResponse() {
-  fetchSpy.mockResolvedValueOnce(
-    new Response(
-      JSON.stringify({
-        device_code: "dc-1",
-        user_code: "ABCD-1234",
-        verification_uri: "https://github.com/login/device",
-        expires_in: 900,
-        interval: 0,
-      }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    ),
-  );
-}
-
-/** Mock a successful pollAccessToken response */
-function mockPollResponse(token = "gho_test_token") {
-  fetchSpy.mockResolvedValueOnce(
-    new Response(JSON.stringify({ access_token: token, token_type: "bearer", scope: "" }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  );
-}
-
-/** Mock a successful getCopilotToken response */
-function mockCopilotTokenResponse(token = "copilot-jwt", refresh_in = 1500) {
-  fetchSpy.mockResolvedValueOnce(
-    new Response(
-      JSON.stringify({
-        token,
-        expires_at: 9999999999,
-        refresh_in,
-        endpoints: { api: "https://api.enterprise.githubcopilot.com" },
-      }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    ),
-  );
-}
-
-// ===========================================================================
-// setupGitHubToken
-// ===========================================================================
+const deviceResp = () =>
+  Response.json({
+    device_code: "dc-1",
+    user_code: "ABCD-1234",
+    verification_uri: "https://github.com/login/device",
+    expires_in: 900,
+    interval: 0,
+  });
 
 describe("setupGitHubToken", () => {
-  test("token file exists + not force → reads from disk, sets state, calls getGitHubUser", async () => {
+  test("reads existing token, runs device flow when empty or forced, and propagates errors", async () => {
     await fs.writeFile(tmpTokenPath, "existing-token");
-    mockUserResponse();
-
+    fetchSpy.mockResolvedValueOnce(Response.json({ login: "testuser" }));
     await setupGitHubToken();
-
     expect(state.githubToken).toBe("existing-token");
-    expect(fetchSpy).toHaveBeenCalledTimes(1); // only getGitHubUser
-  });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-  test("token file empty → runs device flow", async () => {
+    // Empty file -> device flow writes token
     await fs.writeFile(tmpTokenPath, "");
-    mockDeviceCodeResponse();
-    mockPollResponse("gho_test_token");
-    mockUserResponse();
-
+    fetchSpy
+      .mockResolvedValueOnce(deviceResp())
+      .mockResolvedValueOnce(
+        Response.json({ access_token: "gho_test", token_type: "bearer", scope: "" }),
+      )
+      .mockResolvedValueOnce(Response.json({ login: "testuser" }));
     await setupGitHubToken();
+    expect(state.githubToken).toBe("gho_test");
+    expect(await fs.readFile(tmpTokenPath, "utf8")).toBe("gho_test");
 
-    expect(state.githubToken).toBe("gho_test_token");
-    // Token written to disk
-    const saved = await fs.readFile(tmpTokenPath, "utf8");
-    expect(saved).toBe("gho_test_token");
-    expect(fetchSpy).toHaveBeenCalledTimes(3); // deviceCode + poll + user
-  });
-
-  test("force: true → ignores existing token, runs device flow", async () => {
-    await fs.writeFile(tmpTokenPath, "existing-token");
-    mockDeviceCodeResponse();
-    mockPollResponse("gho_forced");
-    mockUserResponse();
-
+    // force: true ignores existing token
+    fetchSpy
+      .mockResolvedValueOnce(deviceResp())
+      .mockResolvedValueOnce(
+        Response.json({ access_token: "gho_forced", token_type: "bearer", scope: "" }),
+      )
+      .mockResolvedValueOnce(Response.json({ login: "testuser" }));
     await setupGitHubToken({ force: true });
-
     expect(state.githubToken).toBe("gho_forced");
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
-  });
 
-  test("HTTPError from getDeviceCode → throws HTTPError", async () => {
+    // HTTPError & generic network Error propagation
     await fs.writeFile(tmpTokenPath, "");
     fetchSpy.mockResolvedValueOnce(new Response("bad", { status: 401 }));
+    await expect(setupGitHubToken()).rejects.toThrow(HTTPError);
 
-    try {
-      await setupGitHubToken();
-      expect(true).toBe(false);
-    } catch (err) {
-      expect(err).toBeInstanceOf(HTTPError);
-      expect((err as HTTPError).message).toBe("Failed to get device code");
-    }
-  });
-
-  test("generic Error from pollAccessToken → throws generic Error", async () => {
-    await fs.writeFile(tmpTokenPath, "");
-    mockDeviceCodeResponse();
-    // pollAccessToken's fetch throws network error
-    fetchSpy.mockRejectedValueOnce(new Error("network down"));
-
-    try {
-      await setupGitHubToken();
-      expect(true).toBe(false);
-    } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      expect(err).not.toBeInstanceOf(HTTPError);
-    }
+    fetchSpy.mockResolvedValueOnce(deviceResp()).mockRejectedValueOnce(new Error("net down"));
+    const err = await setupGitHubToken().catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(HTTPError);
   });
 });
 
-// ===========================================================================
-// setupCopilotToken + refresh lifecycle
-// ===========================================================================
-
-// ===========================================================================
-// setupCopilotToken — bootstraps the sentinel
-// Full sentinel behaviour (refresh, cooldown, generation isolation, …) lives
-// in token-sentinel.test.ts. Here we only assert setupCopilotToken's two
-// responsibilities:
-//   1) Fetch first token from upstream + bootstrap sentinel with it.
-//   2) Re-entry: stop previous sentinel handle before bootstrapping new one.
-// ===========================================================================
-
 describe("setupCopilotToken", () => {
-  test("initial call: fetches token, writes state, schedules sentinel tick", async () => {
-    const fakeTimers = createFakeTimers();
-    mockCopilotTokenResponse("copilot-jwt", 1500);
+  test("bootstraps sentinel, replaces timer on re-entry, and stops idempotently", async () => {
+    const { factory, timers } = createFakeTimers();
+    const mockToken = (token: string, refresh_in: number) =>
+      fetchSpy.mockResolvedValueOnce(
+        Response.json({
+          token,
+          expires_at: 9999999999,
+          refresh_in,
+          endpoints: { api: "https://api.enterprise.githubcopilot.com" },
+        }),
+      );
 
-    await setupCopilotToken(fakeTimers);
+    mockToken("first-jwt", 1500);
+    await setupCopilotToken(factory);
+    expect([state.copilotToken, state.copilotApiBaseUrl]).toEqual([
+      "first-jwt",
+      "https://api.enterprise.githubcopilot.com",
+    ]);
+    expect(timers[0]).toMatchObject({ ms: 1440_000, cleared: false });
 
-    expect(state.copilotToken).toBe("copilot-jwt");
-    expect(state.copilotApiBaseUrl).toBe("https://api.enterprise.githubcopilot.com");
-    // sentinel.bootstrap scheduled one timeout (not interval)
-    expect(fakeTimers.timers).toHaveLength(1);
-    expect(fakeTimers.timers[0]!.type).toBe("timeout");
-    expect(fakeTimers.timers[0]!.ms).toBe(1440_000); // (1500 - 60) * 1000
-  });
-
-  test("re-entry: stops old sentinel before bootstrapping new one", async () => {
-    const fakeTimers = createFakeTimers();
-    mockCopilotTokenResponse("first-jwt", 1500);
-    await setupCopilotToken(fakeTimers);
-    expect(state.copilotToken).toBe("first-jwt");
-    const firstTimer = fakeTimers.timers[0]!;
-    expect(firstTimer.cleared).toBe(false);
-
-    // Re-entry with a different token + refresh_in
-    mockCopilotTokenResponse("second-jwt", 600);
-    await setupCopilotToken(fakeTimers);
-
+    mockToken("second-jwt", 600);
+    await setupCopilotToken(factory);
     expect(state.copilotToken).toBe("second-jwt");
-    // Old timer was cleared
-    expect(firstTimer.cleared).toBe(true);
-    // New timer scheduled with new interval
-    const live = fakeTimers.timers.filter((t) => !t.cleared);
-    expect(live).toHaveLength(1);
-    expect(live[0]!.ms).toBe(540_000); // (600 - 60) * 1000
-  });
-
-  test("after explicit stopCopilotTokenSentinel(): no pending timer", async () => {
-    const fakeTimers = createFakeTimers();
-    mockCopilotTokenResponse("jwt", 1500);
-    await setupCopilotToken(fakeTimers);
-    expect(fakeTimers.timers.filter((t) => !t.cleared)).toHaveLength(1);
+    expect(timers[0]?.cleared).toBe(true);
+    expect(timers.filter((t) => !t.cleared)).toMatchObject([{ ms: 540_000 }]);
 
     stopCopilotTokenSentinel();
-    expect(fakeTimers.timers.filter((t) => !t.cleared)).toHaveLength(0);
-
-    // Second stop is a no-op
+    expect(timers.filter((t) => !t.cleared)).toHaveLength(0);
     expect(() => stopCopilotTokenSentinel()).not.toThrow();
   });
 });

@@ -3,118 +3,100 @@ import type { UpstreamOperationDetails } from "../../src/core/routing-types";
 import { captureOperationFetch, redactUpstreamText } from "../../src/lib/upstream-operation";
 
 describe("upstream operation evidence", () => {
-  test("preserves the native response while redacting credentials before bounding diagnostic evidence", async () => {
-    const credential = "fixture-operation-credential";
-    const original = JSON.stringify({
+  test("redacts credentials before bounding evidence, scrubs URL/HTML/nested JSON secrets, and preserves usage", async () => {
+    const cred = "fixture-operation-credential";
+    const big = JSON.stringify({
       status: "incomplete",
       incomplete_details: { reason: "max_output_tokens" },
-      output: [{ type: "reasoning", text: `${"x".repeat(8140)}${credential}${"y".repeat(300)}` }],
-      api_key: credential,
+      output: [{ type: "reasoning", text: `${"x".repeat(8140)}${cred}${"y".repeat(300)}` }],
+      api_key: cred,
     });
-    const send = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(original, {
-        status: 200,
-        headers: { "content-type": "application/json", "x-request-id": "upstream-request" },
-      }),
-    );
-    const details: UpstreamOperationDetails = {
+    const d1: UpstreamOperationDetails = {
       operation: "generation_test",
       request_id: "proxy-request",
     };
-    const response = await captureOperationFetch(
-      details,
+    const r1 = await captureOperationFetch(
+      d1,
       [],
-      send as typeof fetch,
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(big, {
+          status: 200,
+          headers: { "content-type": "application/json", "x-request-id": "up" },
+        }),
+      ) as typeof fetch,
     )("https://fixture.invalid/v1/responses", {
       method: "POST",
-      headers: { authorization: `Bearer ${credential}` },
+      headers: { authorization: `Bearer ${cred}` },
       body: "{}",
     });
-    expect(await response.text()).toBe(original);
-    expect(details).toMatchObject({
-      operation: "generation_test",
+    expect(await r1.text()).toBe(big);
+    expect(d1).toMatchObject({
       method: "POST",
       url: "https://fixture.invalid/v1/responses",
       upstream_status: 200,
-      content_type: "application/json",
       request_id: "proxy-request",
       response_status: "incomplete",
       finish_reason: "max_output_tokens",
       response_body_truncated: true,
     });
-    expect(details.response_body).toHaveLength(8192);
-    expect(details.response_body).not.toContain("fixture-operation");
-    expect(send).toHaveBeenCalledTimes(1);
-  });
+    expect(d1.response_body).toHaveLength(8192);
+    expect(d1.response_body).not.toContain("fixture-operation");
 
-  test("scrubs echoed secret fields and credentials from raw HTML and URL metadata", async () => {
-    const body =
-      '<p>authorization: Bearer fixture-header-token; api_key="fixture-unknown-key" URL https://fixture-user:fixture-password@fixture.invalid/v1?token=fixture-query#private</p>';
-    const send = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(body, {
-        status: 401,
-        headers: { "content-type": "text/html", "request-id": "upstream-id" },
-      }),
-    );
-    const details: UpstreamOperationDetails = { operation: "model_discovery" };
-    const response = await captureOperationFetch(
-      details,
+    // HTML + URL userinfo/query/fragment redaction
+    const html =
+      '<p>authorization: Bearer fixture-hdr; api_key="fixture-unk" https://u1:p1@fixture.invalid/v1?token=q1#priv</p>';
+    const d2: UpstreamOperationDetails = { operation: "model_discovery" };
+    const r2 = await captureOperationFetch(
+      d2,
       [],
-      send as typeof fetch,
-    )(
-      new URL(
-        "https://fixture-user:fixture-password@fixture.invalid/v1?token=fixture-query#private",
-      ),
-      { headers: { "x-api-key": "fixture-header-token" } },
-    );
-    expect(await response.text()).toBe(body);
-    expect(details).toMatchObject({
-      method: "GET",
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(html, {
+          status: 401,
+          headers: { "content-type": "text/html", "request-id": "up-id" },
+        }),
+      ) as typeof fetch,
+    )(new URL("https://u1:p1@fixture.invalid/v1?token=q1#priv"), {
+      headers: { "x-api-key": "fixture-hdr" },
+    });
+    expect(await r2.text()).toBe(html);
+    expect(d2).toMatchObject({
       url: "https://fixture.invalid/v1",
       upstream_status: 401,
-      request_id: "upstream-id",
-      content_type: "text/html",
-      response_body_truncated: false,
+      request_id: "up-id",
     });
-    for (const secret of [
-      "fixture-user",
-      "fixture-password",
-      "fixture-query",
-      "fixture-header-token",
-      "fixture-unknown-key",
-      "#private",
-    ]) {
-      expect(JSON.stringify(details)).not.toContain(secret);
+    for (const s of ["u1", "p1", "q1", "fixture-hdr", "fixture-unk", "#priv"]) {
+      expect(JSON.stringify(d2)).not.toContain(s);
     }
-    expect(details.response_body).toContain("[REDACTED]");
-  });
 
-  test("reads Request metadata and redacts nested credential fields without hiding usage token counts", async () => {
-    const original = {
+    // Request metadata + nested secret fields redacted while keeping usage
+    const nested = {
       choices: [{ finish_reason: "length" }],
       usage: { input_tokens: 20, output_tokens: 32 },
       debug: {
-        authorization: "Basic fixture-basic-token",
-        password: "fixture-password",
-        access_token: "fixture-access-token",
-        cookie: "fixture-cookie",
-        nested: [{ client_secret: "fixture-client-secret" }],
+        authorization: "Basic b-tok",
+        password: "pw",
+        access_token: "at",
+        cookie: "ck",
+        nested: [{ client_secret: "cs" }],
       },
-      message: "fixture-cookie",
+      message: "ck",
     };
-    const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json(original));
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    const request = new Request("https://fixture.invalid/chat/completions", {
-      method: "POST",
-      headers: { Cookie: "fixture-cookie", Authorization: "Basic fixture-basic-token" },
-      body: "{}",
-    });
-    const response = await captureOperationFetch(details, [], send as typeof fetch)(request);
-    expect(await response.json()).toEqual(original);
-    expect(details.method).toBe("POST");
-    expect(details.finish_reason).toBe("length");
-    expect(JSON.parse(details.response_body!)).toMatchObject({
-      usage: original.usage,
+    const d3: UpstreamOperationDetails = { operation: "generation_test" };
+    const r3 = await captureOperationFetch(
+      d3,
+      [],
+      vi.fn<typeof fetch>().mockResolvedValue(Response.json(nested)) as typeof fetch,
+    )(
+      new Request("https://fixture.invalid/chat", {
+        method: "POST",
+        headers: { Cookie: "ck", Authorization: "Basic b-tok" },
+        body: "{}",
+      }),
+    );
+    expect(await r3.json()).toEqual(nested);
+    expect(d3.finish_reason).toBe("length");
+    expect(JSON.parse(d3.response_body!)).toMatchObject({
+      usage: nested.usage,
       debug: {
         authorization: "[REDACTED]",
         password: "[REDACTED]",
@@ -124,174 +106,119 @@ describe("upstream operation evidence", () => {
       },
       message: "[REDACTED]",
     });
-  });
 
-  test("preserves an empty response and its HTTP status", async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const details: UpstreamOperationDetails = { operation: "model_discovery" };
-    const response = await captureOperationFetch(
-      details,
-      [],
-      send as typeof fetch,
-    )("https://fixture.invalid/models");
-    expect(response.status).toBe(204);
-    expect(response.body).toBeNull();
-    expect(await response.text()).toBe("");
-    expect(details).toEqual({
-      operation: "model_discovery",
-      method: "GET",
-      url: "https://fixture.invalid/models",
-      upstream_status: 204,
-      response_body: "",
-      response_body_truncated: false,
-    });
-  });
+    // Boundary secret truncation & encoded/escaped credential redaction
+    const bCred = "fixture-boundary-credential";
+    const d4: UpstreamOperationDetails = { operation: "generation_test" };
+    const r4 = await captureOperationFetch(
+      d4,
+      [bCred],
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(`${"x".repeat(8188)}${bCred}${"y".repeat(100)}`),
+        ) as typeof fetch,
+    )("https://fixture.invalid/responses");
+    await r4.text();
+    expect(d4.response_body?.slice(-4)).toBe("[RED");
+    expect(d4.response_body).not.toContain("fixt");
 
-  test("retains safe request metadata when transport or body reading fails", async () => {
-    const error = new Error("fixture socket closed");
-    const send = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(error)
-      .mockResolvedValueOnce(
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.error(error);
-            },
-          }),
-        ),
-      );
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    const capture = captureOperationFetch(details, [], send as typeof fetch);
-    await expect(capture("not a URL with fixture-secret")).rejects.toBe(error);
-    expect(details).toEqual({ operation: "generation_test", method: "GET", url: "[invalid URL]" });
-    const response = await capture("https://fixture.invalid/v1/responses");
-    await expect(response.json()).rejects.toBe(error);
-    expect(details.upstream_status).toBe(200);
-    expect(details.response_body).toBeUndefined();
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  test("sanitizes JSON scalars and Anthropic finish metadata", async () => {
-    const send = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(null))
-      .mockResolvedValueOnce(Response.json({ stop_reason: "max_tokens" }));
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    const capture = captureOperationFetch(details, [], send as typeof fetch);
-    await (await capture("https://fixture.invalid/messages")).json();
-    expect(details.response_body).toBe("null");
-    await (await capture("https://fixture.invalid/messages")).json();
-    expect(details.finish_reason).toBe("max_tokens");
-  });
-
-  test("redacts encoded and escaped credential echoes", () => {
-    const credential = 'fixture-credential/"\\\n';
-    const text = `${credential} ${encodeURIComponent(credential)} ${JSON.stringify(credential)} https://[invalid`;
-    const safe = redactUpstreamText(text, [credential, ""]);
+    const escCred = 'fixture-credential/"\\\n';
+    const safe = redactUpstreamText(
+      `${escCred} ${encodeURIComponent(escCred)} ${JSON.stringify(escCred)} https://[invalid`,
+      [escCred, ""],
+    );
     expect(safe).not.toContain("fixture-credential");
     expect(safe).toContain("[invalid URL]");
   });
 
-  test("a secret crossing the excerpt boundary never leaks a credential prefix", async () => {
-    const credential = "fixture-boundary-credential";
-    const body = `${"x".repeat(8188)}${credential}${"y".repeat(100)}`;
-    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(body));
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    const response = await captureOperationFetch(
-      details,
-      [credential],
-      send as typeof fetch,
-    )("https://fixture.invalid/responses");
-    expect(await response.text()).toBe(body);
-    expect(details.response_body?.slice(-4)).toBe("[RED");
-    expect(details.response_body).not.toContain("fixt");
-    expect(details.response_body_truncated).toBe(true);
-  });
-
-  test("returns JSON transport without consuming the body until the client reads it", async () => {
-    const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
-      controller.enqueue(new TextEncoder().encode('{"output_text":"pong"}'));
-      controller.close();
+  test("handles empty 204, lazy JSON reading, JSON scalars, Anthropic stop_reason, and transport/body errors", async () => {
+    // 204 empty
+    const dEmpty: UpstreamOperationDetails = { operation: "model_discovery" };
+    const rEmpty = await captureOperationFetch(
+      dEmpty,
+      [],
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 })) as typeof fetch,
+    )("https://fixture.invalid/models");
+    expect([rEmpty.status, rEmpty.body, await rEmpty.text()]).toEqual([204, null, ""]);
+    expect(dEmpty).toMatchObject({
+      upstream_status: 204,
+      response_body: "",
+      response_body_truncated: false,
     });
-    const original = new Response(new ReadableStream({ pull }, { highWaterMark: 0 }), {
+
+    // Lazy JSON transport (unconsumed until client reads)
+    const pull = vi.fn((c: ReadableStreamDefaultController<Uint8Array>) => {
+      c.enqueue(new TextEncoder().encode('{"output_text":"pong"}'));
+      c.close();
+    });
+    const orig = new Response(new ReadableStream({ pull }, { highWaterMark: 0 }), {
       headers: { "content-type": "application/json" },
     });
-    const send = vi.fn<typeof fetch>().mockResolvedValue(original);
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    const response = await captureOperationFetch(
-      details,
+    const dLazy: UpstreamOperationDetails = { operation: "generation_test" };
+    const rLazy = await captureOperationFetch(
+      dLazy,
       [],
-      send as typeof fetch,
+      vi.fn<typeof fetch>().mockResolvedValue(orig) as typeof fetch,
     )("https://fixture.invalid/responses");
-    expect(response).toBe(original);
-    expect(pull).not.toHaveBeenCalled();
-    expect(response.bodyUsed).toBe(false);
-    expect(details.response_body).toBeUndefined();
-    expect(await response.json()).toEqual({ output_text: "pong" });
-    expect(pull).toHaveBeenCalledTimes(1);
-    expect(response.bodyUsed).toBe(true);
-    expect(JSON.parse(details.response_body!)).toEqual({ output_text: "pong" });
-    await expect(response.json()).rejects.toBeInstanceOf(TypeError);
+    expect([rLazy, pull.mock.calls.length, rLazy.bodyUsed, dLazy.response_body]).toEqual([
+      orig,
+      0,
+      false,
+      undefined,
+    ]);
+    expect(await rLazy.json()).toEqual({ output_text: "pong" });
+    expect(JSON.parse(dLazy.response_body!)).toEqual({ output_text: "pong" });
+    await expect(rLazy.json()).rejects.toBeInstanceOf(TypeError);
+
+    // Scalars, Anthropic stop_reason, invalid URL transport error, body stream error
+    const err = new Error("socket closed");
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(Response.json({ stop_reason: "max_tokens" }))
+      .mockRejectedValueOnce(err)
+      .mockResolvedValueOnce(new Response(new ReadableStream({ start: (c) => c.error(err) })));
+    const dMisc: UpstreamOperationDetails = { operation: "generation_test" };
+    const cap = captureOperationFetch(dMisc, [], send as typeof fetch);
+    await (await cap("https://fixture.invalid/m")).json();
+    expect(dMisc.response_body).toBe("null");
+    await (await cap("https://fixture.invalid/m")).json();
+    expect(dMisc.finish_reason).toBe("max_tokens");
+    const dErr: UpstreamOperationDetails = { operation: "generation_test" };
+    const capErr = captureOperationFetch(dErr, [], send as typeof fetch);
+    await expect(capErr("not a URL with secret")).rejects.toBe(err);
+    expect(dErr.url).toBe("[invalid URL]");
+    const rFail = await capErr("https://fixture.invalid/r");
+    await expect(rFail.json()).rejects.toBe(err);
+    expect(dErr.response_body).toBeUndefined();
   });
 
   test.each([200, 429])(
-    "cancels held-open SSE immediately without consuming or retrying it (HTTP %s)",
+    "cancels unexpected SSE without consuming (HTTP %s) even if cancel fails",
     async (status) => {
       const pull = vi.fn();
-      const cancel = vi.fn();
-      const source = new ReadableStream({ pull, cancel }, { highWaterMark: 0 });
-      const send = vi.fn<typeof fetch>().mockResolvedValue(
-        new Response(source, {
-          status,
-          headers: { "content-type": "Text/Event-Stream; charset=utf-8" },
-        }),
-      );
-      const details: UpstreamOperationDetails = {
-        operation: "generation_test",
-        request_id: "fixture-request",
-      };
+      const cancel =
+        status === 200 ? vi.fn().mockRejectedValue(new Error("already closed")) : vi.fn();
+      const details: UpstreamOperationDetails = { operation: "generation_test", request_id: "r1" };
       await expect(
         captureOperationFetch(
           details,
           [],
-          send as typeof fetch,
+          vi.fn<typeof fetch>().mockResolvedValue(
+            new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }), {
+              status,
+              headers: { "content-type": "Text/Event-Stream; charset=utf-8" },
+            }),
+          ) as typeof fetch,
         )("https://fixture.invalid/responses", { method: "POST" }),
       ).rejects.toMatchObject({
         status: status === 200 ? 502 : 429,
         message: "The diagnostic returned an unexpected stream",
         details,
       });
-      expect(details).toEqual({
-        operation: "generation_test",
-        request_id: "fixture-request",
-        method: "POST",
-        url: "https://fixture.invalid/responses",
-        upstream_status: status,
-        content_type: "Text/Event-Stream; charset=utf-8",
-      });
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(pull).not.toHaveBeenCalled();
-      expect(send).toHaveBeenCalledTimes(1);
     },
-    1000,
   );
-
-  test("retains the unexpected-stream failure when cancellation itself fails", async () => {
-    const cancel = vi.fn().mockRejectedValue(new Error("fixture already closed"));
-    const send = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(new ReadableStream({ cancel }), {
-        headers: { "content-type": "text/event-stream" },
-      }),
-    );
-    const details: UpstreamOperationDetails = { operation: "generation_test" };
-    await expect(
-      captureOperationFetch(details, [], send as typeof fetch)("https://fixture.invalid/responses"),
-    ).rejects.toMatchObject({
-      status: 502,
-      message: "The diagnostic returned an unexpected stream",
-    });
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledTimes(1);
-  });
 });

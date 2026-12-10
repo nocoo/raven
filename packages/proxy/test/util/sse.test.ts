@@ -1,266 +1,190 @@
-import { describe, expect, test } from "vitest";
-import { events, type ServerSentEvent } from "../../src/util/sse.ts";
+import { describe, expect, test, vi } from "vitest";
+import { events } from "../../src/util/sse";
 
-function streamFrom(chunks: string[]): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-      controller.close();
-    },
-  });
-}
+const enc = new TextEncoder();
+const responseFromBytes = (chunks: Uint8Array[]) =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const chunk of chunks) c.enqueue(chunk);
+        c.close();
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+const parseStrings = (chunks: string[]) =>
+  Array.fromAsync(events(responseFromBytes(chunks.map((c) => enc.encode(c)))));
 
-function responseFrom(chunks: string[]): Response {
-  return new Response(streamFrom(chunks), {
-    headers: { "content-type": "text/event-stream" },
-  });
-}
-
-describe("SSE Parser", () => {
-  describe("events", () => {
-    test("yields data-only events", async () => {
-      const res = responseFrom(['data: {"id":1}\n\n', 'data: {"id":2}\n\n']);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([
-        { data: '{"id":1}', event: null, id: null, retry: null },
-        { data: '{"id":2}', event: null, id: null, retry: null },
-      ]);
-    });
-
-    test("yields events with event type", async () => {
-      const res = responseFrom([
-        'event: message_start\ndata: {"type":"message_start"}\n\n',
-        'event: content_block_delta\ndata: {"delta":"hi"}\n\n',
-      ]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([
-        { data: '{"type":"message_start"}', event: "message_start", id: null, retry: null },
-        { data: '{"delta":"hi"}', event: "content_block_delta", id: null, retry: null },
-      ]);
-    });
-
-    test("yields events with id field", async () => {
-      const res = responseFrom(["id: 42\ndata: hello\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "hello", event: null, id: "42", retry: null }]);
-    });
-
-    test("yields events with retry field", async () => {
-      const res = responseFrom(["retry: 5000\ndata: reconnect\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "reconnect", event: null, id: null, retry: 5000 }]);
-    });
-
-    test("ignores invalid retry values", async () => {
-      const res = responseFrom(["retry: abc\ndata: ok\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "ok", event: null, id: null, retry: null }]);
-    });
-
-    test("concatenates multiple data lines with newlines", async () => {
-      const res = responseFrom(["data: line1\ndata: line2\ndata: line3\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "line1\nline2\nline3", event: null, id: null, retry: null }]);
-    });
-
-    test("skips comment lines", async () => {
-      const res = responseFrom([": this is a comment\ndata: real data\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "real data", event: null, id: null, retry: null }]);
-    });
-
-    test("skips empty events (blank line with no preceding fields)", async () => {
-      const res = responseFrom(["\n\ndata: after blanks\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "after blanks", event: null, id: null, retry: null }]);
-    });
-
-    test("handles chunks split across boundaries", async () => {
-      const full = 'event: delta\ndata: {"id":1}\n\nevent: delta\ndata: {"id":2}\n\n';
-      const res = responseFrom([
-        full.slice(0, 10), // "event: del"
-        full.slice(10, 30), // "ta\ndata: {\"id\":1}\n"
-        full.slice(30), // rest
-      ]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([
-        { data: '{"id":1}', event: "delta", id: null, retry: null },
-        { data: '{"id":2}', event: "delta", id: null, retry: null },
-      ]);
-    });
-
-    test("handles CRLF line endings", async () => {
-      const res = responseFrom(["data: crlf\r\n\r\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "crlf", event: null, id: null, retry: null }]);
-    });
-
-    test("handles CR-only line endings", async () => {
-      const res = responseFrom(["data: cr\r\r"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "cr", event: null, id: null, retry: null }]);
-    });
-
-    test("handles empty response body", async () => {
-      const res = responseFrom([]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([]);
-    });
-
-    test("handles null response body", async () => {
-      const res = new Response(null);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([]);
-    });
-
-    test("dispatches pending event at stream end", async () => {
-      // Stream ends without trailing blank line
-      const res = responseFrom(["data: last\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "last", event: null, id: null, retry: null }]);
-    });
-
-    test("flushes buffer with multiple lines at stream end", async () => {
-      // Stream ends with buffer containing unparsed lines (no trailing blank)
-      const res = responseFrom(["event: delta\ndata: tail"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: "tail", event: "delta", id: null, retry: null }]);
-    });
-
-    test("handles OpenAI-style [DONE] as regular data", async () => {
-      // events() is protocol-level — it yields raw SSE events.
-      // [DONE] is application-level convention, not SSE spec.
-      // The consumer decides how to handle it.
-      const res = responseFrom(['data: {"id":1}\n\n', "data: [DONE]\n\n"]);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([
-        { data: '{"id":1}', event: null, id: null, retry: null },
-        { data: "[DONE]", event: null, id: null, retry: null },
-      ]);
-    });
-
-    test("handles data with no space after colon (SSE spec)", async () => {
-      const res = responseFrom(['data:{"compact":true}\n\n']);
-
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
-      }
-
-      expect(result).toEqual([{ data: '{"compact":true}', event: null, id: null, retry: null }]);
-    });
-
-    test("works with Hono SSEMessage shape (data + event)", async () => {
-      // Verify the yielded object is compatible with Hono's writeSSE
-      const res = responseFrom(["event: chunk\ndata: hello\n\n"]);
-
-      for await (const event of events(res)) {
-        // These are the fields Hono SSEMessage expects
-        expect(typeof event.data).toBe("string");
-        expect(event.event).toBe("chunk");
-        expect(event).toHaveProperty("data");
-      }
-    });
-
-    test("realistic OpenAI streaming sequence", async () => {
-      const res = responseFrom([
-        'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"index":0}]}\n\n',
-        'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"delta":{"content":"Hello"},"index":0}]}\n\n',
-        'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"delta":{"content":" world"},"index":0}]}\n\n',
+describe("SSE parser & transport contracts", () => {
+  test("parses fields, comments, blanks, multiline data, line endings, compact colons, EOF flush, and empty/null bodies", async () => {
+    expect(
+      await parseStrings([
+        ": comment\n\n\n",
+        'event: message_start\nid: 42\nretry: 5000\ndata: {"id":1}\n\n',
+        "retry: abc\ndata: line1\ndata: line2\n\n",
+        'data:{"compact":true}\r\n\r\n',
+        "data: cr\r\r",
         "data: [DONE]\n\n",
-      ]);
+        "event: delta\ndata: tail",
+      ]),
+    ).toEqual([
+      { event: "message_start", id: "42", retry: 5000, data: '{"id":1}' },
+      { event: null, id: null, retry: null, data: "line1\nline2" },
+      { event: null, id: null, retry: null, data: '{"compact":true}' },
+      { event: null, id: null, retry: null, data: "cr" },
+      { event: null, id: null, retry: null, data: "[DONE]" },
+      { event: "delta", id: null, retry: null, data: "tail" },
+    ]);
 
-      const result: ServerSentEvent[] = [];
-      for await (const event of events(res)) {
-        result.push(event);
+    expect(await parseStrings([])).toEqual([]);
+    expect(await Array.fromAsync(events(new Response(null)))).toEqual([]);
+    expect(await parseStrings(["data: last\n"])).toEqual([
+      { data: "last", event: null, id: null, retry: null },
+    ]);
+    expect(
+      await parseStrings(["data: a\n\n", "event: ping\r\ndata: b\r\n\r\n", "data: c\r"]),
+    ).toEqual([
+      { data: "a", event: null, id: null, retry: null },
+      { data: "b", event: "ping", id: null, retry: null },
+      { data: "c", event: null, id: null, retry: null },
+    ]);
+  });
+
+  test("preserves UTF-8, CRLF splits, single-byte/empty reads, long lines, consecutive CR, and incomplete EOF UTF-8", async () => {
+    for (const nl of ["\n", "\r", "\r\n"]) {
+      const wire = enc.encode(
+        [
+          "event: content_block_delta",
+          "id: evt-7",
+          "retry: 1200",
+          'data: {"text":"你好 🐦"}',
+          "data: second",
+          "",
+          "",
+        ].join(nl),
+      );
+      const expected = [
+        {
+          event: "content_block_delta",
+          id: "evt-7",
+          retry: 1200,
+          data: '{"text":"你好 🐦"}\nsecond',
+        },
+      ];
+      for (let split = 1; split < wire.length; split++) {
+        expect(
+          await Array.fromAsync(
+            events(responseFromBytes([wire.slice(0, split), wire.slice(split)])),
+          ),
+        ).toEqual(expected);
       }
+    }
 
-      expect(result).toHaveLength(4);
-      expect(JSON.parse(result[0]!.data).choices[0]!.delta.role).toBe("assistant");
-      expect(JSON.parse(result[1]!.data).choices[0]!.delta.content).toBe("Hello");
-      expect(JSON.parse(result[2]!.data).choices[0]!.delta.content).toBe(" world");
-      expect(result[3]!.data).toBe("[DONE]");
+    // Single-byte + empty chunks & CR -> empty -> LF
+    const wire1 = enc.encode('event: content_block_delta\r\ndata: {"text":"你好 🐦"}\r\n\r\n');
+    const singleBytes = [...wire1].flatMap((b) => [
+      new Uint8Array(0),
+      new Uint8Array([b]),
+      new Uint8Array(0),
+    ]);
+    expect(await Array.fromAsync(events(responseFromBytes(singleBytes)))).toEqual([
+      { event: "content_block_delta", data: '{"text":"你好 🐦"}', id: null, retry: null },
+    ]);
+    expect(
+      await Array.fromAsync(
+        events(responseFromBytes([enc.encode("data: x\r"), new Uint8Array(0), enc.encode("\n\n")])),
+      ),
+    ).toEqual([{ data: "x", event: null, id: null, retry: null }]);
+
+    // Consecutive CR + mixed endings across every byte split
+    const mixed = enc.encode("event: alpha\rdata: a\r\revent: beta\r\ndata: b\r\n\r\n");
+    for (let split = 1; split < mixed.length; split++) {
+      expect(
+        await Array.fromAsync(
+          events(responseFromBytes([mixed.slice(0, split), mixed.slice(split)])),
+        ),
+      ).toEqual([
+        { event: "alpha", data: "a", id: null, retry: null },
+        { event: "beta", data: "b", id: null, retry: null },
+      ]);
+    }
+
+    // Long line across many chunks + incomplete UTF-8 at EOF
+    const payload = `${"a".repeat(8000)} 你好`;
+    const longWire = enc.encode(`data: ${payload}\n\n`);
+    const parts: Uint8Array[] = [];
+    for (let i = 0; i < longWire.length; i += 97) parts.push(longWire.slice(i, i + 97));
+    expect(await Array.fromAsync(events(responseFromBytes(parts)))).toEqual([
+      { data: payload, event: null, id: null, retry: null },
+    ]);
+    expect(
+      await Array.fromAsync(
+        events(responseFromBytes([enc.encode("data: "), new Uint8Array([0xe4, 0xbd])])),
+      ),
+    ).toEqual([{ event: null, data: "\uFFFD", id: null, retry: null }]);
+  });
+
+  test("cancels upstream body on iterator.return, abort signals (including falsy reasons), already-aborted, and cleans listener on natural EOF", async () => {
+    // iterator.return cancels body
+    const cancelRet = vi.fn();
+    const resRet = new Response(
+      new ReadableStream<Uint8Array>({
+        start: (c) => c.enqueue(enc.encode("data: first\n\n")),
+        cancel: cancelRet,
+      }),
+    );
+    const iter = events(resRet);
+    await iter.next();
+    await iter.return(undefined);
+    expect(cancelRet).toHaveBeenCalledTimes(1);
+
+    // Abort wakes pending read for all falsy/truthy reasons
+    for (const reason of [undefined, null, false, 0, "", "stop"]) {
+      const controller = new AbortController();
+      const reading = Promise.withResolvers<void>();
+      const cancel = vi.fn();
+      const body = new ReadableStream<Uint8Array>({ pull: () => reading.resolve(), cancel });
+      const remove = vi.spyOn(controller.signal, "removeEventListener");
+      const it = events(new Response(body), controller.signal);
+      const next = it.next();
+      const rejected = expect(next).rejects.toMatchObject({ name: "AbortError" });
+      await reading.promise;
+      controller.abort(reason);
+      await rejected;
+      await it.return(undefined);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(body.locked).toBe(false);
+      expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+    }
+
+    // Already aborted signal
+    const cancelPre = vi.fn();
+    const bodyPre = new ReadableStream<Uint8Array>({
+      start: (c) => c.enqueue(enc.encode("data: x\n\n")),
+      cancel: cancelPre,
     });
+    await expect(
+      events(new Response(bodyPre), AbortSignal.abort(null)).next(),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelPre).toHaveBeenCalledTimes(1);
+    expect(bodyPre.locked).toBe(false);
+
+    // Natural EOF flushes and removes listener without cancel
+    const cancelEof = vi.fn();
+    const ctrlEof = new AbortController();
+    const removeEof = vi.spyOn(ctrlEof.signal, "removeEventListener");
+    const bodyEof = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode("data: tail"));
+        c.close();
+      },
+      cancel: cancelEof,
+    });
+    expect(await Array.fromAsync(events(new Response(bodyEof), ctrlEof.signal))).toEqual([
+      { data: "tail", event: null, id: null, retry: null },
+    ]);
+    ctrlEof.abort();
+    expect(cancelEof).not.toHaveBeenCalled();
+    expect(removeEof).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 });

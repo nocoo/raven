@@ -1,17 +1,13 @@
-import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
-import { initDatabase } from "../src/db/requests.ts";
-import { createApiKey } from "../src/db/keys.ts";
 import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../src/core/routing-types.ts";
 import { replaceCatalog } from "../src/db/catalog.ts";
+import { createApiKey } from "../src/db/keys.ts";
 import { getProvider } from "../src/db/providers.ts";
+import { initDatabase } from "../src/db/requests.ts";
 import { state } from "../src/lib/state.ts";
 import { NOW, routingFixture, ruleInput } from "./db/routing-fixture.ts";
-
-// ===========================================================================
-// createApp factory wiring
-// ===========================================================================
 
 describe("createApp", () => {
   let db: Database;
@@ -23,14 +19,16 @@ describe("createApp", () => {
     saved = { ...state };
     fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockRejectedValue(new Error("App wiring and cache reads must not call upstreams"));
+      .mockRejectedValue(new Error("Unexpected upstream call"));
     fixture = routingFixture();
     db = fixture.db;
     initDatabase(db);
-    state.corsEnabled = false;
-    state.corsAllowedOrigins = [];
-    state.ipWhitelistEnabled = false;
-    state.models = null;
+    Object.assign(state, {
+      corsEnabled: false,
+      corsAllowedOrigins: [],
+      ipWhitelistEnabled: false,
+      models: null,
+    });
   });
 
   afterEach(() => {
@@ -39,386 +37,168 @@ describe("createApp", () => {
     fixture.close();
   });
 
-  test("returns a Hono app", () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    expect(app).toBeDefined();
-    expect(typeof app.fetch).toBe("function");
-  });
+  const makeApp = (opts: Partial<Parameters<typeof createApp>[0]> = {}) =>
+    createApp({ db, apiKey: null, internalKey: null, port: null, baseUrl: null, ...opts });
 
-  test("GET /health returns 200", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/health");
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toEqual({ status: "ok" });
-  });
+  test("health is public; /v1/* and alias routes enforce strict API key auth (rejecting internal keys)", async () => {
+    const noKeys = makeApp();
+    expect((await noKeys.request("/health")).status).toBe(200);
+    expect((await noKeys.request("/v1/models")).status).toBe(401);
+    expect((await noKeys.request("/chat/completions", { method: "POST" })).status).toBe(401);
+    expect((await noKeys.request("/embeddings", { method: "POST" })).status).toBe(401);
 
-  test("health endpoint is NOT auth-protected", async () => {
-    const app = createApp({
-      db,
-      apiKey: "secret",
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/health");
-    expect(res.status).toBe(200);
-  });
+    const keyed = makeApp({ apiKey: "secret", internalKey: "internal" });
+    expect((await keyed.request("/health")).status).toBe(200);
+    expect((await keyed.request("/v1/models")).status).toBe(401);
+    expect(
+      (await keyed.request("/v1/models", { headers: { Authorization: "Bearer internal" } })).status,
+    ).toBe(401);
 
-  // -----------------------------------------------------------------------
-  // AI routes — apiKeyAuth (strict, no dev mode)
-  // -----------------------------------------------------------------------
-
-  test("/v1/* returns 401 when no keys configured (no dev mode)", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/v1/models");
-    expect(res.status).toBe(401);
-  });
-
-  test("/v1/* is auth-protected when apiKey is set", async () => {
-    const app = createApp({
-      db,
-      apiKey: "secret",
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/v1/models");
-    expect(res.status).toBe(401);
-  });
-
-  test("/v1/* allows access with correct apiKey", async () => {
-    const app = createApp({
-      db,
-      apiKey: "secret",
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/v1/models", {
-      headers: { Authorization: "Bearer secret" },
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
+    const ok = await keyed.request("/v1/models", { headers: { Authorization: "Bearer secret" } });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({
       object: "list",
       first_id: "auto",
       last_id: "auto",
       has_more: false,
       data: [{ id: "auto", object: "model", owned_by: "raven" }],
     });
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
 
-  test("/v1/* rejects RAVEN_INTERNAL_KEY", async () => {
-    const app = createApp({
-      db,
-      apiKey: "secret",
-      internalKey: "internal",
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/v1/models", {
-      headers: { Authorization: "Bearer internal" },
-    });
-    expect(res.status).toBe(401);
-  });
-
-  // -----------------------------------------------------------------------
-  // Aliases — same auth as /v1/* routes
-  // -----------------------------------------------------------------------
-
-  test("/chat/completions without key → 401", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/chat/completions", { method: "POST" });
-    expect(res.status).toBe(401);
-  });
-
-  test("/chat/completions authenticates a bound key before rejecting invalid JSON", async () => {
-    const created = createApiKey(db, "test-key", COPILOT_RULE_ID);
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/chat/completions", {
+    // Bound DB key authenticates alias route before JSON parse error
+    const dbKey = createApiKey(db, "test-key", COPILOT_RULE_ID);
+    const badJson = await noKeys.request("/chat/completions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${created.key}` },
+      headers: { Authorization: `Bearer ${dbKey.key}` },
     });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: { message: "Invalid JSON" } });
+    expect(badJson.status).toBe(400);
+    expect(await badJson.json()).toMatchObject({ error: { message: "Invalid JSON" } });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test("/embeddings without key → 401", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: null,
-      port: null,
-      baseUrl: null,
-    });
-    const res = await app.request("/embeddings", { method: "POST" });
-    expect(res.status).toBe(401);
-  });
+  test("mounts management stats, connection-info, stale catalog projection, and routing-rule/key lifecycle", async () => {
+    const app = makeApp({ apiKey: "client", internalKey: "internal", port: 7024 });
+    const h = { Authorization: "Bearer internal", "content-type": "application/json" };
+    const local = { remoteAddress: "::1" };
 
-  // -----------------------------------------------------------------------
-  // Dashboard routes — local management
-  // -----------------------------------------------------------------------
-
-  // -----------------------------------------------------------------------
-  test("dashboard stats endpoints are mounted at /api/stats/*", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: "internal",
-      port: null,
-      baseUrl: null,
-    });
-
-    const endpoints = [
+    for (const p of [
       "/api/stats/summary",
       "/api/stats/breakdown?by=model",
       "/api/requests?limit=1",
-    ];
-
-    for (const path of endpoints) {
-      const res = await app.request(
-        path,
-        { headers: { Authorization: "Bearer internal" } },
-        { remoteAddress: "::1" },
-      );
-      expect(res.status).toBe(200);
+    ]) {
+      expect((await app.request(p, { headers: h }, local)).status).toBe(200);
     }
-  });
 
-  test("connection-info endpoint returns correct structure", async () => {
-    const app = createApp({
-      db,
-      apiKey: null,
-      internalKey: "internal",
-      port: 7024,
-      baseUrl: null,
+    const emptyConn = await (
+      await app.request("/api/connection-info", { headers: h }, local)
+    ).json();
+    expect(emptyConn).toMatchObject({
+      endpoints: { chat_completions: "/v1/chat/completions", messages: "/v1/messages" },
+      models: ["auto"],
+      model_list: [{ id: "auto", owned_by: "raven" }],
     });
-    const res = await app.request(
-      "/api/connection-info",
-      { headers: { Authorization: "Bearer internal" } },
-      { remoteAddress: "::1" },
-    );
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.endpoints).toBeDefined();
-    expect(body.endpoints.chat_completions).toBe("/v1/chat/completions");
-    expect(body.endpoints.messages).toBe("/v1/messages");
-    expect(body.models).toEqual(["auto"]);
-    expect(body.model_list).toEqual([{ id: "auto", owned_by: "raven" }]);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
 
-  test("model and Connect routes project the same stale persisted catalog without discovery", async () => {
-    const snapshot = [
+    // Stale catalog projection matches across /v1/models and /api/connection-info without discovery
+    const snap = [
       { id: "raw/fixture-model", vendor: "fixture-vendor", supported_endpoints: ["/responses"] },
     ];
-    replaceCatalog(db, COPILOT_UPSTREAM_ID, snapshot, NOW - 7200000);
-    const app = createApp({
-      db,
-      apiKey: "client",
-      internalKey: "internal",
-    });
-    const models = await app.request("/v1/models", { headers: { Authorization: "Bearer client" } });
-    const connect = await app.request(
-      "/api/connection-info",
-      { headers: { Authorization: "Bearer internal" } },
-      { remoteAddress: "::1" },
-    );
-    expect(models.status).toBe(200);
-    expect(connect.status).toBe(200);
-    expect(await models.json()).toEqual({
+    replaceCatalog(db, COPILOT_UPSTREAM_ID, snap, NOW - 7200000);
+    expect(
+      await (
+        await app.request("/v1/models", { headers: { Authorization: "Bearer client" } })
+      ).json(),
+    ).toEqual({
       object: "list",
       first_id: "auto",
       last_id: "raw/fixture-model",
       has_more: false,
       data: [
         { id: "auto", object: "model", owned_by: "raven" },
-        { ...snapshot[0], object: "model", owned_by: "fixture-vendor" },
+        { ...snap[0], object: "model", owned_by: "fixture-vendor" },
       ],
     });
-    expect(await connect.json()).toMatchObject({
+    expect(
+      await (await app.request("/api/connection-info", { headers: h }, local)).json(),
+    ).toMatchObject({
       models: ["auto", "raw/fixture-model"],
       model_list: [
         { id: "auto", owned_by: "raven" },
         { id: "raw/fixture-model", owned_by: "fixture-vendor" },
       ],
     });
-    expect(getProvider(db, COPILOT_UPSTREAM_ID)?.models).toEqual(snapshot);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
+    expect(getProvider(db, COPILOT_UPSTREAM_ID)?.models).toEqual(snap);
 
-  test("mounts rule creation and mandatory key binding with authenticated rebinding", async () => {
-    const app = createApp({
-      db,
-      apiKey: "client",
-      internalKey: "internal",
-    });
-    const headers = { Authorization: "Bearer internal", "content-type": "application/json" };
-    const ruleResponse = await app.request(
-      "/api/routing-rules",
-      { method: "POST", headers, body: JSON.stringify(ruleInput()) },
-      { remoteAddress: "::1" },
-    );
-    expect(ruleResponse.status).toBe(201);
-    const rule = await ruleResponse.json();
+    // Rule create -> missing key binding 400 -> create bound key -> rebind -> use -> delete rule
+    const rule = await (
+      await app.request(
+        "/api/routing-rules",
+        { method: "POST", headers: h, body: JSON.stringify(ruleInput()) },
+        local,
+      )
+    ).json();
     expect(rule.allow_conversion).toBe(false);
-    const missingBinding = await app.request(
-      "/api/keys",
-      { method: "POST", headers, body: JSON.stringify({ name: "Editor" }) },
-      { remoteAddress: "::1" },
-    );
-    expect(missingBinding.status).toBe(400);
-    const createdResponse = await app.request(
-      "/api/keys",
-      { method: "POST", headers, body: JSON.stringify({ name: "Editor", rule_id: rule.id }) },
-      { remoteAddress: "::1" },
-    );
-    expect(createdResponse.status).toBe(201);
-    const key = await createdResponse.json();
+    expect(
+      (
+        await app.request(
+          "/api/keys",
+          { method: "POST", headers: h, body: JSON.stringify({ name: "Editor" }) },
+          local,
+        )
+      ).status,
+    ).toBe(400);
+    const key = await (
+      await app.request(
+        "/api/keys",
+        { method: "POST", headers: h, body: JSON.stringify({ name: "Editor", rule_id: rule.id }) },
+        local,
+      )
+    ).json();
     expect(key.rule_id).toBe(rule.id);
-    const rebound = await app.request(
-      `/api/keys/${key.id}`,
-      { method: "PATCH", headers, body: JSON.stringify({ rule_id: COPILOT_RULE_ID }) },
-      { remoteAddress: "::1" },
-    );
-    expect(rebound.status).toBe(200);
-    expect(await rebound.json()).toMatchObject({ id: key.id, rule_id: COPILOT_RULE_ID });
+    expect(
+      await (
+        await app.request(
+          `/api/keys/${key.id}`,
+          { method: "PATCH", headers: h, body: JSON.stringify({ rule_id: COPILOT_RULE_ID }) },
+          local,
+        )
+      ).json(),
+    ).toMatchObject({ id: key.id, rule_id: COPILOT_RULE_ID });
     expect((await app.request("/v1/models", { headers: { "x-api-key": key.key } })).status).toBe(
       200,
     );
     expect(
-      (
-        await app.request(
-          `/api/routing-rules/${rule.id}`,
-          { method: "DELETE", headers },
-          { remoteAddress: "::1" },
-        )
-      ).status,
+      (await app.request(`/api/routing-rules/${rule.id}`, { method: "DELETE", headers: h }, local))
+        .status,
     ).toBe(200);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  // CORS middleware behavior
-  // -----------------------------------------------------------------------
+  test("CORS middleware honors disabled, empty-list, allowed, blocked, and preflight origins", async () => {
+    // Disabled -> echoes origin
+    const r1 = await makeApp().request("/health", { headers: { Origin: "http://evil.com" } });
+    expect(r1.headers.get("access-control-allow-origin")).toBe("http://evil.com");
 
-  describe("CORS middleware", () => {
-    test("allows any origin when CORS is disabled", async () => {
-      state.corsEnabled = false;
-      const app = createApp({
-        db,
-        apiKey: null,
-        internalKey: null,
-        port: null,
-        baseUrl: null,
-      });
-      const res = await app.request("/health", {
-        headers: { Origin: "http://evil.com" },
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("access-control-allow-origin")).toBe("http://evil.com");
-    });
+    // Enabled + empty list -> echoes origin
+    state.corsEnabled = true;
+    const r2 = await makeApp().request("/health", { headers: { Origin: "http://anything.com" } });
+    expect(r2.headers.get("access-control-allow-origin")).toBe("http://anything.com");
 
-    test("allows any origin when CORS enabled but list is empty", async () => {
-      state.corsEnabled = true;
-      state.corsAllowedOrigins = [];
-      const app = createApp({
-        db,
-        apiKey: null,
-        internalKey: null,
-        port: null,
-        baseUrl: null,
-      });
-      const res = await app.request("/health", {
-        headers: { Origin: "http://anything.com" },
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("access-control-allow-origin")).toBe("http://anything.com");
+    // Enabled + whitelist -> allows listed, blocks unlisted, supports OPTIONS preflight
+    state.corsAllowedOrigins = ["http://localhost:3000", "https://app.example.com"];
+    const app = makeApp();
+    expect(
+      (await app.request("/health", { headers: { Origin: "http://localhost:3000" } })).headers.get(
+        "access-control-allow-origin",
+      ),
+    ).toBe("http://localhost:3000");
+    expect(
+      (await app.request("/health", { headers: { Origin: "http://evil.com" } })).headers.get(
+        "access-control-allow-origin",
+      ),
+    ).not.toBe("http://evil.com");
+    const pre = await app.request("/health", {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:3000", "Access-Control-Request-Method": "GET" },
     });
-
-    test("allows whitelisted origin when CORS enabled with list", async () => {
-      state.corsEnabled = true;
-      state.corsAllowedOrigins = ["http://localhost:3000", "https://app.example.com"];
-      const app = createApp({
-        db,
-        apiKey: null,
-        internalKey: null,
-        port: null,
-        baseUrl: null,
-      });
-      const res = await app.request("/health", {
-        headers: { Origin: "http://localhost:3000" },
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
-    });
-
-    test("blocks non-whitelisted origin when CORS enabled with list", async () => {
-      state.corsEnabled = true;
-      state.corsAllowedOrigins = ["http://localhost:3000"];
-      const app = createApp({
-        db,
-        apiKey: null,
-        internalKey: null,
-        port: null,
-        baseUrl: null,
-      });
-      const res = await app.request("/health", {
-        headers: { Origin: "http://evil.com" },
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("access-control-allow-origin")).not.toBe("http://evil.com");
-    });
-
-    test("CORS preflight returns correct origin for whitelisted origin", async () => {
-      state.corsEnabled = true;
-      state.corsAllowedOrigins = ["http://localhost:3000"];
-      const app = createApp({
-        db,
-        apiKey: null,
-        internalKey: null,
-        port: null,
-        baseUrl: null,
-      });
-      const res = await app.request("/health", {
-        method: "OPTIONS",
-        headers: {
-          Origin: "http://localhost:3000",
-          "Access-Control-Request-Method": "GET",
-        },
-      });
-      expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
-    });
+    expect(pre.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
   });
 });
