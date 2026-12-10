@@ -1,7 +1,8 @@
 "use client";
 
-import { Button, Field, Input } from "@nocoo/basalt";
+import { Badge, Button, ConfirmDialog, Field, Input, LayerCard, useConfirm } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
+import { PageHeader } from "@nocoo/basalt/components/page-header";
 import {
   Select,
   SelectContent,
@@ -9,8 +10,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nocoo/basalt/components/select";
-import { AlertCircle, Check, PencilLine, Save, Undo2 } from "@nocoo/basalt/icons";
-import { useEffect, useId, useState } from "react";
+import { AlertCircle, Check, FilePlus2, PencilLine, Plus, Save, Undo2 } from "@nocoo/basalt/icons";
+import { type ReactNode, useEffect, useId, useState } from "react";
 
 export interface EditorClock {
   offset: number;
@@ -171,5 +172,129 @@ export function ConfigurationHeader({
         </Button>
       </div>
     </header>
+  );
+}
+
+export function RoutingWorkbenchShell<Item extends { id: string; name: string }>({
+  title,
+  description,
+  newLabel,
+  directoryHeading,
+  navLabel,
+  untitledLabel,
+  legend,
+  sectionLabel,
+  discardEntity,
+  items,
+  active,
+  draftName,
+  dirty,
+  busy,
+  onSelect,
+  renderItem,
+  directoryFooter,
+  children,
+}: {
+  title: string;
+  description: string;
+  newLabel: string;
+  directoryHeading: string;
+  navLabel: string;
+  untitledLabel: string;
+  legend: string;
+  sectionLabel: string;
+  discardEntity: string;
+  items: Item[];
+  active: Item | null;
+  draftName: string;
+  dirty: boolean;
+  busy: boolean;
+  onSelect: (item: Item | null) => void;
+  renderItem: (item: Item, isActive: boolean) => ReactNode;
+  directoryFooter?: ReactNode;
+  children: (confirm: ReturnType<typeof useConfirm>["confirm"]) => ReactNode;
+}) {
+  const { confirm, dialogProps } = useConfirm();
+  useUnsavedChanges(dirty);
+
+  const choose = async (item: Item | null) => {
+    if (active?.id === item?.id) return;
+    if (
+      dirty &&
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        description: `The current ${discardEntity} has changes that have not been saved.`,
+        confirmLabel: "Discard changes",
+        variant: "destructive",
+      }))
+    )
+      return;
+    onSelect(item);
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={title}
+        description={description}
+        actions={
+          <Button size="sm" onClick={() => void choose(null)} disabled={busy || !active}>
+            <Plus className="size-4" />
+            {newLabel}
+          </Button>
+        }
+      />
+      <div className="routing-workbench">
+        <LayerCard padding="sm" className="routing-directory space-y-1">
+          <div className="flex items-center justify-between px-2 pb-2 text-xs text-basalt-muted-foreground">
+            <span>{directoryHeading}</span>
+            <span className="tabular-nums">{items.length + (active ? 0 : 1)}</span>
+          </div>
+          <nav aria-label={navLabel} className="routing-directory-list">
+            {!active && (
+              <Button
+                variant="secondary"
+                className="routing-directory-item"
+                aria-current="true"
+                disabled={busy}
+              >
+                <FilePlus2 className="size-4 shrink-0 text-basalt-primary" />
+                <span className="min-w-0 flex-1 truncate">{draftName.trim() || untitledLabel}</span>
+                <Badge tone="warning" className="text-xs">
+                  Draft
+                </Badge>
+              </Button>
+            )}
+            {items.map((item) => {
+              const isActive = active?.id === item.id;
+              return (
+                <Button
+                  key={item.id}
+                  variant={isActive ? "secondary" : "ghost"}
+                  className="routing-directory-item"
+                  aria-current={isActive ? "true" : undefined}
+                  onClick={() => void choose(item)}
+                  disabled={busy}
+                >
+                  {renderItem(item, isActive)}
+                </Button>
+              );
+            })}
+          </nav>
+          {directoryFooter}
+        </LayerCard>
+        <fieldset
+          className="@container/editor min-w-0 routing-enter"
+          key={active?.id ?? "new"}
+          disabled={busy}
+        >
+          <legend className="sr-only">{legend}</legend>
+          <section aria-label={sectionLabel} className="min-w-0">
+            {children(confirm)}
+          </section>
+        </fieldset>
+      </div>
+      <ConfirmDialog {...dialogProps} />
+    </div>
   );
 }

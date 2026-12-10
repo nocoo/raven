@@ -120,92 +120,70 @@ describe("honest identity and protocol presentation", () => {
   });
 
   it("shows Chat to Responses as an API change even when both use OpenAI formats", () => {
-    expect(
-      requestProtocolRoute(
-        request({
+    const cases: Array<[Parameters<typeof request>[0], string]> = [
+      [
+        {
           client_format: "openai",
           strategy: "copilot-chat-via-responses",
           protocol_mode: "translated",
-        }),
-      ),
-    ).toBe("Chat Completions → Responses");
-    expect(
-      requestProtocolRoute(
-        request({ client_format: "openai", strategy: "", routing_path: "chat-via-responses" }),
-      ),
-    ).toBe("Chat Completions → Responses");
-    expect(requestProtocolRoute(request())).toBe("Messages → Messages");
-    expect(
-      requestProtocolRoute(
-        request({
-          strategy: "custom-openai",
-          protocol_mode: "translated",
-          upstream_format: "openai",
-        }),
-      ),
-    ).toBe("Messages → Chat Completions");
-    expect(
-      requestProtocolRoute(
-        request({ strategy: "copilot-translated", protocol_mode: "translated" }),
-      ),
-    ).toBe("Messages → Chat Completions");
-    expect(
-      requestProtocolRoute(request({ client_format: "responses", strategy: "copilot-responses" })),
-    ).toBe("Responses → Responses");
-    expect(
-      requestProtocolRoute(
-        request({
-          client_format: "systemone",
-          upstream_format: "systemone",
-          strategy: "copilot-systemone",
-        }),
-      ),
-    ).toBe("Systemone → Systemone");
-    expect(
-      requestProtocolRoute(
-        request({
-          client_format: "decisions",
-          upstream_format: "decisions",
-          strategy: "copilot-decisions",
-        }),
-      ),
-    ).toBe("Decisions → Decisions");
-    expect(
-      requestProtocolRoute(
-        request({
+        },
+        "Chat Completions → Responses",
+      ],
+      [
+        { client_format: "openai", strategy: "", routing_path: "chat-via-responses" },
+        "Chat Completions → Responses",
+      ],
+      [{}, "Messages → Messages"],
+      [
+        { strategy: "custom-openai", protocol_mode: "translated", upstream_format: "openai" },
+        "Messages → Chat Completions",
+      ],
+      [
+        { strategy: "copilot-translated", protocol_mode: "translated" },
+        "Messages → Chat Completions",
+      ],
+      [{ client_format: "responses", strategy: "copilot-responses" }, "Responses → Responses"],
+      [
+        { client_format: "systemone", upstream_format: "systemone", strategy: "copilot-systemone" },
+        "Systemone → Systemone",
+      ],
+      [
+        { client_format: "decisions", upstream_format: "decisions", strategy: "copilot-decisions" },
+        "Decisions → Decisions",
+      ],
+      [
+        {
           path: "/v1/images/generations",
           client_format: "images",
           upstream_format: "images",
           strategy: "copilot-images",
-        }),
-      ),
-    ).toBe("Image Generations → Image Generations");
-    expect(
-      requestProtocolRoute(
-        request({
+        },
+        "Image Generations → Image Generations",
+      ],
+      [
+        {
           path: "/v1/images/edits",
           client_format: "images",
           upstream_format: "images",
           strategy: "copilot-images",
-        }),
-      ),
-    ).toBe("Image Edits → Image Edits");
-    expect(
-      requestProtocolRoute(
-        request({
+        },
+        "Image Edits → Image Edits",
+      ],
+      [
+        {
           path: "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
           client_format: "gemini",
           upstream_format: "openai",
           strategy: "gemini-chat",
           protocol_mode: "translated",
-        }),
-      ),
-    ).toBe("Gemini → Chat Completions");
-    expect(
-      requestProtocolRoute(
-        request({ client_format: "missing", strategy: "", protocol_mode: "unknown" }),
-      ),
-    ).toBe("Unknown → Unknown");
+        },
+        "Gemini → Chat Completions",
+      ],
+      [{ client_format: "missing", strategy: "", protocol_mode: "unknown" }, "Unknown → Unknown"],
+    ];
+    for (const [overrides, expected] of cases) {
+      expect(requestProtocolRoute(request(overrides))).toBe(expected);
+    }
   });
 });
 
