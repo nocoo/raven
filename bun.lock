@@ -14,7 +14,6 @@
         "@vitest/coverage-v8": "5.1.2",
         "dependency-cruiser": "18.9.0",
         "husky": "^9.1.7",
-        "picomatch": "4.0.7",
         "typescript": "^7.0.2",
         "typescript6-for-depcruise": "npm:typescript@6.0.3",
       },
