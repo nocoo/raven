@@ -606,4 +606,139 @@ describe("cross-format translation & strategies", () => {
       outputTokens: 4,
     });
   });
+
+  test("cross-format edge conversions and unsupported field rejections", () => {
+    const baseChat = (extra: Record<string, unknown>): ChatCompletionsPayload =>
+      ({
+        model: "m",
+        max_tokens: 16,
+        messages: [{ role: "user", content: "hi" }],
+        ...extra,
+      }) as ChatCompletionsPayload;
+
+    // chat -> messages: tool_choice variants, array system text, base64 images, stop reasons
+    const withParts = chatRequestToMessages(
+      baseChat({
+        messages: [
+          { role: "system", content: [{ type: "text", text: "be brief" }] },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "see" },
+              { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+            ],
+          },
+        ],
+        tool_choice: { type: "function", function: { name: "echo" } },
+      }),
+    );
+    expect(withParts.system).toBe("be brief");
+    expect(withParts.tool_choice).toEqual({ type: "tool", name: "echo" });
+    expect(withParts.messages[0]?.content).toEqual([
+      { type: "text", text: "see" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+    ]);
+    expect(chatRequestToMessages(baseChat({ tool_choice: "required" })).tool_choice).toEqual({
+      type: "any",
+    });
+    expect(chatRequestToMessages(baseChat({ tool_choice: "none" })).tool_choice).toEqual({
+      type: "none",
+    });
+    expect(() =>
+      chatRequestToMessages(baseChat({ tool_choice: { type: "function", function: {} } })),
+    ).toThrow(/requires a name/);
+    expect(() =>
+      chatRequestToMessages(
+        baseChat({
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "image_url", image_url: { url: "https://a/b.png" } }],
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/base64 image/);
+
+    for (const [stop_reason, expected] of [
+      ["max_tokens", "length"],
+      ["refusal", "content_filter"],
+    ] as const) {
+      expect(
+        anthropicResponseToChat({
+          id: "m1",
+          type: "message",
+          role: "assistant",
+          model: "m",
+          content: [{ type: "text", text: "x" }],
+          stop_reason,
+          stop_sequence: null,
+          usage: {
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_creation_input_tokens: null,
+            cache_read_input_tokens: null,
+            service_tier: null,
+          },
+        }).choices[0]?.finish_reason,
+      ).toBe(expected);
+    }
+
+    // rejectUnsupportedChat branches
+    for (const bad of [
+      { n: 2 },
+      { audio: { voice: "alloy" } },
+      { prediction: { type: "content" } },
+      { store: true },
+      { response_format: { type: "json_object" } },
+      { messages: [{ role: "user", content: [{ type: "input_audio" }] }] },
+    ]) {
+      expect(() => chatRequestToMessages(baseChat(bad))).toThrow(ClientInputError);
+    }
+
+    // responses -> chat: string item, multi function_call, input_image, tool_choice, rejections
+    const multi = responsesRequestToChat({
+      model: "m",
+      max_output_tokens: 16,
+      tool_choice: { type: "function", name: "echo" },
+      input: [
+        "hello",
+        {
+          role: "user",
+          content: [
+            { type: "input_text", text: "look" },
+            { type: "input_image", image_url: "data:image/png;base64,AA==" },
+          ],
+        },
+        { type: "function_call", call_id: "c1", name: "echo", arguments: '{"a":1}' },
+        { type: "function_call", call_id: "c2", name: "echo", arguments: '{"a":2}' },
+      ],
+    });
+    expect(multi.tool_choice).toEqual({ type: "function", function: { name: "echo" } });
+    expect(multi.messages[0]).toEqual({ role: "user", content: "hello" });
+    expect(multi.messages[1]?.content).toEqual([
+      { type: "text", text: "look" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AA==" } },
+    ]);
+    expect(multi.messages[2]?.tool_calls).toHaveLength(2);
+    expect(
+      responsesRequestToChat({ model: "m", input: "hi", tool_choice: "required" }).tool_choice,
+    ).toBe("required");
+
+    for (const bad of [
+      { model: "m", input: "hi", tool_choice: { type: "function" } },
+      { model: "m", input: "hi", tools: [{ type: "web_search_preview" }] },
+      { model: "m", input: 123 as never },
+      { model: "m", input: [{ type: "computer_call" }] },
+      { model: "m", input: [{ role: "user", content: 42 as never }] },
+      { model: "m", input: [{ role: "user", content: ["bad-part" as never] }] },
+      {
+        model: "m",
+        input: [{ role: "user", content: [{ type: "input_text", encrypted_content: "x" }] }],
+      },
+      { model: "m", input: [{ role: "user", content: [{ type: "input_file" }] }] },
+    ]) {
+      expect(() => responsesRequestToChat(bad as ResponsesPayload)).toThrow(ClientInputError);
+    }
+  });
 });
