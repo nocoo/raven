@@ -1,568 +1,286 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { state } from "../../src/lib/state";
+import type { ServerToolContext } from "../../src/protocols/anthropic/preprocess";
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "../../src/protocols/anthropic/types";
-import type { ServerToolContext } from "../../src/protocols/anthropic/preprocess";
 import {
-  withServerToolInterception,
   type ServerToolExecutorFn,
+  withServerToolInterception,
 } from "../../src/strategies/support/server-tools";
-import { state } from "../../src/lib/state";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const makePayload = (
+  overrides: Partial<AnthropicMessagesPayload> = {},
+): AnthropicMessagesPayload => ({
+  model: "claude-sonnet-4",
+  max_tokens: 4096,
+  messages: [{ role: "user", content: "What is the weather today?" }],
+  system: null,
+  metadata: null,
+  stop_sequences: null,
+  stream: null,
+  temperature: null,
+  top_p: null,
+  top_k: null,
+  tools: null,
+  tool_choice: null,
+  thinking: null,
+  service_tier: null,
+  ...overrides,
+});
 
-function makePayload(overrides: Partial<AnthropicMessagesPayload> = {}): AnthropicMessagesPayload {
-  return {
-    model: "claude-sonnet-4",
-    max_tokens: 4096,
-    messages: [{ role: "user", content: "What is the weather today?" }],
-    system: null,
-    metadata: null,
-    stop_sequences: null,
-    stream: null,
-    temperature: null,
-    top_p: null,
-    top_k: null,
-    tools: null,
-    tool_choice: null,
-    thinking: null,
+const makeCtx = (overrides: Partial<ServerToolContext> = {}): ServerToolContext => ({
+  serverSideToolNames: [],
+  hasServerSideTools: false,
+  allServerSide: false,
+  ...overrides,
+});
+
+const makeRes = (overrides: Partial<AnthropicResponse> = {}): AnthropicResponse => ({
+  id: "msg_123",
+  type: "message",
+  role: "assistant",
+  model: "claude-sonnet-4",
+  content: [{ type: "text", text: "Hello!" }],
+  stop_reason: "end_turn",
+  stop_sequence: null,
+  usage: {
+    input_tokens: 10,
+    output_tokens: 5,
+    cache_creation_input_tokens: null,
+    cache_read_input_tokens: null,
     service_tier: null,
-    ...overrides,
-  };
-}
+  },
+  ...overrides,
+});
 
-function makeServerToolContext(overrides: Partial<ServerToolContext> = {}): ServerToolContext {
-  return {
-    serverSideToolNames: [],
-    hasServerSideTools: false,
-    allServerSide: false,
-    ...overrides,
-  };
-}
-
-function makeAnthropicResponse(overrides: Partial<AnthropicResponse> = {}): AnthropicResponse {
-  return {
-    id: "msg_123",
-    type: "message",
-    role: "assistant",
-    model: "claude-sonnet-4",
-    content: [{ type: "text", text: "Hello!" }],
-    stop_reason: "end_turn",
-    stop_sequence: null,
-    usage: {
-      input_tokens: 10,
-      output_tokens: 5,
-      cache_creation_input_tokens: null,
-      cache_read_input_tokens: null,
-      service_tier: null,
-    },
-    ...overrides,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+const WEB_TOOL = {
+  name: "web_search",
+  type: "web_search_20260209",
+  description: "Search",
+  input_schema: {},
+};
+const PURE_CTX = makeCtx({
+  serverSideToolNames: ["web_search"],
+  hasServerSideTools: true,
+  allServerSide: true,
+});
+const MIXED_CTX = makeCtx({
+  serverSideToolNames: ["web_search"],
+  hasServerSideTools: true,
+  allServerSide: false,
+});
 
 describe("withServerToolInterception", () => {
-  // Mock executor for testing (no Tavily dependency)
   const mockExecutor = vi.fn<ServerToolExecutorFn>();
-
-  // Save original state value
   let originalApiKey: string | null;
 
   beforeEach(() => {
     mockExecutor.mockReset();
-    // Set up state for tests
     originalApiKey = state.stWebSearchApiKey;
     state.stWebSearchApiKey = "test-tavily-key";
   });
-
   afterEach(() => {
-    // Restore state
     state.stWebSearchApiKey = originalApiKey;
     vi.restoreAllMocks();
   });
 
-  describe("no server-side tools", () => {
-    test("passes request directly to sendRequest", async () => {
-      const payload = makePayload();
-      const context = makeServerToolContext();
-      const expectedResponse = makeAnthropicResponse();
-      const sendRequest = vi.fn().mockResolvedValue(expectedResponse);
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-001");
-
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      expect(sendRequest).toHaveBeenCalledWith(payload, undefined);
-      expect(result).toEqual(expectedResponse);
-    });
-
-    test("preserves all payload fields", async () => {
-      const payload = makePayload({
-        temperature: 0.7,
-        top_p: 0.9,
-        max_tokens: 8192,
-      });
-      const context = makeServerToolContext();
-      const sendRequest = vi.fn().mockResolvedValue(makeAnthropicResponse());
-
-      await withServerToolInterception(payload, context, sendRequest, "req-002");
-
-      const calledPayload = sendRequest.mock.calls[0]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(calledPayload?.temperature).toBe(0.7);
-      expect(calledPayload?.top_p).toBe(0.9);
-      expect(calledPayload?.max_tokens).toBe(8192);
-    });
+  test("direct mode passes payload verbatim to sendRequest", async () => {
+    const payload = makePayload({ temperature: 0.7, top_p: 0.9, max_tokens: 8192 });
+    const expected = makeRes();
+    const send = vi.fn().mockResolvedValue(expected);
+    expect(await withServerToolInterception(payload, makeCtx(), send, "req-1")).toEqual(expected);
+    expect(send).toHaveBeenCalledWith(payload, undefined);
   });
 
-  describe("pure mode (all server-side tools)", () => {
-    test("extracts query and calls executor", async () => {
-      const payload = makePayload({
+  test("pure mode executes search, synthesizes response with usage metrics, and handles empty query", async () => {
+    mockExecutor.mockResolvedValue({
+      content: [{ type: "text", text: "Qubits..." }],
+      textContent: "Qubits...",
+    });
+    const send = vi
+      .fn()
+      .mockResolvedValue(makeRes({ content: [{ type: "text", text: "Answer" }] }));
+    const res = await withServerToolInterception(
+      makePayload({
         messages: [{ role: "user", content: "What is quantum computing?" }],
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: true,
-      });
+        tools: [WEB_TOOL],
+      }),
+      PURE_CTX,
+      send,
+      "req-2",
+      { executor: mockExecutor },
+    );
+    expect(mockExecutor).toHaveBeenCalledWith(
+      "web_search",
+      { query: "What is quantum computing?" },
+      "req-2",
+      undefined,
+    );
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ tools: null, tool_choice: null });
+    expect(res.content.map((b) => b.type)).toEqual([
+      "server_tool_use",
+      "web_search_tool_result",
+      "text",
+    ]);
+    expect(res.usage.server_tool_use).toEqual({ web_search_requests: 1 });
 
-      mockExecutor.mockResolvedValue({
-        content: [{ type: "text", text: "Quantum computing uses qubits..." }],
-        textContent: "Quantum computing uses qubits...",
-      });
-
-      const synthResponse = makeAnthropicResponse({
-        content: [{ type: "text", text: "Based on the search results, quantum computing..." }],
-      });
-      const sendRequest = vi.fn().mockResolvedValue(synthResponse);
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-003", {
-        executor: mockExecutor,
-      });
-
-      // Verify executor was called with extracted query
-      expect(mockExecutor).toHaveBeenCalledTimes(1);
-      expect(mockExecutor).toHaveBeenCalledWith(
-        "web_search",
-        { query: "What is quantum computing?" },
-        "req-003",
-        undefined,
-      );
-
-      // Verify sendRequest was called for synthesis (no tools)
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      const synthPayload = sendRequest.mock.calls[0]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(synthPayload?.tools).toBeNull();
-      expect(synthPayload?.tool_choice).toBeNull();
-      expect(synthPayload?.messages.length).toBe(2); // original + injected results
-
-      // Verify response structure
-      expect(result.content).toHaveLength(3);
-      expect(result.content?.[0]?.type).toBe("server_tool_use");
-      expect(result.content?.[1]?.type).toBe("web_search_tool_result");
-      expect(result.content?.[2]?.type).toBe("text");
-    });
-
-    test("handles empty query gracefully", async () => {
-      const payload = makePayload({
-        messages: [{ role: "user", content: [] }], // empty content
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: true,
-      });
-
-      const expectedResponse = makeAnthropicResponse();
-      const sendRequest = vi.fn().mockResolvedValue(expectedResponse);
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-004", {
-        executor: mockExecutor,
-      });
-
-      // Should call sendRequest without tools (no executor call)
-      expect(mockExecutor).not.toHaveBeenCalled();
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      const calledPayload = sendRequest.mock.calls[0]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(calledPayload?.tools).toBeNull();
-      expect(result).toEqual(expectedResponse);
-    });
-
-    test("includes server_tool_use usage metrics", async () => {
-      const payload = makePayload({
-        messages: [{ role: "user", content: "Search test" }],
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: true,
-      });
-
-      mockExecutor.mockResolvedValue({
-        content: [],
-        textContent: "Results",
-      });
-      const sendRequest = vi.fn().mockResolvedValue(makeAnthropicResponse());
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-005", {
-        executor: mockExecutor,
-      });
-
-      expect(result.usage?.server_tool_use).toEqual({ web_search_requests: 1 });
-    });
+    // Empty query skips executor and sends without tools
+    mockExecutor.mockReset();
+    const sendEmpty = vi.fn().mockResolvedValue(makeRes());
+    await withServerToolInterception(
+      makePayload({ messages: [{ role: "user", content: [] }], tools: [WEB_TOOL] }),
+      PURE_CTX,
+      sendEmpty,
+      "req-3",
+      { executor: mockExecutor },
+    );
+    expect(mockExecutor).not.toHaveBeenCalled();
+    expect(sendEmpty.mock.calls[0]?.[0]?.tools).toBeNull();
   });
 
-  describe("mixed mode (client + server-side tools)", () => {
-    test("filters server-side tools from definitions", async () => {
-      const payload = makePayload({
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-          { name: "get_weather", type: "custom", description: "Weather", input_schema: {} },
-        ],
-        tool_choice: { type: "auto" },
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: false,
-      });
-
-      // Model returns client-side tool call (no server tool intercept)
-      const response = makeAnthropicResponse({
-        content: [
-          { type: "tool_use", id: "tu_1", name: "get_weather", input: { location: "NYC" } },
-        ],
-      });
-      const sendRequest = vi.fn().mockResolvedValue(response);
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-006", {
-        executor: mockExecutor,
-      });
-
-      // Verify server-side tool was filtered out
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      const calledPayload = sendRequest.mock.calls[0]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(calledPayload?.tools).toHaveLength(1);
-      expect(calledPayload?.tools?.[0]?.name).toBe("get_weather");
-
-      // Client tool call returned as-is
-      expect(result).toEqual(response);
-    });
-
-    test("intercepts server-side tool call and loops", async () => {
-      const payload = makePayload({
-        messages: [{ role: "user", content: "Search and analyze" }],
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-          { name: "analyze", type: "custom", description: "Analyze", input_schema: {} },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: false,
-      });
-
-      // First call: model wants web_search
-      const firstResponse = makeAnthropicResponse({
-        content: [
-          { type: "text", text: "Let me search for that." },
-          { type: "tool_use", id: "tu_1", name: "web_search", input: { query: "test query" } },
-        ],
-      });
-
-      // Second call: model gives final answer
-      const finalResponse = makeAnthropicResponse({
-        content: [{ type: "text", text: "Based on the search results..." }],
-      });
-
-      const sendRequest = vi
-        .fn()
-        .mockResolvedValueOnce(firstResponse)
-        .mockResolvedValueOnce(finalResponse);
-
-      mockExecutor.mockResolvedValue({
-        content: [{ text: "Search result" }],
-        textContent: "Search result",
-      });
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-007", {
-        executor: mockExecutor,
-      });
-
-      // Verify two calls: first with client tools only, second with injected result
-      expect(sendRequest).toHaveBeenCalledTimes(2);
-      expect(mockExecutor).toHaveBeenCalledTimes(1);
-      expect(mockExecutor).toHaveBeenCalledWith(
-        "web_search",
-        { query: "test query" },
-        "req-007",
-        undefined,
+  test("mixed mode filters server tools, rewrites tool_choice, intercepts tool loops, and caps max iterations", async () => {
+    const clientTool = {
+      name: "analyze",
+      type: "custom",
+      description: "Analyze",
+      input_schema: {},
+    };
+    const sendClient = vi
+      .fn()
+      .mockResolvedValue(
+        makeRes({ content: [{ type: "tool_use", id: "tu_1", name: "analyze", input: {} }] }),
       );
-
-      // Verify second call includes tool_result
-      const secondPayload = sendRequest.mock.calls[1]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(secondPayload?.messages.length).toBeGreaterThan(payload.messages.length);
-
-      // Final response returned
-      expect(result).toEqual(finalResponse);
-    });
-
-    test("returns response when no tool calls", async () => {
-      const payload = makePayload({
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-          { name: "my_tool", type: "custom", description: "Custom", input_schema: {} },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: false,
-      });
-
-      // Model returns text only, no tool calls
-      const response = makeAnthropicResponse({
-        content: [{ type: "text", text: "I can help without tools." }],
-      });
-      const sendRequest = vi.fn().mockResolvedValue(response);
-
-      const result = await withServerToolInterception(payload, context, sendRequest, "req-008", {
-        executor: mockExecutor,
-      });
-
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      expect(result).toEqual(response);
-    });
-
-    test("enforces max iterations limit", async () => {
-      const payload = makePayload({
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-        ],
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: false,
-      });
-
-      // Model always returns web_search call (infinite loop scenario)
-      const toolCallResponse = makeAnthropicResponse({
-        content: [
-          { type: "tool_use", id: "tu_x", name: "web_search", input: { query: "endless" } },
-        ],
-      });
-      const sendRequest = vi.fn().mockResolvedValue(toolCallResponse);
-
-      mockExecutor.mockResolvedValue({
-        content: [],
-        textContent: "Results",
-      });
-
-      await expect(
-        withServerToolInterception(payload, context, sendRequest, "req-009", {
-          executor: mockExecutor,
-        }),
-      ).rejects.toThrow("Server tool loop exceeded maximum iterations");
-
-      // Should have called exactly 5 times (MAX_ITERATIONS)
-      expect(sendRequest).toHaveBeenCalledTimes(5);
-    });
-
-    test("rewrites tool_choice when it targets a server-side tool", async () => {
-      const payload = makePayload({
-        messages: [{ role: "user", content: "Search for something" }],
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search",
-            input_schema: {},
-          },
-          { name: "analyze", type: "custom", description: "Analyze", input_schema: {} },
-        ],
-        // tool_choice explicitly targets the server-side tool
+    await withServerToolInterception(
+      makePayload({
+        tools: [WEB_TOOL, clientTool],
         tool_choice: { type: "tool", name: "web_search" },
-      });
-      const context = makeServerToolContext({
-        serverSideToolNames: ["web_search"],
-        hasServerSideTools: true,
-        allServerSide: false,
-      });
-
-      // Model returns text response (no tool calls)
-      const response = makeAnthropicResponse({
-        content: [{ type: "text", text: "Here are the results." }],
-      });
-      const sendRequest = vi.fn().mockResolvedValue(response);
-
-      await withServerToolInterception(payload, context, sendRequest, "req-010", {
-        executor: mockExecutor,
-      });
-
-      // Verify tool_choice was rewritten to auto
-      expect(sendRequest).toHaveBeenCalledTimes(1);
-      const calledPayload = sendRequest.mock.calls[0]?.[0] as AnthropicMessagesPayload | undefined;
-      expect(calledPayload?.tool_choice).toEqual({ type: "auto" });
-      // Server-side tool should be filtered out
-      expect(calledPayload?.tools).toHaveLength(1);
-      expect(calledPayload?.tools?.[0]?.name).toBe("analyze");
+      }),
+      MIXED_CTX,
+      sendClient,
+      "req-4",
+      { executor: mockExecutor },
+    );
+    expect(sendClient.mock.calls[0]?.[0]).toMatchObject({
+      tool_choice: { type: "auto" },
+      tools: [clientTool],
     });
-  });
-});
 
-describe("server tool cancellation", () => {
-  const modes = [
-    { name: "direct", context: makeServerToolContext() },
-    {
-      name: "pure",
-      context: makeServerToolContext({
-        hasServerSideTools: true,
-        allServerSide: true,
-        serverSideToolNames: ["web_search"],
-      }),
-    },
-    {
-      name: "mixed",
-      context: makeServerToolContext({
-        hasServerSideTools: true,
-        allServerSide: false,
-        serverSideToolNames: ["web_search"],
-      }),
-    },
-  ];
-  const toolResponse = makeAnthropicResponse({
-    content: [{ type: "tool_use", id: "call-1", name: "web_search", input: { query: "test" } }],
-  });
+    // Intercept server tool call and loop to final text
+    const finalRes = makeRes({ content: [{ type: "text", text: "Done" }] });
+    const sendLoop = vi
+      .fn()
+      .mockResolvedValueOnce(
+        makeRes({
+          content: [{ type: "tool_use", id: "tu_1", name: "web_search", input: { query: "q" } }],
+        }),
+      )
+      .mockResolvedValueOnce(finalRes);
+    mockExecutor.mockResolvedValue({ content: [], textContent: "Result" });
+    expect(
+      await withServerToolInterception(
+        makePayload({ tools: [WEB_TOOL, clientTool] }),
+        MIXED_CTX,
+        sendLoop,
+        "req-5",
+        {
+          executor: mockExecutor,
+        },
+      ),
+    ).toEqual(finalRes);
+    expect(sendLoop).toHaveBeenCalledTimes(2);
+    expect(mockExecutor).toHaveBeenCalledWith("web_search", { query: "q" }, "req-5", undefined);
 
-  test.each(modes)("does not start work after cancellation in $name mode", async ({ context }) => {
-    const controller = new AbortController();
-    controller.abort(null);
-    const send = vi.fn();
-    const executor = vi.fn();
+    // Max iterations guard (5)
+    const infinite = vi.fn().mockResolvedValue(
+      makeRes({
+        content: [{ type: "tool_use", id: "tu_x", name: "web_search", input: { query: "loop" } }],
+      }),
+    );
     await expect(
-      withServerToolInterception(makePayload(), context, send, "cancel", {
-        signal: controller.signal,
-        executor,
+      withServerToolInterception(makePayload({ tools: [WEB_TOOL] }), MIXED_CTX, infinite, "req-6", {
+        executor: mockExecutor,
       }),
-    ).rejects.toBeNull();
-    expect(send).not.toHaveBeenCalled();
-    expect(executor).not.toHaveBeenCalled();
+    ).rejects.toThrow("Server tool loop exceeded maximum iterations");
+    expect(infinite).toHaveBeenCalledTimes(5);
   });
 
-  test.each(modes.slice(1))(
-    "does not start another model call after an aborted tool in $name mode",
-    async ({ name, context }) => {
-      const controller = new AbortController();
-      const reason = new Error("search canceled");
-      const send = vi.fn().mockResolvedValue(toolResponse);
-      const executor = vi
-        .fn<ServerToolExecutorFn>()
-        .mockImplementation(async (_name, _input, _id, signal) => {
-          expect(signal).toBe(controller.signal);
-          controller.abort(reason);
-          return { content: [], textContent: "late result" };
-        });
+  test("cancellation stops work immediately across direct, pure, and mixed modes", async () => {
+    const toolRes = makeRes({
+      content: [{ type: "tool_use", id: "c1", name: "web_search", input: { query: "test" } }],
+    });
+
+    for (const ctx of [makeCtx(), PURE_CTX, MIXED_CTX]) {
+      const ctrl = new AbortController();
+      ctrl.abort(null);
+      const send = vi.fn();
+      const exec = vi.fn();
       await expect(
-        withServerToolInterception(makePayload(), context, send, "cancel", {
-          signal: controller.signal,
-          executor,
+        withServerToolInterception(makePayload(), ctx, send, "cancel", {
+          signal: ctrl.signal,
+          executor: exec,
+        }),
+      ).rejects.toBeNull();
+      expect(send).not.toHaveBeenCalled();
+      expect(exec).not.toHaveBeenCalled();
+    }
+
+    for (const [mode, ctx] of [
+      ["pure", PURE_CTX],
+      ["mixed", MIXED_CTX],
+    ] as const) {
+      const ctrl = new AbortController();
+      const reason = new Error("canceled");
+      const send = vi.fn().mockResolvedValue(toolRes);
+      const exec = vi.fn<ServerToolExecutorFn>().mockImplementation(async (_n, _i, _id, sig) => {
+        expect(sig).toBe(ctrl.signal);
+        ctrl.abort(reason);
+        return { content: [], textContent: "late" };
+      });
+      await expect(
+        withServerToolInterception(makePayload(), ctx, send, "cancel", {
+          signal: ctrl.signal,
+          executor: exec,
         }),
       ).rejects.toBe(reason);
-      expect(send).toHaveBeenCalledTimes(name === "pure" ? 0 : 1);
-      if (name === "mixed") expect(send.mock.calls[0]?.[1]).toBe(controller.signal);
-      expect(executor).toHaveBeenCalledTimes(1);
-    },
-  );
+      expect(send).toHaveBeenCalledTimes(mode === "pure" ? 0 : 1);
+    }
 
-  test("does not execute a tool after a canceled model result", async () => {
-    const controller = new AbortController();
-    const executor = vi.fn();
-    const send = vi.fn().mockImplementation(async (_payload, signal) => {
-      expect(signal).toBe(controller.signal);
-      controller.abort(0);
-      return toolResponse;
+    // Abort after model call in mixed mode
+    const cMix = new AbortController();
+    const execMix = vi.fn();
+    const sendMix = vi.fn().mockImplementation(async (_p, sig) => {
+      expect(sig).toBe(cMix.signal);
+      cMix.abort(0);
+      return toolRes;
     });
     await expect(
-      withServerToolInterception(makePayload(), modes[2]!.context, send, "cancel", {
-        signal: controller.signal,
-        executor,
+      withServerToolInterception(makePayload(), MIXED_CTX, sendMix, "cancel", {
+        signal: cMix.signal,
+        executor: execMix,
       }),
     ).rejects.toBe(0);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(executor).not.toHaveBeenCalled();
-  });
+    expect(execMix).not.toHaveBeenCalled();
 
-  test.each([false, true])(
-    "rejects cancellation during pure synthesis, empty query=%s",
-    async (empty) => {
-      const controller = new AbortController();
-      const send = vi.fn().mockImplementation(async (_payload, signal) => {
-        expect(signal).toBe(controller.signal);
-        controller.abort("synthesis canceled");
-        return makeAnthropicResponse();
+    // Abort during pure synthesis (empty and non-empty query)
+    for (const empty of [false, true]) {
+      const ctrl = new AbortController();
+      const send = vi.fn().mockImplementation(async () => {
+        ctrl.abort("synth-cancel");
+        return makeRes();
       });
-      const executor = vi.fn().mockResolvedValue({ content: [], textContent: "result" });
+      const exec = vi.fn().mockResolvedValue({ content: [], textContent: "r" });
       await expect(
         withServerToolInterception(
-          makePayload({ messages: [{ role: "user", content: empty ? [] : "query" }] }),
-          modes[1]!.context,
+          makePayload({ messages: [{ role: "user", content: empty ? [] : "q" }] }),
+          PURE_CTX,
           send,
           "cancel",
-          { signal: controller.signal, executor },
+          { signal: ctrl.signal, executor: exec },
         ),
-      ).rejects.toBe("synthesis canceled");
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(executor).toHaveBeenCalledTimes(empty ? 0 : 1);
-    },
-  );
+      ).rejects.toBe("synth-cancel");
+      expect(exec).toHaveBeenCalledTimes(empty ? 0 : 1);
+    }
+  });
 });

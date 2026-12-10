@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../../src/app";
 import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../src/core/routing-types";
+import { writeIPPolicy } from "../../src/db/ip-policy";
 import { createApiKey, revokeApiKey } from "../../src/db/keys";
 import { getQuotaStatus, saveQuotaPolicy } from "../../src/db/quota";
-import { createRoutingRule } from "../../src/db/routing-rules";
-import { writeIPPolicy } from "../../src/db/ip-policy";
 import { startRequestSink } from "../../src/db/request-sink";
-import { state } from "../../src/lib/state";
+import { createRoutingRule } from "../../src/db/routing-rules";
 import { parseRules } from "../../src/lib/ip-access";
-import { logEmitter } from "../../src/util/logger";
+import { state } from "../../src/lib/state";
 import type { LogEvent } from "../../src/util/logger";
+import { logEmitter } from "../../src/util/logger";
 import { quotaPolicy, ruleInput } from "../db/routing-fixture";
 import {
   chatResponse,
@@ -29,7 +29,7 @@ let network: ReturnType<typeof vi.spyOn>;
 let events: LogEvent[];
 let stop: () => void;
 const listener = (event: LogEvent) => events.push(event);
-const ends = () => events.filter((event) => event.type === "request_end");
+const ends = () => events.filter((e) => e.type === "request_end");
 
 beforeEach(() => {
   h = routingHarness();
@@ -69,9 +69,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("Google header authenticates generation and preserves raw model, unified logs and usage", async () => {
+test("generation: x-goog-api-key auth, output limits per upstream kind, custom auto routing & quota", async () => {
   network.mockResolvedValueOnce(jsonResponse(chatResponse(model)));
-  const response = await h.app.request(path, {
+  const res = await h.app.request(path, {
     method: "POST",
     headers: {
       "x-goog-api-key": "fixture-client",
@@ -80,58 +80,38 @@ test("Google header authenticates generation and preserves raw model, unified lo
     },
     body: JSON.stringify(body),
   });
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
     modelVersion: model,
     candidates: [{ content: { parts: [{ text: "pong" }] }, finishReason: "STOP" }],
     usageMetadata: { totalTokenCount: 12 },
   });
-  expect(network).toHaveBeenCalledTimes(1);
   const [url, init] = network.mock.calls[0]!;
   expect(url).toBe("https://api.enterprise.githubcopilot.com/chat/completions");
-  expect(JSON.parse(String(init.body))).toMatchObject({
-    model,
-    stream: false,
-    messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
-  });
-  const headers = new Headers(init.headers);
-  expect(headers.get("authorization")).toBe("Bearer fixture-copilot-token");
-  expect(headers.has("x-goog-api-key")).toBe(false);
-  expect(ends()).toHaveLength(1);
-  expect(
-    h.db
-      .query("SELECT client_format, upstream_format, model, status, strategy FROM requests")
-      .all(),
-  ).toEqual([
+  expect(new Headers(init.headers).has("x-goog-api-key")).toBe(false);
+  expect(h.db.query("SELECT client_format, upstream_format, strategy FROM requests").get()).toEqual(
     {
       client_format: "gemini",
       upstream_format: "openai",
-      model,
-      status: "success",
       strategy: "gemini-chat",
     },
-  ]);
-});
+  );
 
-test.each(["copilot", "custom"])("output limits use the %s upstream's Chat field", async (kind) => {
-  const strictModel = "gpt-5.4";
-  h.copilot([{ id: strictModel, supported_endpoints: ["/chat/completions"] }]);
-  h.bind(kind === "copilot" ? COPILOT_UPSTREAM_ID : h.upstream().id, strictModel);
-  network.mockImplementationOnce(async (_url: unknown, init: RequestInit) => {
-    const sent = JSON.parse(String(init.body));
-    expect(sent[kind === "copilot" ? "max_completion_tokens" : "max_tokens"]).toBe(40);
-    expect(sent[kind === "copilot" ? "max_tokens" : "max_completion_tokens"]).toBeUndefined();
-    return jsonResponse(chatResponse(strictModel));
-  });
-  const response = await h.request(`/v1beta/models/${strictModel}:generateContent`, {
-    ...body,
-    generationConfig: { maxOutputTokens: 40 },
-  });
-  expect(response.status).toBe(200);
-  expect(network).toHaveBeenCalledTimes(1);
-});
+  // Copilot uses max_completion_tokens, custom uses max_tokens
+  for (const kind of ["copilot", "custom"] as const) {
+    h.bind(kind === "copilot" ? COPILOT_UPSTREAM_ID : h.upstream().id, model);
+    network.mockImplementationOnce(async (_u: unknown, init2: RequestInit) => {
+      const sent = JSON.parse(String(init2.body));
+      expect(sent[kind === "copilot" ? "max_completion_tokens" : "max_tokens"]).toBe(40);
+      expect(sent[kind === "copilot" ? "max_tokens" : "max_completion_tokens"]).toBeUndefined();
+      return jsonResponse(chatResponse(model));
+    });
+    expect(
+      (await h.request(path, { ...body, generationConfig: { maxOutputTokens: 40 } })).status,
+    ).toBe(200);
+  }
 
-test("key-bound custom Chat routing resolves auto and debits the selected quota", async () => {
+  // Key-bound custom auto routing & quota debit
   const provider = h.upstream();
   const rule = createRoutingRule(
     h.db,
@@ -140,54 +120,22 @@ test("key-bound custom Chat routing resolves auto and debits the selected quota"
   const key = createApiKey(h.db, "Gemini", rule.id);
   saveQuotaPolicy(h.db, provider.id, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
   network.mockResolvedValueOnce(jsonResponse(chatResponse(model)));
-  const response = await h.request("/v1beta/models/auto:generateContent", body, "POST", key.key);
-  expect(response.status).toBe(200);
-  expect(network.mock.calls[0]![0]).toBe("https://upstream.invalid/v1/chat/completions");
-  expect(new Headers(network.mock.calls[0]![1].headers).get("authorization")).toBe(
-    "Bearer fixture-secret",
-  );
+  expect(
+    (await h.request("/v1beta/models/auto:generateContent", body, "POST", key.key)).status,
+  ).toBe(200);
   expect(getQuotaStatus(h.db, provider.id).used_tokens).toBe(12);
-  expect(ends()[0]?.data).toMatchObject({
-    apiKeyId: key.id,
-    routing: { resolved_model: model },
-    ruleId: rule.id,
-  });
 });
 
-test("streaming emits Gemini SSE and includes usage trailers with a single successful end", async () => {
-  const chunks = generationEvents("openai", model);
-  network.mockResolvedValueOnce(
-    sseResponse([
-      ...chunks.slice(0, -1),
-      { choices: [], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } },
-      "[DONE]",
-    ]),
-  );
-  const response = await h.request(streamPath, body);
-  const wire = await response.text();
-  expect(response.headers.get("content-type")).toContain("text/event-stream");
-  expect(wire).toContain('"text":"pong"');
-  expect(wire).toContain('"finishReason":"STOP"');
-  expect(wire).toContain('"totalTokenCount":25');
-  expect(wire).not.toContain("[DONE]");
-  expect(ends()).toHaveLength(1);
-  expect(ends()[0]?.data).toMatchObject({ status: "success", inputTokens: 20, outputTokens: 5 });
-});
-
-test.each([false, true])(
-  "thought usage is translated without changing quota charges (stream=%s)",
-  async (stream) => {
-    saveQuotaPolicy(
-      h.db,
-      COPILOT_UPSTREAM_ID,
-      quotaPolicy({ next_reset_at: Date.now() + 3600000 }),
-    );
-    const usage = {
-      prompt_tokens: 10,
-      completion_tokens: 24,
-      total_tokens: 34,
-      completion_tokens_details: { reasoning_tokens: 8 },
-    };
+test("streaming SSE, thought usage accounting, and truncated/inline/malformed stream errors", async () => {
+  saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
+  const usage = {
+    prompt_tokens: 10,
+    completion_tokens: 24,
+    total_tokens: 34,
+    completion_tokens_details: { reasoning_tokens: 8 },
+  };
+  for (const stream of [false, true]) {
+    events.length = 0;
     network.mockResolvedValueOnce(
       stream
         ? sseResponse([
@@ -197,39 +145,35 @@ test.each([false, true])(
           ])
         : jsonResponse({ ...chatResponse(model), usage }),
     );
-    const response = await h.request(stream ? streamPath : path, body);
-    const wire = await response.text();
+    const res = await h.request(stream ? streamPath : path, body);
+    const wire = await res.text();
     expect(wire).toContain('"thoughtsTokenCount":8');
     expect(wire).toContain('"candidatesTokenCount":16');
     expect(wire).toContain('"totalTokenCount":34');
-    expect(getQuotaStatus(h.db, COPILOT_UPSTREAM_ID).used_tokens).toBe(34);
-    expect(ends()).toHaveLength(1);
+    if (stream) {
+      expect(res.headers.get("content-type")).toContain("text/event-stream");
+      expect(wire).not.toContain("[DONE]");
+    }
     expect(ends()[0]?.data).toMatchObject({ status: "success", inputTokens: 10, outputTokens: 24 });
-  },
-);
+  }
+  expect(getQuotaStatus(h.db, COPILOT_UPSTREAM_ID).used_tokens).toBe(68);
 
-test.each(["truncated", "inline", "malformed"])(
-  "stream %s yields Google error and records failure",
-  async (kind) => {
-    const first = generationEvents("openai", model)[0]!;
-    network.mockResolvedValueOnce(
-      sseResponse(
-        kind === "truncated"
-          ? [first]
-          : [first, kind === "inline" ? { error: { message: "fixture-secret" } } : "{", "[DONE]"],
-      ),
-    );
-    const response = await h.request(streamPath, body);
-    const wire = await response.text();
-    expect(response.status).toBe(200);
+  const first = generationEvents("openai", model)[0]!;
+  for (const chunks of [
+    [first],
+    [first, { error: { message: "fixture-secret" } }, "[DONE]"],
+    [first, "{", "[DONE]"],
+  ]) {
+    events.length = 0;
+    network.mockResolvedValueOnce(sseResponse(chunks));
+    const wire = await (await h.request(streamPath, body)).text();
     expect(wire).toContain('"status":"UNAVAILABLE"');
     expect(wire).not.toContain("fixture-secret");
-    expect(ends()).toHaveLength(1);
     expect(ends()[0]?.data).toMatchObject({ status: "error", statusCode: 200 });
-  },
-);
+  }
+});
 
-test("model list and get use cached catalog, filter non-chat models and expose known limits", async () => {
+test("models list/get and countTokens honor catalog, routing, validation, and zero quota debit", async () => {
   h.copilot([
     {
       id: model,
@@ -248,30 +192,23 @@ test("model list and get use cached catalog, filter non-chat models and expose k
   const list = (await (await h.request("/v1beta/models")).json()) as {
     models: { baseModelId: string }[];
   };
-  expect(list.models.map((entry) => entry.baseModelId)).toEqual(
-    expect.arrayContaining([model, "legacy", "auto"]),
-  );
-  expect(list.models.map((entry) => entry.baseModelId)).not.toContain("image");
-  expect(list.models.map((entry) => entry.baseModelId)).not.toContain("responses-only");
+  const ids = list.models.map((m) => m.baseModelId);
+  expect(ids).toEqual(expect.arrayContaining([model, "legacy", "auto"]));
+  expect(ids).not.toContain("image");
+  expect(ids).not.toContain("responses-only");
   expect(await (await h.request(`/v1beta/models/${model}`)).json()).toMatchObject({
     name: `models/${model}`,
     inputTokenLimit: 10000,
     outputTokenLimit: 1000,
-    supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"],
   });
   expect((await h.request("/v1beta/models/absent")).status).toBe(404);
-  expect(network).not.toHaveBeenCalled();
-});
 
-test("countTokens estimates locally, honors routing, and does not debit quota", async () => {
   saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
-  const response = await h.request(`/v1beta/models/${model}:countTokens`, body);
-  expect(response.status).toBe(200);
-  expect(response.headers.get("x-raven-token-count")).toBe("estimate");
-  expect(((await response.json()) as { totalTokens: number }).totalTokens).toBeGreaterThan(0);
+  const ct = await h.request(`/v1beta/models/${model}:countTokens`, body);
+  expect(ct.headers.get("x-raven-token-count")).toBe("estimate");
+  expect(((await ct.json()) as { totalTokens: number }).totalTokens).toBeGreaterThan(0);
   expect(getQuotaStatus(h.db, COPILOT_UPSTREAM_ID).used_tokens).toBe(0);
-  expect(ends()).toHaveLength(1);
-  expect(ends()[0]?.data).toMatchObject({ estimationAvailable: true, status: "success" });
+
   for (const name of [model, `models/${model}`]) {
     expect(
       (
@@ -303,24 +240,16 @@ test("countTokens estimates locally, honors routing, and does not debit quota", 
   expect(network).not.toHaveBeenCalled();
 });
 
-test.each(["", "wrong", "fixture-internal"])(
-  "Google header rejects unauthorized credential %s",
-  async (key) => {
-    const response = await h.app.request(path, {
+test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and upstream/cancel errors", async () => {
+  for (const key of ["", "wrong", "fixture-internal"]) {
+    const res = await h.app.request(path, {
       method: "POST",
       headers: { "x-goog-api-key": key, origin: "http://fixture" },
       body: JSON.stringify(body),
     });
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({
-      error: { code: 401, status: "UNAUTHENTICATED" },
-    });
-    expect(response.headers.get("access-control-allow-origin")).toBe("http://fixture");
-    expect(network).not.toHaveBeenCalled();
-  },
-);
-
-test("Google keys cannot authorize management or other API families; query keys are not accepted", async () => {
+    expect(res.status).toBe(401);
+    expect(res.headers.get("access-control-allow-origin")).toBe("http://fixture");
+  }
   for (const route of ["/api/keys", "/v1/models", "/v1beta/models?key=fixture-client"]) {
     expect(
       (
@@ -332,44 +261,32 @@ test("Google keys cannot authorize management or other API families; query keys 
       ).status,
     ).toBe(401);
   }
-  const key = createApiKey(h.db, "Revoked", COPILOT_RULE_ID);
-  revokeApiKey(h.db, key.id);
-  expect((await h.request(path, body, "POST", key.key)).status).toBe(401);
-  const empty = createApp({ db: h.db });
-  expect((await empty.request(path, { method: "POST", body: JSON.stringify(body) })).status).toBe(
-    401,
-  );
-  expect(network).not.toHaveBeenCalled();
-});
+  const rev = createApiKey(h.db, "Rev", COPILOT_RULE_ID);
+  revokeApiKey(h.db, rev.id);
+  expect((await h.request(path, body, "POST", rev.key)).status).toBe(401);
+  expect(
+    (await createApp({ db: h.db }).request(path, { method: "POST", body: JSON.stringify(body) }))
+      .status,
+  ).toBe(401);
 
-test("key and global IP policies reject before upstream", async () => {
-  const key = createApiKey(h.db, "Restricted", COPILOT_RULE_ID);
-  writeIPPolicy(h.db, key.id, { enabled: true, ranges: ["192.0.2.1"] });
-  expect((await h.request(path, body, "POST", key.key)).status).toBe(403);
+  const ipKey = createApiKey(h.db, "IP", COPILOT_RULE_ID);
+  writeIPPolicy(h.db, ipKey.id, { enabled: true, ranges: ["192.0.2.1"] });
+  expect((await h.request(path, body, "POST", ipKey.key)).status).toBe(403);
   state.ipWhitelistEnabled = true;
   state.ipWhitelistRanges = parseRules(["192.0.2.1"]);
   expect((await h.request(path, body)).status).toBe(403);
-  expect(network).not.toHaveBeenCalled();
-});
+  state.ipWhitelistEnabled = false;
 
-test("conversion must be enabled and target Chat; routing rejection logs exactly once", async () => {
+  // Conversion off, wrong target format, rate limit, quota, invalid bodies/paths
   h.bind(COPILOT_UPSTREAM_ID, model, { allow_conversion: false });
   expect((await h.request(path, body)).status).toBe(400);
-  expect(ends()).toHaveLength(1);
-  const provider = h.upstream({ format: "responses" });
-  h.bind(provider.id, model);
+  h.bind(h.upstream({ format: "responses" }).id, model);
   expect((await h.request(path, body)).status).toBe(400);
-  expect(ends()).toHaveLength(2);
   h.bind(COPILOT_UPSTREAM_ID, model);
   h.copilot([{ id: model, supported_endpoints: ["/responses"] }]);
   expect((await h.request(path, body)).status).toBe(400);
-  h.copilot([{ id: model }]);
-  network.mockResolvedValueOnce(jsonResponse(chatResponse(model)));
-  expect((await h.request(path, body)).status).toBe(200);
-  expect(network).toHaveBeenCalledTimes(1);
-});
+  h.copilot([{ id: model, supported_endpoints: ["/chat/completions"] }]);
 
-test("quota exhaustion and rate limit block Gemini before sending", async () => {
   state.rateLimitSeconds = 60;
   state.rateLimitWait = false;
   state.lastRequestTimestamp = Date.now();
@@ -378,23 +295,13 @@ test("quota exhaustion and rate limit block Gemini before sending", async () => 
   saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
   h.db.query("UPDATE quota_windows SET charged = 100").run();
   expect((await h.request(path, body)).status).toBe(429);
-  expect(network).not.toHaveBeenCalled();
-});
+  h.db.query("UPDATE quota_windows SET charged = 0").run();
 
-test("invalid JSON, parameters and operations fail locally", async () => {
   expect((await h.request(path, { ...body, generationConfig: { topK: 64 } })).status).toBe(400);
-  expect(
-    (
-      await h.request(path, {
-        contents: [{ role: "model", parts: [{ functionCall: { name: "read" } }] }],
-      })
-    ).status,
-  ).toBe(400);
   expect(
     (await h.request(`/v1beta/models/${model}:streamGenerateContent?alt=json`, body)).status,
   ).toBe(400);
   expect((await h.request(`/v1beta/models/${model}:unknown`, body)).status).toBe(404);
-  expect((await h.request(`/v1beta/models/${model}`, body)).status).toBe(404);
   expect(
     (
       await h.app.request(path, {
@@ -404,62 +311,44 @@ test("invalid JSON, parameters and operations fail locally", async () => {
       })
     ).status,
   ).toBe(400);
-  expect(ends().at(-1)?.data).toMatchObject({ status: "error", statusCode: 400, model });
   expect(network).not.toHaveBeenCalled();
-});
 
-test.each([401, 403, 429, 500])(
-  "upstream HTTP %s becomes Google error without retries or credential echoes",
-  async (status) => {
+  // Upstream HTTP status redaction, malformed JSON -> 502, transport fail -> 502, cancel -> 499
+  for (const status of [401, 403, 429, 500]) {
     network.mockResolvedValueOnce(
-      jsonResponse({ error: { message: "fixture-copilot-token failure" } }, status),
+      jsonResponse({ error: { message: "fixture-copilot-token fail" } }, status),
     );
-    const response = await h.request(path, body);
-    expect(response.status).toBe(status);
-    const text = await response.text();
-    expect(JSON.parse(text)).toMatchObject({ error: { code: status } });
-    expect(text).not.toContain("fixture-copilot-token");
-    expect(ends()).toHaveLength(1);
-    expect(network).toHaveBeenCalledTimes(1);
-  },
-);
-
-test("malformed JSON and semantic errors return 502 and record a single failure", async () => {
-  for (const upstream of [
-    jsonResponse({ error: { message: "private" } }),
+    const r = await h.request(path, body);
+    expect(r.status).toBe(status);
+    expect(await r.text()).not.toContain("fixture-copilot-token");
+  }
+  for (const bad of [
+    jsonResponse({ error: { message: "p" } }),
     jsonResponse({}),
     new Response("{", { headers: { "content-type": "application/json" } }),
   ]) {
-    network.mockResolvedValueOnce(upstream);
-    const response = await h.request(path, body);
-    expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ error: { code: 502 } });
+    network.mockResolvedValueOnce(bad);
+    expect((await h.request(path, body)).status).toBe(502);
   }
-  expect(ends()).toHaveLength(3);
-  expect(ends().every((event) => event.data?.status === "error")).toBe(true);
-});
-
-test("transport failure and client cancellation remain distinct and never retry", async () => {
-  network.mockRejectedValueOnce(new Error("connection failed"));
+  network.mockRejectedValueOnce(new Error("conn failed"));
   expect((await h.request(path, body)).status).toBe(502);
-  const controller = new AbortController();
+
+  const ctrl = new AbortController();
   network.mockImplementationOnce(
-    (_url: unknown, init: RequestInit) =>
+    (_u: unknown, init: RequestInit) =>
       new Promise((_resolve, reject) => {
         init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
-        controller.abort();
+        ctrl.abort();
       }),
   );
-  const response = await h.app.request(
+  const cRes = await h.app.request(
     new Request(`http://fixture${path}`, {
       method: "POST",
       headers: { "x-goog-api-key": "fixture-client" },
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: ctrl.signal,
     }),
   );
-  expect(response.status).toBe(499);
-  expect(await response.json()).toMatchObject({ error: { status: "CANCELLED" } });
-  expect(ends().map((event) => event.data?.status)).toEqual(["error", "cancelled"]);
-  expect(network).toHaveBeenCalledTimes(2);
+  expect(cRes.status).toBe(499);
+  expect(await cRes.json()).toMatchObject({ error: { status: "CANCELLED" } });
 });

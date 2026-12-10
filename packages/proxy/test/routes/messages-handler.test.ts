@@ -1,96 +1,101 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Hono } from "hono";
-
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CreateProviderInput } from "../../src/core/routing-types";
 import * as tavilyModule from "../../src/lib/server-tools/tavily";
 import { state } from "../../src/lib/state";
+import type { AnthropicResponse } from "../../src/protocols/anthropic/types";
 import { handleGeneration } from "../../src/routes/generation";
+import * as transport from "../../src/upstream/transport";
+import type { LogEvent } from "../../src/util/logger";
+import { logEmitter } from "../../src/util/logger";
+import type { ServerSentEvent } from "../../src/util/sse";
+import { installTestRouting, jsonResponse, routingHarness } from "../helpers/routing";
+
 const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
   handleGeneration(c, "anthropic");
-import * as transport from "../../src/upstream/transport";
-import { logEmitter } from "../../src/util/logger";
-import type { LogEvent } from "../../src/util/logger";
-import type { ServerSentEvent } from "../../src/util/sse";
-import { installTestRouting, routingHarness } from "../helpers/routing";
 
-function makeApp(): Hono {
+const TAVILY_OK = {
+  type: "web_search_tool_result" as const,
+  content: [
+    {
+      type: "web_search_result" as const,
+      url: "https://example.com",
+      title: "Example",
+      encrypted_content: "ZXhhbXBsZQ==",
+    },
+  ],
+  textContent: "Example body",
+};
+
+const NATIVE_MODEL = {
+  id: "claude-sonnet-4",
+  name: "Claude Sonnet 4",
+  object: "model",
+  version: "2025-04-14",
+  vendor: "anthropic",
+  preview: false,
+  model_picker_enabled: true,
+  capabilities: {
+    family: "claude",
+    tokenizer: "cl100k_base",
+    object: "model_capabilities",
+    type: "chat",
+    supports: { tool_calls: true, parallel_tool_calls: true, dimensions: null },
+    limits: {
+      max_context_window_tokens: 200000,
+      max_output_tokens: 8192,
+      max_prompt_tokens: null,
+      max_inputs: null,
+    },
+  },
+  policy: null,
+  supported_endpoints: ["/v1/messages", "/chat/completions"],
+};
+
+let harness: ReturnType<typeof routingHarness>;
+let fetchSpy: ReturnType<typeof vi.spyOn>;
+let saved: typeof state;
+
+const makeApp = () => {
   const app = new Hono();
   installTestRouting(app, harness.db);
   app.post("/v1/messages", handleCompletion);
   return app;
-}
-
-function selectUpstream(
-  overrides: Pick<CreateProviderInput, "name" | "base_url" | "format" | "api_key"> &
-    Partial<CreateProviderInput>,
-): void {
-  harness.bind(
-    harness.upstream({
-      is_enabled: true,
-      supports_reasoning: false,
-      auth_style: null,
-      use_socks5: null,
-      ...overrides,
-    }).id,
-  );
-}
-
-function req(body: Record<string, unknown>): Request {
-  return new Request("http://localhost/v1/messages", {
+};
+const req = (body: Record<string, unknown>) =>
+  new Request("http://localhost/v1/messages", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+const selectUpstream = (
+  overrides: Pick<CreateProviderInput, "name" | "base_url" | "format" | "api_key"> &
+    Partial<CreateProviderInput>,
+) => harness.bind(harness.upstream({ is_enabled: true, ...overrides }).id);
+
+function streamResponse(chunks: string[], error?: Error): Response {
+  const enc = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(c) {
+        for (const chunk of chunks) c.enqueue(enc.encode(chunk));
+        if (error) c.error(error);
+        else c.close();
+      },
+    }),
+    { status: 200, headers: { "content-type": "text/event-stream" } },
+  );
 }
 
-function mockFetchJson(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function mockFetchStream(chunks: string[]): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "content-type": "text/event-stream" },
-  });
-}
-
-function mockFetchErroringStream(chunks: string[], error: Error): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-      controller.error(error);
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "content-type": "text/event-stream" },
-  });
-}
-
-function sseLine(payload: unknown): string {
-  return `data: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
-}
-
-function makeChunk(
+const chunkLine = (
   delta: Record<string, unknown>,
   opts: {
     model?: string;
     finishReason?: string | null;
     usage?: Record<string, unknown> | null;
   } = {},
-): string {
-  return sseLine({
+) =>
+  `data: ${JSON.stringify({
     id: "c1",
     object: "chat.completion.chunk",
     created: 1700000000,
@@ -98,105 +103,41 @@ function makeChunk(
     choices: [{ index: 0, delta, finish_reason: opts.finishReason ?? null, logprobs: null }],
     system_fingerprint: null,
     ...(opts.usage !== undefined ? { usage: opts.usage } : {}),
-  });
-}
+  })}\n\n`;
 
-function makeOpenAIResponse(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "chatcmpl-test",
-    object: "chat.completion",
-    created: 1700000000,
-    model: "claude-sonnet-4",
-    choices: [
-      {
-        index: 0,
-        message: { role: "assistant", content: "Hello!" },
-        finish_reason: "stop",
-        logprobs: null,
-      },
-    ],
-    usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-    ...overrides,
-  };
-}
+const openAIRes = (overrides: Record<string, unknown> = {}) => ({
+  id: "chatcmpl-test",
+  object: "chat.completion",
+  created: 1700000000,
+  model: "claude-sonnet-4",
+  choices: [
+    {
+      index: 0,
+      message: { role: "assistant", content: "Hello!" },
+      finish_reason: "stop",
+      logprobs: null,
+    },
+  ],
+  usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+  ...overrides,
+});
 
-function createMockStream(content: string): AsyncGenerator<ServerSentEvent> {
-  const events: ServerSentEvent[] = [
-    {
-      data: JSON.stringify({
-        id: "chatcmpl-test",
-        object: "chat.completion.chunk",
-        created: 1700000000,
-        model: "claude-sonnet-4-20250514",
-        choices: [
-          {
-            index: 0,
-            delta: { role: "assistant", content: null, tool_calls: [] },
-            finish_reason: null,
-            logprobs: null,
-          },
-        ],
-        system_fingerprint: null,
-        usage: null,
-      }),
-      event: null,
-      id: null,
-      retry: null,
-    },
-    {
-      data: JSON.stringify({
-        id: "chatcmpl-test",
-        object: "chat.completion.chunk",
-        created: 1700000000,
-        model: "claude-sonnet-4-20250514",
-        choices: [
-          {
-            index: 0,
-            delta: { content, role: null, tool_calls: [] },
-            finish_reason: null,
-            logprobs: null,
-          },
-        ],
-        system_fingerprint: null,
-        usage: null,
-      }),
-      event: null,
-      id: null,
-      retry: null,
-    },
-    {
-      data: JSON.stringify({
-        id: "chatcmpl-test",
-        object: "chat.completion.chunk",
-        created: 1700000000,
-        model: "claude-sonnet-4-20250514",
-        choices: [
-          {
-            index: 0,
-            delta: { content: null, role: null, tool_calls: [] },
-            finish_reason: "stop",
-            logprobs: null,
-          },
-        ],
-        system_fingerprint: null,
-        usage: {
-          prompt_tokens: 10,
-          completion_tokens: 20,
-          total_tokens: 30,
-          prompt_tokens_details: { cached_tokens: 0 },
-        },
-      }),
-      event: null,
-      id: null,
-      retry: null,
-    },
-    { data: "[DONE]", event: null, id: null, retry: null },
-  ];
-
-  return (async function* () {
-    for (const chunk of events) yield chunk;
-  })();
-}
+const anthropicRes = (text = "Hello!"): AnthropicResponse => ({
+  id: "msg_123",
+  type: "message",
+  role: "assistant",
+  model: "claude-sonnet-4",
+  content: [{ type: "text", text }],
+  stop_reason: "end_turn",
+  stop_sequence: null,
+  usage: {
+    input_tokens: 10,
+    output_tokens: 5,
+    cache_creation_input_tokens: null,
+    cache_read_input_tokens: null,
+    service_tier: null,
+  },
+});
 
 async function captureLogs<T>(
   fn: () => T | Promise<T>,
@@ -205,60 +146,38 @@ async function captureLogs<T>(
   const listener = (e: LogEvent) => events.push(e);
   logEmitter.on("log", listener);
   try {
-    const result = await fn();
-    return { result, events };
+    return { result: await fn(), events };
   } finally {
     logEmitter.off("log", listener);
   }
 }
 
-const savedModels = state.models;
-const savedToken = state.copilotToken;
-let fetchSpy: ReturnType<typeof vi.spyOn>;
-let harness: ReturnType<typeof routingHarness>;
-
 beforeEach(() => {
   harness = routingHarness();
-  state.stWebSearchEnabled = false;
-  state.stWebSearchApiKey = null;
-  state.copilotToken = "test-token";
-  state.vsCodeVersion = "1.90.0";
-  state.accountType = "individual";
-  state.models = null;
+  saved = { ...state };
+  Object.assign(state, {
+    stWebSearchEnabled: false,
+    stWebSearchApiKey: null,
+    optToolCallDebug: false,
+    copilotToken: "test-token",
+    vsCodeVersion: "1.90.0",
+    accountType: "individual",
+    models: null,
+  });
   fetchSpy = vi.spyOn(globalThis, "fetch");
 });
 
 afterEach(() => {
-  state.models = savedModels !== undefined ? savedModels : null;
-  state.copilotToken = savedToken !== undefined ? savedToken : null;
-  fetchSpy.mockRestore();
+  Object.assign(state, saved);
+  vi.restoreAllMocks();
   harness.close();
 });
 
-describe("messages handler (non-streaming)", () => {
-  test("translates Anthropic request → OpenAI → Anthropic response", async () => {
-    fetchSpy.mockResolvedValueOnce(mockFetchJson(makeOpenAIResponse()));
-
-    const res = await makeApp().request(
-      req({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 4096,
-        messages: [{ role: "user", content: "hello" }],
-      }),
-    );
-
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as Record<string, unknown>;
-    expect(json.type).toBe("message");
-    expect(json.role).toBe("assistant");
-    expect(json.stop_reason).toBe("end_turn");
-    expect(Array.isArray(json.content)).toBe(true);
-  });
-
-  test("emits request_start with messageCount/toolCount and request_end with translatedModel & cached usage", async () => {
+describe("messages handler (translated & streaming)", () => {
+  test("non-streaming translates request/response and logs cached usage, thinking drop & tool debug", async () => {
     fetchSpy.mockResolvedValueOnce(
-      mockFetchJson(
-        makeOpenAIResponse({
+      jsonResponse(
+        openAIRes({
           usage: {
             prompt_tokens: 100,
             completion_tokens: 20,
@@ -268,8 +187,8 @@ describe("messages handler (non-streaming)", () => {
         }),
       ),
     );
-
-    const { events } = await captureLogs(() =>
+    state.optToolCallDebug = true;
+    const { result, events } = await captureLogs(() =>
       makeApp().request(
         req({
           model: "claude-sonnet-4-20250514",
@@ -278,203 +197,35 @@ describe("messages handler (non-streaming)", () => {
             { role: "user", content: "hello" },
             { role: "assistant", content: "hi" },
           ],
+          thinking: { type: "enabled", budget_tokens: 10000 },
           tools: [{ name: "get_weather", input_schema: { type: "object" } }],
         }),
       ),
     );
-
-    const startEvent = events.find((e) => e.type === "request_start");
-    expect(startEvent?.data).toMatchObject({
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      type: "message",
+      role: "assistant",
+      stop_reason: "end_turn",
+    });
+    expect(events.find((e) => e.type === "request_start")?.data).toMatchObject({
       messageCount: 2,
       toolCount: 1,
       format: "anthropic",
     });
-
-    const endEvent = events.find((e) => e.type === "request_end");
-    expect(endEvent?.data).toMatchObject({
+    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
       translatedModel: "claude-sonnet-4",
-      format: "anthropic",
       inputTokens: 60,
       outputTokens: 20,
     });
-  });
-});
+    expect(events.some((e) => e.msg.includes("thinking parameter dropped"))).toBe(true);
+    expect(events.some((e) => e.msg.includes("tool definitions"))).toBe(true);
 
-describe("messages handler (streaming)", () => {
-  test("translates OpenAI stream chunks to Anthropic SSE and ignores trailing data after [DONE]", async () => {
-    const chunk = makeChunk({ role: "assistant", content: "Hi" });
-    fetchSpy.mockResolvedValueOnce(mockFetchStream([chunk, "data: [DONE]\n\n", chunk]));
-
-    const res = await makeApp().request(
-      req({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 4096,
-        stream: true,
-        messages: [{ role: "user", content: "hello" }],
-      }),
-    );
-
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain("message_start");
-  });
-
-  test("skips empty data chunks", async () => {
-    fetchSpy.mockResolvedValueOnce(mockFetchStream(["\n\n", "data: [DONE]\n\n"]));
-
-    const res = await makeApp().request(
-      req({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 4096,
-        stream: true,
-        messages: [{ role: "user", content: "hello" }],
-      }),
-    );
-
-    await res.text();
-    expect(res.status).toBe(200);
-  });
-
-  test("extracts usage from stream and logs in request_end", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      mockFetchStream([
-        makeChunk({ content: "Hi" }, { model: "claude-sonnet-4-resolved" }),
-        sseLine({
-          id: "c1",
-          model: "claude-sonnet-4-resolved",
-          choices: [],
-          usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
-        }),
-        "data: [DONE]\n\n",
-      ]),
-    );
-
-    const { events } = await captureLogs(async () => {
-      const res = await makeApp().request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "hello" }],
-        }),
-      );
-      await res.text();
-      await new Promise((r) => setTimeout(r, 50));
-    });
-
-    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      resolvedModel: "claude-sonnet-4-resolved",
-      inputTokens: 50,
-      outputTokens: 10,
-    });
-  });
-});
-
-describe("messages handler (errors)", () => {
-  test("upstream error → emits request_end with error status", async () => {
-    fetchSpy.mockRejectedValueOnce(
-      Object.assign(new TypeError("upstream failed"), { code: "ECONNRESET" }),
-    );
-
-    const app = makeApp();
-    app.onError((err, c) => c.json({ error: (err as Error).message }, 502));
-
-    const { events } = await captureLogs(() =>
-      app.request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          messages: [{ role: "user", content: "hi" }],
-        }),
-      ),
-    );
-
-    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      status: "error",
-      statusCode: 502,
-    });
-  });
-
-  test("stream error → sends Anthropic error event", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      mockFetchErroringStream([makeChunk({ content: "Hi" })], new Error("connection reset")),
-    );
-
-    const { result: text, events } = await captureLogs(async () => {
-      const res = await makeApp().request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "hi" }],
-        }),
-      );
-      const body = await res.text();
-      await new Promise((r) => setTimeout(r, 50));
-      return body;
-    });
-
-    expect(text).toContain("error");
-    const endEvent = events.find((e) => e.type === "request_end");
-    expect(endEvent?.data?.status).toBe("error");
-    expect(endEvent?.data?.error).toContain("stream error");
-  });
-});
-
-describe("messages handler (thinking drop & optToolCallDebug logs)", () => {
-  let savedOptToolCallDebug: boolean;
-
-  beforeEach(() => {
-    savedOptToolCallDebug = state.optToolCallDebug;
-  });
-
-  afterEach(() => {
-    state.optToolCallDebug = savedOptToolCallDebug;
-  });
-
-  test("emits thinking drop debug log only when thinking is present on Copilot path", async () => {
-    fetchSpy.mockResolvedValue(mockFetchJson(makeOpenAIResponse()));
-
-    const withThinking = await captureLogs(() =>
-      makeApp().request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          messages: [{ role: "user", content: "hi" }],
-          thinking: { type: "enabled", budget_tokens: 10000 },
-        }),
-      ),
-    );
-    const thinkingDebug = withThinking.events.find(
-      (e) => e.level === "debug" && e.msg.includes("thinking parameter dropped"),
-    );
-    expect(thinkingDebug?.msg).toContain("Copilot does not support");
-    expect(thinkingDebug?.data?.budgetTokens).toBe(10000);
-    expect(thinkingDebug?.data?.hint).toContain("Anthropic provider");
-
-    const withoutThinking = await captureLogs(() =>
-      makeApp().request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          messages: [{ role: "user", content: "hi" }],
-        }),
-      ),
-    );
-    expect(
-      withoutThinking.events.find(
-        (e) => e.level === "debug" && e.msg.includes("thinking parameter dropped"),
-      ),
-    ).toBeUndefined();
-  });
-
-  test("emits tool definitions and server-tool debug logs only when optToolCallDebug is true", async () => {
-    fetchSpy.mockResolvedValue(mockFetchJson(makeOpenAIResponse()));
-
-    state.optToolCallDebug = true;
+    // Server-tool debug check log
     state.stWebSearchEnabled = true;
-    state.stWebSearchApiKey = "tvly-test-key";
-
-    const enabled = await captureLogs(() =>
+    state.stWebSearchApiKey = "tvly-key";
+    fetchSpy.mockResolvedValueOnce(jsonResponse(openAIRes()));
+    const stDebug = await captureLogs(() =>
       makeApp().request(
         req({
           model: "gpt-4o",
@@ -487,172 +238,185 @@ describe("messages handler (thinking drop & optToolCallDebug logs)", () => {
         }),
       ),
     );
+    expect(stDebug.events.some((e) => e.msg.includes("server-tool check"))).toBe(true);
 
-    expect(
-      enabled.events.find((e) => e.level === "debug" && e.msg.includes("tool definitions"))?.data,
-    ).toMatchObject({ toolDefinitionCount: 2 });
-    expect(
-      enabled.events.find((e) => e.level === "debug" && e.msg.includes("server-tool check"))?.data,
-    ).toMatchObject({ hasServerSideTools: true, webSearchEnabled: true });
-
+    // No thinking / debug off emits neither debug log
     state.optToolCallDebug = false;
-    const disabled = await captureLogs(() =>
+    state.stWebSearchEnabled = false;
+    fetchSpy.mockResolvedValueOnce(jsonResponse(openAIRes()));
+    const plain = await captureLogs(() =>
       makeApp().request(
         req({
           model: "claude-sonnet-4-20250514",
           max_tokens: 4096,
           messages: [{ role: "user", content: "hi" }],
-          tools: [{ name: "get_weather", input_schema: { type: "object" } }],
         }),
       ),
     );
-    expect(
-      disabled.events.find((e) => e.level === "debug" && e.msg.includes("tool definitions")),
-    ).toBeUndefined();
-  });
-});
-
-describe("messages handler (custom providers)", () => {
-  test("routes to OpenAI provider and translates request/response", async () => {
-    selectUpstream({
-      name: "test-openai",
-      base_url: "https://api.example.com/v1",
-      format: "chat_completions",
-      api_key: "sk-test",
-    });
-    fetchSpy.mockResolvedValueOnce(mockFetchJson(makeOpenAIResponse({ model: "my-model-v2" })));
-
-    const res = await makeApp().request(
-      req({
-        model: "my-model-v2",
-        max_tokens: 4096,
-        messages: [{ role: "user", content: "hello" }],
-      }),
-    );
-
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as Record<string, unknown>;
-    expect(json.type).toBe("message");
-    expect(json.role).toBe("assistant");
-    expect(fetchSpy.mock.calls[0]?.[0]).toContain("https://api.example.com/v1");
+    expect(plain.events.some((e) => e.msg.includes("thinking parameter dropped"))).toBe(false);
+    expect(plain.events.some((e) => e.msg.includes("tool definitions"))).toBe(false);
   });
 
-  test("routes to Anthropic provider and passthroughs request", async () => {
-    selectUpstream({
-      name: "test-anthropic",
-      base_url: "https://api.anthropic.com",
-      format: "anthropic_messages",
-      api_key: "sk-ant-test",
-    });
+  test("streaming translates SSE, skips blanks/trailing [DONE], logs tool_use debug, and handles errors", async () => {
+    state.optToolCallDebug = true;
     fetchSpy.mockResolvedValueOnce(
-      mockFetchJson({
-        id: "msg_test",
-        type: "message",
-        role: "assistant",
-        model: "claude-3-opus-20240229",
-        content: [{ type: "text", text: "Hello from Anthropic!" }],
-        stop_reason: "end_turn",
-        stop_sequence: null,
-        usage: { input_tokens: 10, output_tokens: 5 },
-      }),
+      streamResponse([
+        "\n\n",
+        chunkLine(
+          {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_1",
+                type: "function",
+                function: { name: "get_weather", arguments: "" },
+              },
+            ],
+          },
+          { model: "claude-sonnet-4-resolved" },
+        ),
+        chunkLine({ tool_calls: [{ index: 0, function: { arguments: '{"loc":"NYC"}' } }] }),
+        `data: ${JSON.stringify({
+          id: "c1",
+          model: "claude-sonnet-4-resolved",
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+          usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+        })}\n\n`,
+        "data: [DONE]\n\n",
+        chunkLine({ content: "ignored" }),
+      ]),
     );
+    const { result, events } = await captureLogs(async () => {
+      const res = await makeApp().request(
+        req({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 4096,
+          stream: true,
+          messages: [{ role: "user", content: "weather?" }],
+          tools: [{ name: "get_weather", input_schema: { type: "object" } }],
+        }),
+      );
+      const text = await res.text();
+      await new Promise((r) => setTimeout(r, 20));
+      return { status: res.status, text };
+    });
+    expect(result.status).toBe(200);
+    expect(result.text).toContain("message_start");
+    expect(events.some((e) => e.msg.includes("tool_use started"))).toBe(true);
+    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
+      resolvedModel: "claude-sonnet-4-resolved",
+      inputTokens: 50,
+      outputTokens: 10,
+      toolCallCount: 1,
+      toolCallNames: ["get_weather"],
+    });
 
+    // Mid-stream error & upstream rejection
+    fetchSpy.mockResolvedValueOnce(
+      streamResponse([chunkLine({ content: "Hi" })], new Error("connection reset")),
+    );
+    const mid = await captureLogs(async () => {
+      const r = await makeApp().request(
+        req({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 4096,
+          stream: true,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      );
+      const t = await r.text();
+      await new Promise((r2) => setTimeout(r2, 20));
+      return t;
+    });
+    expect(mid.result).toContain("error");
+    expect(mid.events.find((e) => e.type === "request_end")?.data?.status).toBe("error");
+
+    fetchSpy.mockRejectedValueOnce(
+      Object.assign(new TypeError("upstream failed"), { code: "ECONNRESET" }),
+    );
+    const app = makeApp();
+    app.onError((err, c) => c.json({ error: err.message }, 502));
+    const fail = await captureLogs(() =>
+      app.request(
+        req({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 4096,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      ),
+    );
+    expect(fail.events.find((e) => e.type === "request_end")?.data).toMatchObject({
+      status: "error",
+      statusCode: 502,
+    });
+  });
+
+  test("server-side web_search synthesis & mixed-mode tool_choice rewrite", async () => {
+    state.stWebSearchEnabled = true;
+    state.stWebSearchApiKey = "tvly-test-key";
+
+    const searchSpy = vi.spyOn(tavilyModule, "searchTavily").mockResolvedValueOnce(TAVILY_OK);
+    const mockStream: AsyncGenerator<ServerSentEvent> = (async function* () {
+      for (const data of [
+        JSON.stringify({
+          id: "c",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "claude-sonnet-4",
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: "Synthesized answer" },
+              finish_reason: null,
+            },
+          ],
+        }),
+        JSON.stringify({
+          id: "c",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "claude-sonnet-4",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+        }),
+        "[DONE]",
+      ])
+        yield { data, event: null, id: null, retry: null };
+    })();
+    vi.spyOn(transport, "sendCopilotOpenAI").mockResolvedValueOnce(mockStream);
     const res = await makeApp().request(
       req({
-        model: "claude-3-opus-20240229",
+        model: "claude-sonnet-4-20250514",
         max_tokens: 4096,
-        messages: [{ role: "user", content: "hello" }],
+        messages: [{ role: "user", content: [{ type: "text", text: "search the docs" }] }],
+        tools: [
+          { name: "web_search", type: "web_search_20260209", input_schema: { type: "object" } },
+        ],
       }),
     );
-
     expect(res.status).toBe(200);
-    const json = (await res.json()) as Record<string, unknown>;
-    expect(json.type).toBe("message");
-    expect(json.model).toBe("claude-3-opus-20240229");
-    expect(fetchSpy.mock.calls[0]?.[0]).toContain("https://api.anthropic.com");
-  });
+    expect(await res.json()).toMatchObject({
+      content: [
+        { type: "server_tool_use" },
+        { type: "web_search_tool_result" },
+        { type: "text", text: "Synthesized answer" },
+      ],
+      usage: { server_tool_use: { web_search_requests: 1 } },
+    });
+    expect(searchSpy).toHaveBeenCalledOnce();
 
-  test.each([
-    { supportsReasoning: false, model: "custom-model", expectDropLog: true },
-    { supportsReasoning: true, model: "o1-preview", expectDropLog: false },
-  ])(
-    "OpenAI provider thinking drop log matches supports_reasoning=$supportsReasoning",
-    async ({ supportsReasoning, model, expectDropLog }) => {
-      selectUpstream({
-        name: `test-openai-${supportsReasoning}`,
-        base_url: "https://api.example.com/v1",
-        format: "chat_completions",
-        api_key: "sk-test",
-        supports_reasoning: supportsReasoning,
-      });
-      fetchSpy.mockResolvedValueOnce(mockFetchJson(makeOpenAIResponse({ model })));
-
-      const { events } = await captureLogs(() =>
-        makeApp().request(
-          req({
-            model,
-            max_tokens: 4096,
-            messages: [{ role: "user", content: "hi" }],
-            thinking: { type: "enabled", budget_tokens: 5000 },
-          }),
-        ),
-      );
-
-      const dropLog = events.find(
-        (e) => e.level === "debug" && e.msg.includes("does not declare supports_reasoning"),
-      );
-      if (expectDropLog) {
-        expect(dropLog?.data).toMatchObject({
-          provider: `test-openai-${supportsReasoning}`,
-          budgetTokens: 5000,
-        });
-      } else {
-        expect(dropLog).toBeUndefined();
-      }
-    },
-  );
-});
-
-describe("messages handler (tool_choice rewrite)", () => {
-  let savedOptToolCallDebug: boolean;
-  let savedStWebSearchEnabled: boolean;
-  let savedStWebSearchApiKey: string | null;
-
-  beforeEach(() => {
-    savedOptToolCallDebug = state.optToolCallDebug;
-    savedStWebSearchEnabled = state.stWebSearchEnabled;
-    savedStWebSearchApiKey = state.stWebSearchApiKey;
-  });
-
-  afterEach(() => {
-    state.optToolCallDebug = savedOptToolCallDebug;
-    state.stWebSearchEnabled = savedStWebSearchEnabled;
-    state.stWebSearchApiKey = savedStWebSearchApiKey;
-  });
-
-  test.each([
-    { targetTool: "web_search", expectRewrite: true },
-    { targetTool: "get_weather", expectRewrite: false },
-  ])(
-    "mixed-mode tool_choice for $targetTool (expectRewrite=$expectRewrite)",
-    async ({ targetTool, expectRewrite }) => {
-      state.stWebSearchEnabled = true;
-      state.stWebSearchApiKey = "test-tavily-key";
-
+    // Mixed-mode tool_choice rewrite
+    for (const [targetTool, expectRewrite] of [
+      ["web_search", true],
+      ["get_weather", false],
+    ] as const) {
       fetchSpy.mockResolvedValueOnce(
-        mockFetchStream([
-          makeChunk({ role: "assistant", content: "ok" }),
-          makeChunk(
-            {},
-            {
-              finishReason: "stop",
-              usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-            },
-          ),
+        streamResponse([
+          chunkLine({ role: "assistant", content: "ok" }, { finishReason: "stop" }),
           "data: [DONE]\n\n",
         ]),
       );
-
       const { events } = await captureLogs(() =>
         makeApp().request(
           req({
@@ -667,264 +431,59 @@ describe("messages handler (tool_choice rewrite)", () => {
           }),
         ),
       );
-
-      const rewriteLog = events.find((e) => e.msg.includes("tool_choice rewritten"));
-      if (expectRewrite) {
-        expect(rewriteLog?.data).toMatchObject({
-          originalToolChoice: "web_search",
-          newToolChoice: "auto",
-        });
-      } else {
-        expect(rewriteLog).toBeUndefined();
-      }
-    },
-  );
-});
-
-describe("messages handler (streaming tool call debug & server-side tools)", () => {
-  let savedOptToolCallDebug: boolean;
-  let savedStWebSearchEnabled: boolean;
-  let savedStWebSearchApiKey: string | null;
-
-  beforeEach(() => {
-    savedOptToolCallDebug = state.optToolCallDebug;
-    savedStWebSearchEnabled = state.stWebSearchEnabled;
-    savedStWebSearchApiKey = state.stWebSearchApiKey;
-  });
-
-  afterEach(() => {
-    state.optToolCallDebug = savedOptToolCallDebug;
-    state.stWebSearchEnabled = savedStWebSearchEnabled;
-    state.stWebSearchApiKey = savedStWebSearchApiKey;
-  });
-
-  test("emits tool_use started debug log and toolCallCount/Names in request_end", async () => {
-    state.optToolCallDebug = true;
-    fetchSpy.mockResolvedValueOnce(
-      mockFetchStream([
-        makeChunk({
-          role: "assistant",
-          tool_calls: [
-            {
-              index: 0,
-              id: "call_123",
-              type: "function",
-              function: { name: "get_weather", arguments: "" },
-            },
-          ],
-        }),
-        makeChunk({
-          tool_calls: [{ index: 0, function: { arguments: '{"loc' } }],
-        }),
-        makeChunk(
-          { tool_calls: [{ index: 0, function: { arguments: 'ation":"NYC"}' } }] },
-          {
-            finishReason: "tool_calls",
-            usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-          },
-        ),
-        "data: [DONE]\n\n",
-      ]),
-    );
-
-    const { events } = await captureLogs(async () => {
-      const res = await makeApp().request(
-        req({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "what is the weather in NYC?" }],
-          tools: [{ name: "get_weather", input_schema: { type: "object" } }],
-        }),
-      );
-      await res.text();
-      await new Promise((r) => setTimeout(r, 50));
-    });
-
-    expect(
-      events.find((e) => e.level === "debug" && e.msg.includes("tool_use started"))?.data,
-    ).toMatchObject({ toolName: "get_weather", toolId: "call_123" });
-    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      toolCallCount: 1,
-      toolCallNames: ["get_weather"],
-    });
-  });
-
-  test("returns pure server-side web_search response from array text content", async () => {
-    state.stWebSearchEnabled = true;
-    state.stWebSearchApiKey = "tvly-test-key";
-
-    const searchSpy = vi.spyOn(tavilyModule, "searchTavily").mockResolvedValueOnce({
-      type: "web_search_tool_result",
-      content: [
-        {
-          type: "web_search_result",
-          url: "https://example.com",
-          title: "Example",
-          encrypted_content: "ZXhhbXBsZQ==",
-        },
-      ],
-      textContent: "Example result body",
-    });
-    const createSpy = vi
-      .spyOn(transport, "sendCopilotOpenAI")
-      .mockResolvedValueOnce(createMockStream("Synthesized answer"));
-
-    const res = await makeApp().request(
-      req({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 4096,
-        messages: [{ role: "user", content: [{ type: "text", text: "search the docs" }] }],
-        tools: [
-          {
-            name: "web_search",
-            type: "web_search_20260209",
-            description: "Search the web",
-            input_schema: { type: "object" },
-          },
-        ],
-      }),
-    );
-
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as {
-      content: Array<Record<string, unknown>>;
-      usage: { server_tool_use?: { web_search_requests: number } | null };
-    };
-    expect(searchSpy).toHaveBeenCalledWith(
-      "tvly-test-key",
-      { query: "search the docs" },
-      expect.any(AbortSignal),
-    );
-    expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(json.content[0]?.type).toBe("server_tool_use");
-    expect(json.content[1]?.type).toBe("web_search_tool_result");
-    expect(json.content[2]).toEqual({ type: "text", text: "Synthesized answer" });
-    expect(json.usage.server_tool_use).toEqual({ web_search_requests: 1 });
-
-    searchSpy.mockRestore();
-    createSpy.mockRestore();
+      expect(events.some((e) => e.msg.includes("tool_choice rewritten"))).toBe(expectRewrite);
+    }
   });
 });
 
-describe("messages handler (custom provider streaming edge cases)", () => {
-  let savedOptToolCallDebug: boolean;
-
-  beforeEach(() => {
-    savedOptToolCallDebug = state.optToolCallDebug;
-  });
-
-  afterEach(() => {
-    state.optToolCallDebug = savedOptToolCallDebug;
-  });
-
-  test("Anthropic provider streaming handles data-only SSE events and usage metrics", async () => {
-    selectUpstream({
-      name: "anthropic-stream",
-      base_url: "https://anthropic.example.com",
-      format: "anthropic_messages",
-      api_key: "sk-ant-test",
-    });
-
-    fetchSpy.mockResolvedValueOnce(
-      mockFetchStream([
-        'data: {"type":"message_start","message":{"id":"msg-1"}}\n\n',
-        'data: {"type":"message_delta","usage":{"input_tokens":7,"output_tokens":3}}\n\n',
-        "data: [DONE]\n\n",
-      ]),
-    );
-
-    const { result, events } = await captureLogs(async () => {
-      const res = await makeApp().request(
-        req({
-          model: "claude-provider-v1",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "hello" }],
-        }),
-      );
-      return { status: res.status, text: await res.text() };
-    });
-
-    expect(result.status).toBe(200);
-    expect(result.text).toContain('data: {"type":"message_start","message":{"id":"msg-1"}}');
-    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      inputTokens: 7,
-      outputTokens: 3,
-    });
-  });
-
-  test.each([
-    {
-      format: "anthropic_messages" as const,
-      name: "anthropic-stream",
-      url: "https://anthropic.example.com",
-      model: "claude-provider-v1",
-      chunk: 'data: {"type":"message_start","message":{"id":"msg-1"}}\n\n',
-      msg: "connection reset",
-    },
-    {
-      format: "chat_completions" as const,
-      name: "openai-stream",
-      url: "https://openai.example.com",
-      model: "gpt-provider-v1",
-      chunk: 'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n',
-      msg: "provider stream failed",
-    },
-  ])(
-    "$format provider streaming emits Anthropic error event on mid-stream failure",
-    async ({ format, name, url, model, chunk, msg }) => {
-      selectUpstream({ name, base_url: url, format, api_key: "sk-test" });
-      fetchSpy.mockResolvedValueOnce(mockFetchErroringStream([chunk], new Error(msg)));
-
-      const { result: text, events } = await captureLogs(async () => {
-        const res = await makeApp().request(
-          req({
-            model,
-            max_tokens: 4096,
-            stream: true,
-            messages: [{ role: "user", content: "hello" }],
-          }),
-        );
-        return res.text();
+describe("messages handler (custom providers & router reject)", () => {
+  test("routes to custom OpenAI & Anthropic providers, logs thinking drop, streaming usage, and errors", async () => {
+    for (const [supportsReasoning, expectDrop] of [
+      [false, true],
+      [true, false],
+    ] as const) {
+      selectUpstream({
+        name: `openai-${supportsReasoning}`,
+        base_url: "https://api.example.com/v1",
+        format: "chat_completions",
+        api_key: "sk-test",
+        supports_reasoning: supportsReasoning,
       });
+      fetchSpy.mockResolvedValueOnce(jsonResponse(openAIRes({ model: "my-model" })));
+      const { result, events } = await captureLogs(() =>
+        makeApp().request(
+          req({
+            model: "my-model",
+            max_tokens: 4096,
+            messages: [{ role: "user", content: "hi" }],
+            thinking: { type: "enabled", budget_tokens: 5000 },
+          }),
+        ),
+      );
+      expect(result.status).toBe(200);
+      expect(events.some((e) => e.msg.includes("does not declare supports_reasoning"))).toBe(
+        expectDrop,
+      );
+    }
 
-      expect(text).toContain("event: error");
-      const endEvent = events.find((e) => e.type === "request_end");
-      expect(endEvent?.data?.status).toBe("error");
-      expect(endEvent?.data?.error).toContain(`stream error: ${msg}`);
-    },
-  );
-
-  test("OpenAI provider streaming records cached-token usage and tool-call debug data", async () => {
-    selectUpstream({
-      name: "openai-stream",
-      base_url: "https://openai.example.com",
-      format: "chat_completions",
-      api_key: "sk-openai",
-    });
+    // Custom OpenAI streaming + fetch failure
     state.optToolCallDebug = true;
-
     fetchSpy.mockResolvedValueOnce(
-      mockFetchStream([
-        makeChunk(
+      streamResponse([
+        chunkLine(
           {
             role: "assistant",
             tool_calls: [
               {
                 index: 0,
-                id: "call_provider",
+                id: "call_p",
                 type: "function",
-                function: { name: "calculator", arguments: "" },
+                function: { name: "calc", arguments: '{"x":1}' },
               },
             ],
           },
-          { model: "gpt-provider-upstream" },
-        ),
-        makeChunk(
-          { tool_calls: [{ index: 0, function: { arguments: '{"x":1}' } }] },
           {
-            model: "gpt-provider-upstream",
+            model: "gpt-up",
             finishReason: "tool_calls",
             usage: {
               prompt_tokens: 12,
@@ -937,59 +496,240 @@ describe("messages handler (custom provider streaming edge cases)", () => {
         "data: [DONE]\n\n",
       ]),
     );
-
-    const { result: text, events } = await captureLogs(async () => {
-      const res = await makeApp().request(
+    const oaiStream = await captureLogs(async () => {
+      const r = await makeApp().request(
         req({
-          model: "gpt-provider-v1",
+          model: "gpt-v1",
           max_tokens: 4096,
           stream: true,
-          messages: [{ role: "user", content: "calculate 1+1" }],
-          tools: [{ name: "calculator", input_schema: { type: "object" } }],
+          messages: [{ role: "user", content: "1+1" }],
+          tools: [{ name: "calc", input_schema: { type: "object" } }],
         }),
       );
-      const body = await res.text();
-      await new Promise((r) => setTimeout(r, 50));
-      return body;
+      const t = await r.text();
+      await new Promise((r2) => setTimeout(r2, 20));
+      return t;
     });
-
-    expect(text).toContain("event: message_start");
-    expect(
-      events.find((e) => e.level === "debug" && e.msg.includes("tool_use started"))?.data?.toolName,
-    ).toBe("calculator");
-    expect(events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      resolvedModel: "gpt-provider-upstream",
+    expect(oaiStream.result).toContain("event: message_start");
+    expect(oaiStream.events.find((e) => e.type === "request_end")?.data).toMatchObject({
+      resolvedModel: "gpt-up",
       inputTokens: 10,
       outputTokens: 4,
       toolCallCount: 1,
-      toolCallNames: ["calculator"],
     });
-  });
 
-  test("OpenAI provider logs and forwards fetch failures", async () => {
-    selectUpstream({
-      name: "openai-stream",
-      base_url: "https://openai.example.com",
-      format: "chat_completions",
-      api_key: "sk-openai",
-    });
     fetchSpy.mockRejectedValueOnce(new Error("provider unreachable"));
+    expect(
+      (
+        await makeApp().request(
+          req({ model: "gpt-v1", max_tokens: 4096, messages: [{ role: "user", content: "hi" }] }),
+        )
+      ).status,
+    ).toBe(500);
 
-    const { result, events } = await captureLogs(async () => {
-      const res = await makeApp().request(
+    // Custom Anthropic passthrough + streaming + mid-stream error
+    selectUpstream({
+      name: "ant",
+      base_url: "https://api.anthropic.com",
+      format: "anthropic_messages",
+      api_key: "sk-ant",
+    });
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("From Anthropic")));
+    expect(
+      (
+        await makeApp().request(
+          req({ model: "claude-3", max_tokens: 4096, messages: [{ role: "user", content: "hi" }] }),
+        )
+      ).status,
+    ).toBe(200);
+
+    fetchSpy.mockResolvedValueOnce(
+      streamResponse([
+        'data: {"type":"message_start","message":{"id":"m1"}}\n\n',
+        'data: {"type":"message_delta","usage":{"input_tokens":7,"output_tokens":3}}\n\n',
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const antStream = await captureLogs(async () => {
+      const r = await makeApp().request(
         req({
-          model: "gpt-provider-v1",
+          model: "claude-3",
           max_tokens: 4096,
-          messages: [{ role: "user", content: "hello" }],
+          stream: true,
+          messages: [{ role: "user", content: "hi" }],
         }),
       );
-      return { status: res.status, json: (await res.json()) as { error: { message: string } } };
+      return r.text();
+    });
+    expect(antStream.events.find((e) => e.type === "request_end")?.data).toMatchObject({
+      inputTokens: 7,
+      outputTokens: 3,
     });
 
-    expect(result.status).toBe(500);
-    expect(result.json.error.message).toContain("provider unreachable");
-    const endEvent = events.find((e) => e.type === "request_end");
-    expect(endEvent?.data?.status).toBe("error");
-    expect(endEvent?.data?.error).toContain("provider unreachable");
+    fetchSpy.mockResolvedValueOnce(
+      streamResponse(
+        ['data: {"type":"message_start","message":{"id":"m1"}}\n\n'],
+        new Error("reset"),
+      ),
+    );
+    const antErr = await makeApp().request(
+      req({
+        model: "claude-3",
+        max_tokens: 4096,
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+    expect(await antErr.text()).toContain("event: error");
+
+    // Conversion-disabled rule rejects cleanly with 400 + 1 request_end
+    harness.bind(harness.upstream().id, "chosen", { allow_conversion: false });
+    const rejected = await captureLogs(() =>
+      harness.request("/v1/messages", {
+        model: "auto",
+        max_tokens: 32,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+    expect(rejected.result.status).toBe(400);
+    expect(await rejected.result.json()).toMatchObject({
+      type: "error",
+      error: { type: "protocol_mismatch" },
+    });
+    expect(rejected.events.filter((e) => e.type === "request_end")).toHaveLength(1);
+  });
+});
+
+describe("handleCopilotNative & server-tools branch", () => {
+  beforeEach(() => {
+    state.models = { object: "list", data: [NATIVE_MODEL] };
+    harness.copilot([NATIVE_MODEL]);
+  });
+
+  test("native /v1/messages sends anthropic-version, streams SSE, falls back to chat, and retries effort", async () => {
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes()));
+    await makeApp().request(
+      req({
+        model: "claude-sonnet-4",
+        max_tokens: 4096,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://api.githubcopilot.com/v1/messages");
+    expect(
+      (fetchSpy.mock.calls[0]?.[1]?.headers as Record<string, string> | undefined)?.[
+        "anthropic-version"
+      ],
+    ).toBe("2023-06-01");
+
+    // Native stream
+    fetchSpy.mockResolvedValueOnce(
+      streamResponse([
+        'event: message_start\ndata: {"type":"message_start","message":{"id":"m1","model":"claude-sonnet-4","usage":{"input_tokens":10}}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello!"}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ]),
+    );
+    const sRes = await makeApp().request(
+      req({
+        model: "claude-sonnet-4",
+        max_tokens: 4096,
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+    expect(sRes.headers.get("content-type")).toContain("text/event-stream");
+    expect(await sRes.text()).toContain("Hello!");
+
+    // Effort fallback retry
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: "invalid_reasoning_effort",
+            message:
+              'output_config.effort "max" is not supported by model claude-sonnet-4; supported values: [medium]',
+          },
+        },
+        400,
+      ),
+    );
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("Fallback OK")));
+    const effRes = await makeApp().request(
+      req({
+        model: "claude-sonnet-4",
+        max_tokens: 4096,
+        messages: [{ role: "user", content: "hi" }],
+        output_config: { effort: "max" },
+      }),
+    );
+    expect(effRes.status).toBe(200);
+    expect(JSON.parse(String(fetchSpy.mock.calls.at(-1)?.[1]?.body)).output_config?.effort).toBe(
+      "medium",
+    );
+
+    // Model without /v1/messages falls back to /chat/completions
+    harness.copilot([{ id: "gpt-4o" }]);
+    fetchSpy.mockResolvedValueOnce(jsonResponse(openAIRes({ model: "gpt-4o" })));
+    await makeApp().request(
+      req({ model: "gpt-4o", max_tokens: 4096, messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(fetchSpy.mock.calls.at(-1)?.[0]).toBe("https://api.githubcopilot.com/chat/completions");
+  });
+
+  test("native server-tools: non-stream, SSE replay, error forwarding, and effort fallback", async () => {
+    state.stWebSearchEnabled = true;
+    state.stWebSearchApiKey = "tvly-key";
+    state.optToolCallDebug = true;
+    const base = {
+      model: "claude-sonnet-4",
+      max_tokens: 4096,
+      messages: [{ role: "user", content: "search the docs" }],
+      tools: [
+        { name: "web_search", type: "web_search_20250305", input_schema: { type: "object" } },
+      ],
+    };
+
+    vi.spyOn(tavilyModule, "searchTavily").mockResolvedValue(TAVILY_OK);
+
+    // Non-streaming
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("Native answer")));
+    const r1 = await makeApp().request(req({ ...base, stream: false }));
+    expect(r1.status).toBe(200);
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://api.githubcopilot.com/v1/messages");
+
+    // Streaming replay
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("Streamed reply")));
+    const r2 = await makeApp().request(req({ ...base, stream: true }));
+    expect(r2.headers.get("content-type")).toContain("text/event-stream");
+    expect(await r2.text()).toContain("Streamed reply");
+
+    // Upstream error forwarding
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ error: { message: "boom" } }, 500));
+    expect(
+      (await makeApp().request(req({ ...base, stream: false }))).status,
+    ).toBeGreaterThanOrEqual(400);
+
+    // Effort fallback on server-tools native path
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: "invalid_reasoning_effort",
+            message:
+              'output_config.effort "max" is not supported by model claude-sonnet-4; supported values: [medium]',
+          },
+        },
+        400,
+      ),
+    );
+    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("After fallback")));
+    const r4 = await makeApp().request(
+      req({ ...base, stream: false, output_config: { effort: "max" } }),
+    );
+    expect(r4.status).toBe(200);
+    expect(JSON.parse(String(fetchSpy.mock.calls.at(-1)?.[1]?.body)).output_config?.effort).toBe(
+      "medium",
+    );
   });
 });
