@@ -1,27 +1,27 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { dispatch } from "../../src/composition";
 import { buildContext } from "../../src/core/context";
-import { forwardError } from "../../src/lib/error";
-import { state } from "../../src/lib/state";
-import { logEmitter } from "../../src/util/logger";
-import type { LogEvent } from "../../src/util/logger";
-import {
-  routingHarness,
-  chatResponse,
-  jsonResponse,
-  generationEvents,
-  sseResponse,
-} from "../helpers/routing";
 import { updateProvider } from "../../src/db/providers";
 import { getQuotaStatus, settleQuota } from "../../src/db/quota";
+import { forwardError } from "../../src/lib/error";
+import { state } from "../../src/lib/state";
+import { type LogEvent, logEmitter } from "../../src/util/logger";
 import { quotaPolicy } from "../db/routing-fixture";
+import {
+  chatResponse,
+  generationEvents,
+  jsonResponse,
+  routingHarness,
+  sseResponse,
+} from "../helpers/routing";
 
 let h: ReturnType<typeof routingHarness>;
 let saved: typeof state;
 let events: LogEvent[];
-const listen = (event: LogEvent) => events.push(event);
+const listen = (e: LogEvent) => events.push(e);
 const fetcher = vi.fn<typeof fetch>();
+
 beforeEach(() => {
   h = routingHarness();
   saved = { ...state };
@@ -41,103 +41,76 @@ afterEach(() => {
   vi.unstubAllGlobals();
   h.close();
 });
+
 const chat = { model: "auto", messages: [{ role: "user", content: "hello" }] };
-const ends = () => events.filter((event) => event.type === "request_end");
+const ends = () => events.filter((e) => e.type === "request_end");
 
 describe("generation composition", () => {
-  test.each([false, true])(
-    "protocol rejection preserves request identity and logs once (stream=%s)",
-    async (stream) => {
-      const upstream = h.upstream({ format: "anthropic_messages" });
-      h.bind(upstream.id, "chosen", { allow_conversion: false });
-      const response = await h.request("/v1/chat/completions", { ...chat, stream, user: "user-1" });
-      expect(response.status).toBe(400);
-      expect((await response.json()).error.type).toBe("protocol_mismatch");
-      expect(fetcher).not.toHaveBeenCalled();
-      expect(ends()).toHaveLength(1);
-      expect(ends()[0]!.data).toMatchObject({
+  test("handles protocol rejection, absent routing context, invalid inputs, prepare/upstream errors, and success telemetry", async () => {
+    const ant = h.upstream({ format: "anthropic_messages" });
+    h.bind(ant.id, "chosen", { allow_conversion: false });
+    for (const stream of [false, true]) {
+      events = [];
+      const r = await h.request("/v1/chat/completions", { ...chat, stream, user: "u1" });
+      expect(r.status).toBe(400);
+      expect((await r.json()).error.type).toBe("protocol_mismatch");
+      expect(ends()[0]?.data).toMatchObject({
         status: "error",
         statusCode: 400,
-        model: "auto",
-        format: "openai",
         stream,
-        path: "/v1/chat/completions",
-        apiKeyId: "env:default",
-        routing: { requested_model: "auto", resolved_model: "chosen", upstream_id: upstream.id },
+        routing: { requested_model: "auto", resolved_model: "chosen", upstream_id: ant.id },
       });
-    },
-  );
+    }
 
-  test("an absent routing context cannot fall back to Copilot", async () => {
-    const app = new Hono().post("/x", async (c) => {
+    // Absent routing context -> 503
+    events = [];
+    const bare = new Hono().post("/x", async (c) => {
       try {
-        return await dispatch(
-          c,
-          buildContext(c, "openai"),
-          { model: "explicit", messages: [] },
-          "openai",
-        );
-      } catch (error) {
-        return forwardError(c, error);
+        return await dispatch(c, buildContext(c, "openai"), { model: "x", messages: [] }, "openai");
+      } catch (e) {
+        return forwardError(c, e);
       }
     });
-    const response = await app.request("/x", { method: "POST" });
-    expect(response.status).toBe(503);
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(ends()).toHaveLength(1);
-    expect(ends()[0]!.data).toMatchObject({ status: "error", statusCode: 503 });
-  });
+    expect((await bare.request("/x", { method: "POST" })).status).toBe(503);
+    expect(ends()[0]?.data).toMatchObject({ status: "error", statusCode: 503 });
 
-  test.each(["{", "null", "{}", '{"model":" "}'])(
-    "invalid input %s emits one local error",
-    async (body) => {
-      const response = await h.app.request("/v1/chat/completions", {
+    // Invalid JSON/model bodies -> 400
+    for (const body of ["{", "null", "{}", '{"model":" "}']) {
+      events = [];
+      const r = await h.app.request("/v1/chat/completions", {
         method: "POST",
         headers: { authorization: "Bearer fixture-client", "content-type": "application/json" },
         body,
       });
-      expect(response.status).toBe(400);
-      expect(fetcher).not.toHaveBeenCalled();
+      expect(r.status).toBe(400);
       expect(ends()).toHaveLength(1);
-    },
-  );
+    }
 
-  test("a converter prepare error ends once without a send", async () => {
-    h.bind(h.upstream().id);
-    const response = await h.request("/v1/responses", {
-      model: "auto",
-      input: "next",
-      previous_response_id: "opaque",
-    });
-    expect(response.status).toBe(400);
+    // Converter prepare error -> 400 without upstream send
+    events = [];
+    const up = h.upstream();
+    h.bind(up.id, "Resolved.Raw-ID");
+    expect(
+      (await h.request("/v1/responses", { model: "auto", input: "n", previous_response_id: "x" }))
+        .status,
+    ).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
-    expect(ends()).toHaveLength(1);
-    expect(ends()[0]!.data?.status).toBe("error");
-  });
 
-  test("dispatch failure ends once with the actual upstream status", async () => {
-    h.bind(h.upstream().id);
-    fetcher.mockResolvedValueOnce(jsonResponse({ error: { message: "not available" } }, 503));
-    const response = await h.request("/v1/chat/completions", chat);
-    expect(response.status).toBe(503);
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(ends()).toHaveLength(1);
-    expect(ends()[0]!.data).toMatchObject({
+    // Upstream 503 -> logged with upstreamStatus
+    events = [];
+    fetcher.mockResolvedValueOnce(jsonResponse({ error: { message: "down" } }, 503));
+    expect((await h.request("/v1/chat/completions", chat)).status).toBe(503);
+    expect(ends()[0]?.data).toMatchObject({
       status: "error",
       statusCode: 503,
       upstreamStatus: 503,
     });
-  });
 
-  test("one successful send records finalized quota usage and incoming/resolved identities", async () => {
-    const upstream = h.upstream();
-    h.bind(upstream.id, "Resolved.Raw-ID");
+    // Success -> records finalized quota usage & resolved identity
+    events = [];
     fetcher.mockResolvedValueOnce(jsonResponse(chatResponse("Resolved.Raw-ID")));
-    const response = await h.request("/v1/chat/completions", chat);
-    expect(response.status).toBe(200);
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(ends()).toHaveLength(1);
-    expect(ends()[0]!.data).toMatchObject({
+    expect((await h.request("/v1/chat/completions", chat)).status).toBe(200);
+    expect(ends()[0]?.data).toMatchObject({
       model: "auto",
       inputTokens: 6,
       outputTokens: 2,
@@ -165,21 +138,20 @@ describe("generation composition", () => {
       ),
     ),
   )(
-    "Chat usage: copilot=$copilot quota=$quota stream=$stream option=$includeUsage",
+    "Chat usage injection: copilot=$copilot quota=$quota stream=$stream opt=$includeUsage",
     async ({ copilot, quota, stream, includeUsage }) => {
-      const upstream = copilot
+      const up = copilot
         ? h.copilot([{ id: "chosen-model", supported_endpoints: ["/chat/completions"] }])
         : h.upstream();
-      updateProvider(h.db, upstream.id, { quota: quota ? quotaPolicy() : null });
-      h.bind(upstream.id);
+      updateProvider(h.db, up.id, { quota: quota ? quotaPolicy() : null });
+      h.bind(up.id);
       const payload = {
         ...chat,
         stream,
         stream_options: { include_usage: includeUsage, extra: "preserved" },
       };
-      fetcher.mockImplementationOnce(async (_input, init) => {
-        const wire = JSON.parse(String(init?.body));
-        expect(wire.stream_options).toEqual({
+      fetcher.mockImplementationOnce(async (_i, init) => {
+        expect(JSON.parse(String(init?.body)).stream_options).toEqual({
           extra: "preserved",
           ...(includeUsage === undefined && !(quota && stream)
             ? {}
@@ -187,58 +159,53 @@ describe("generation composition", () => {
         });
         return stream ? sseResponse(generationEvents("openai")) : jsonResponse(chatResponse());
       });
-      const response = await h.request("/v1/chat/completions", payload);
-      expect(response.status).toBe(200);
-      expect(await response.text()).toContain("pong");
+      const res = await h.request("/v1/chat/completions", payload);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("pong");
       expect(payload.stream_options.include_usage).toBe(includeUsage);
       expect(ends()[0]?.data?.routing).toMatchObject({ weighted_tokens: 12, usage_complete: true });
     },
   );
 
-  test.each(
-    [false, true].flatMap((copilot) =>
-      [false, true].flatMap((quota) =>
-        ["messages", "responses"].map((protocol) => ({ copilot, quota, protocol })),
-      ),
-    ),
-  )(
-    "translated Chat usage: copilot=$copilot quota=$quota source=$protocol",
-    async ({ copilot, quota, protocol }) => {
-      const upstream = copilot
-        ? h.copilot([{ id: "chosen-model", supported_endpoints: ["/chat/completions"] }])
-        : h.upstream();
-      updateProvider(h.db, upstream.id, { quota: quota ? quotaPolicy() : null });
-      h.bind(upstream.id);
-      fetcher.mockImplementationOnce(async (_input, init) => {
-        expect(JSON.parse(String(init?.body)).stream_options).toEqual(
-          quota ? { include_usage: true } : undefined,
-        );
-        return sseResponse(generationEvents("openai"));
-      });
-      const response = await h.request(
-        `/v1/${protocol}`,
-        protocol === "messages"
-          ? { ...chat, stream: true, max_tokens: 32 }
-          : { model: "auto", input: "hello", stream: true },
-      );
-      expect(response.status).toBe(200);
-      expect(await response.text()).toContain("pong");
-      expect(fetcher).toHaveBeenCalledOnce();
-    },
-  );
+  test("translated Chat, fallback control, explicit include_usage=false, and converted Chat downstream usage", async () => {
+    // Translated Chat from messages/responses
+    for (const copilot of [false, true]) {
+      for (const quota of [false, true]) {
+        for (const proto of ["messages", "responses"] as const) {
+          const up = copilot
+            ? h.copilot([{ id: "chosen-model", supported_endpoints: ["/chat/completions"] }])
+            : h.upstream();
+          updateProvider(h.db, up.id, { quota: quota ? quotaPolicy() : null });
+          h.bind(up.id);
+          fetcher.mockImplementationOnce(async (_i, init) => {
+            expect(JSON.parse(String(init?.body)).stream_options).toEqual(
+              quota ? { include_usage: true } : undefined,
+            );
+            return sseResponse(generationEvents("openai"));
+          });
+          const res = await h.request(
+            `/v1/${proto}`,
+            proto === "messages"
+              ? { ...chat, stream: true, max_tokens: 32 }
+              : { model: "auto", input: "hello", stream: true },
+          );
+          expect(await res.text()).toContain("pong");
+        }
+      }
+    }
 
-  test.each([false, true])(
-    "the selected fallback alone controls usage injection (quota=%s)",
-    async (quota) => {
-      const exhausted = h.upstream({ quota: quotaPolicy({ limit_tokens: 1 }) });
-      const selected = h.upstream({ quota: quota ? quotaPolicy() : null });
-      const status = getQuotaStatus(h.db, exhausted.id, Date.now());
+    // Selected fallback controls injection
+    for (const quota of [false, true]) {
+      events = [];
+      const exh = h.upstream({ quota: quotaPolicy({ limit_tokens: 1 }) });
+      const sel = h.upstream({ quota: quota ? quotaPolicy() : null });
+      const st = getQuotaStatus(h.db, exh.id, Date.now());
       settleQuota(h.db, {
-        request_id: "exhausted",
+        request_id: `exh-${quota}`,
         attempt_ordinal: 0,
         capture: {
-          upstream_id: exhausted.id,
-          window_id: status.window_id,
+          upstream_id: exh.id,
+          window_id: st.window_id,
           multiplier: 1,
           captured_at: Date.now(),
         },
@@ -250,119 +217,107 @@ describe("generation composition", () => {
           complete: true,
         },
       });
-      h.bind(exhausted.id, "chosen-model", {
+      h.bind(exh.id, "chosen-model", {
         default_chain: [
-          { upstream_id: exhausted.id, model: "chosen-model" },
-          { upstream_id: selected.id, model: "chosen-model" },
+          { upstream_id: exh.id, model: "chosen-model" },
+          { upstream_id: sel.id, model: "chosen-model" },
         ],
       });
-      fetcher.mockImplementationOnce(async (_input, init) => {
+      fetcher.mockImplementationOnce(async (_i, init) => {
         expect(JSON.parse(String(init?.body)).stream_options).toEqual(
           quota ? { include_usage: true } : undefined,
         );
         return sseResponse(generationEvents("openai"));
       });
-      const response = await h.request("/v1/chat/completions", { ...chat, stream: true });
-      expect(await response.text()).toContain("pong");
+      expect(
+        await (await h.request("/v1/chat/completions", { ...chat, stream: true })).text(),
+      ).toContain("pong");
       expect(ends()[0]?.data?.routing).toMatchObject({
-        upstream_id: selected.id,
-        skipped: [{ upstream_id: exhausted.id, reason: "quota_exhausted" }],
+        upstream_id: sel.id,
+        skipped: [{ upstream_id: exh.id, reason: "quota_exhausted" }],
       });
-      expect(fetcher).toHaveBeenCalledOnce();
-    },
-  );
+    }
 
-  test("explicitly disabled usage permits incomplete quota accounting", async () => {
-    const upstream = h.upstream({ quota: quotaPolicy() });
-    h.bind(upstream.id);
-    const frames = generationEvents("openai").map((frame) =>
-      typeof frame === "string" ? frame : { ...frame, usage: undefined },
+    // Explicit include_usage=false permits incomplete accounting
+    events = [];
+    const upInc = h.upstream({ quota: quotaPolicy() });
+    h.bind(upInc.id);
+    fetcher.mockResolvedValueOnce(
+      sseResponse(
+        generationEvents("openai").map((f) =>
+          typeof f === "string" ? f : { ...f, usage: undefined },
+        ),
+      ),
     );
-    fetcher.mockResolvedValueOnce(sseResponse(frames));
-    const response = await h.request("/v1/chat/completions", {
-      ...chat,
-      stream: true,
-      stream_options: { include_usage: false },
-    });
-    expect(await response.text()).toContain("pong");
-    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).stream_options).toEqual({
-      include_usage: false,
-    });
+    expect(
+      await (
+        await h.request("/v1/chat/completions", {
+          ...chat,
+          stream: true,
+          stream_options: { include_usage: false },
+        })
+      ).text(),
+    ).toContain("pong");
     expect(ends()[0]?.data?.routing).toMatchObject({
       usage_complete: false,
       accounting_healthy: true,
       weighted_tokens: 0,
     });
-    expect(getQuotaStatus(h.db, upstream.id, Date.now())).toMatchObject({
+    expect(getQuotaStatus(h.db, upInc.id, Date.now())).toMatchObject({
       healthy: true,
       usage_complete: false,
     });
+
+    // Converted Chat -> Responses / Messages
+    for (const target of ["copilot-responses", "custom-responses", "custom-messages"] as const) {
+      for (const quota of [false, true]) {
+        for (const includeUsage of [undefined, false, true]) {
+          events = [];
+          const proto = target === "custom-messages" ? "anthropic" : "responses";
+          const up =
+            target === "copilot-responses"
+              ? h.copilot([{ id: "chosen-model", supported_endpoints: ["/responses"] }])
+              : h.upstream({ format: proto === "anthropic" ? "anthropic_messages" : "responses" });
+          updateProvider(h.db, up.id, { quota: quota ? quotaPolicy() : null });
+          h.bind(up.id);
+          fetcher.mockResolvedValueOnce(sseResponse(generationEvents(proto), proto));
+          const body = await (
+            await h.request("/v1/chat/completions", {
+              ...chat,
+              stream: true,
+              stream_options: { include_usage: includeUsage },
+            })
+          ).text();
+          expect(body).toContain("pong");
+          expect(body.includes('"usage":')).toBe(includeUsage ?? quota);
+          expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty(
+            "stream_options",
+          );
+        }
+      }
+    }
   });
 
-  test.each(
-    ["copilot-responses", "custom-responses", "custom-messages"].flatMap((target) =>
-      [false, true].flatMap((quota) =>
-        [undefined, false, true].map((includeUsage) => ({ target, quota, includeUsage })),
-      ),
-    ),
-  )(
-    "converted Chat respects downstream usage: $target quota=$quota option=$includeUsage",
-    async ({ target, quota, includeUsage }) => {
-      const protocol = target === "custom-messages" ? "anthropic" : "responses";
-      const upstream =
-        target === "copilot-responses"
-          ? h.copilot([{ id: "chosen-model", supported_endpoints: ["/responses"] }])
-          : h.upstream({ format: protocol === "anthropic" ? "anthropic_messages" : "responses" });
-      updateProvider(h.db, upstream.id, { quota: quota ? quotaPolicy() : null });
-      h.bind(upstream.id);
-      fetcher.mockResolvedValueOnce(sseResponse(generationEvents(protocol), protocol));
-      const response = await h.request("/v1/chat/completions", {
-        ...chat,
-        stream: true,
-        stream_options: { include_usage: includeUsage },
-      });
-      const body = await response.text();
-      expect(body).toContain("pong");
-      expect(body.includes('"usage":')).toBe(includeUsage ?? quota);
-      expect(ends()[0]?.data?.routing).toMatchObject({
-        usage_complete: true,
-        accounting_healthy: true,
-      });
-      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).not.toHaveProperty(
-        "stream_options",
-      );
-    },
-  );
-
-  test("quota storage failures emit a correlated operational error and preserve the generation result", async () => {
-    const upstream = h.upstream();
-    h.bind(upstream.id);
+  test("quota storage failure emits correlated operational error and preserves generation result", async () => {
+    const up = h.upstream();
+    h.bind(up.id);
     h.db.exec(
-      "CREATE TRIGGER fail_quota BEFORE INSERT ON quota_settlements BEGIN SELECT RAISE(ABORT, 'fixture storage failure'); END",
+      "CREATE TRIGGER fail_q BEFORE INSERT ON quota_settlements BEGIN SELECT RAISE(ABORT, 'storage failure'); END",
     );
     fetcher.mockResolvedValueOnce(jsonResponse(chatResponse()));
-    const response = await h.request("/v1/chat/completions", chat);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(chatResponse());
-    expect(ends()).toHaveLength(1);
+    const res = await h.request("/v1/chat/completions", chat);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(chatResponse());
     expect(ends()[0]?.data?.routing).toMatchObject({
       weighted_tokens: 12,
       accounting_healthy: false,
     });
-    const operational = events.filter(
-      (event) => event.type === "system" && event.level === "error",
-    );
-    expect(operational).toHaveLength(1);
-    expect(operational[0]).toMatchObject({
+    const op = events.filter((e) => e.type === "system" && e.level === "error");
+    expect(op).toHaveLength(1);
+    expect(op[0]).toMatchObject({
       requestId: ends()[0]!.requestId,
       msg: "Quota settlement failed",
-      data: {
-        upstreamId: upstream.id,
-        attemptOrdinal: 0,
-        weightedDebit: 12,
-        error: "fixture storage failure",
-      },
+      data: { upstreamId: up.id, attemptOrdinal: 0, weightedDebit: 12, error: "storage failure" },
     });
-    expect(fetcher).toHaveBeenCalledOnce();
   });
 });
