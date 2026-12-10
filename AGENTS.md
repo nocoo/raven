@@ -8,7 +8,7 @@ Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-ar
 - Bun workspaces only (mixing package managers duplicates React); Node version is pinned in [.node-version](.node-version).
 - `bun run dev` (`https://raven.dev.hexly.ai` -> `:7023`/`:7024`) and `start:proxy` perform real GitHub/Copilot auth; never use as test setup.
 - Proxy requires separate `RAVEN_API_KEY` and `RAVEN_INTERNAL_KEY`; Dashboard requires matching `RAVEN_INTERNAL_KEY` and `RAVEN_PROXY_URL`.
-- After `bun run build`, use `bun run scripts/verify-routing-ui.ts` for isolated Routing UI checks; use `bun run test:live` only for authorized manual live smoke checks.
+- After `bun run build`, use `bun run scripts/verify-routing-ui.ts` for isolated Routing UI checks; use `bun run test:eval` for isolated 64-case evals, and `bun run test:live` / `test:typed-models` (with `scripts/live-proxy-sidecar.ts`) only for authorized live diagnostics.
 - `bun run gate:coverage` enforces native Vitest v8 thresholds (>=90% stmts/lines/funcs, >=85% branches); `bun run gate:arch` checks dependency-cruiser layers; `gate:security` fails closed.
 
 ## Invariants
