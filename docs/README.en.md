@@ -150,16 +150,16 @@ After installing dependencies, run from the repository root:
 | Scope | Command |
 | --- | --- |
 | Proxy and Dashboard unit tests | `bun run test:all` |
+| Root scripts and workspace unit tests | `bun run test:root` |
 | Route and handler integration with mocked upstreams | `bun run test:l2` |
-| Coverage and existing directory baseline gate | `bun run gate:coverage` |
+| Isolated 64-case protocol evaluation | `bun run test:eval` |
+| Coverage, security, and architecture gates | `bun run gate:coverage` / `bun run gate:security` / `bun run gate:arch` |
 | Isolated Routing production-browser acceptance, after building | `bun scripts/verify-routing-ui.ts` |
-| SSE and protocol-adapter benchmarks | `bun run test:perf` |
-| Real upstream API tests | `RAVEN_API_KEY=your-client-key bun run test:e2e` |
-| Legacy Dashboard browser tests, requiring real authentication | `bun run test:ui` |
+| Authorized live upstream diagnostics | `bun run test:live` / `bun run test:typed-models` |
 
 Isolated Routing acceptance uses temporary SQLite, synthetic credentials, a local fixture upstream and random ports. It removes runtime state and retains screenshots and a report. See the [build/run instructions](26-agent-operations.md#isolated-routing-browser-acceptance). This covers the Routing workflows, not the full application-wide L2/L3/D1 isolation target.
 
-Real API tests reuse or start the Proxy on port 7024, use its actual configuration and database, and make upstream requests. For browser tests, first run `bunx playwright install chromium` in `packages/dashboard/`. The legacy `test:ui` runner requires the Proxy port to be free and uses a fixed test database, but still depends on GitHub authentication. Neither legacy runner is routine isolated verification.
+For browser acceptance, first run `bunx playwright install chromium` in `packages/dashboard/`. `test:live` and `test:typed-models` are for authorized live diagnostics only, using real configuration to send single requests upstream, and are not routine isolated verification.
 
 ## Stack
 

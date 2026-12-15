@@ -153,16 +153,16 @@ bun run start:dashboard
 | 范围 | 命令 |
 | --- | --- |
 | Proxy 与 Dashboard 单元测试 | `bun run test:all` |
+| 根脚本与全仓单元测试 | `bun run test:root` |
 | 路由与 handler 集成，模拟上游 | `bun run test:l2` |
-| 覆盖率及既有目录基线门禁 | `bun run gate:coverage` |
+| 隔离 64 用例协议评估 | `bun run test:eval` |
+| 覆盖率、安全与架构门禁 | `bun run gate:coverage` / `bun run gate:security` / `bun run gate:arch` |
 | 隔离 Routing 生产浏览器验收，先构建 | `bun scripts/verify-routing-ui.ts` |
-| SSE 与协议转换基准测试 | `bun run test:perf` |
-| 真实上游 API 测试 | `RAVEN_API_KEY=your-client-key bun run test:e2e` |
-| 旧 Dashboard 浏览器测试，依赖真实认证 | `bun run test:ui` |
+| 授权真实上游诊断（需先备好配置） | `bun run test:live` / `bun run test:typed-models` |
 
 隔离 Routing 验收使用临时 SQLite、合成凭据、本地模拟上游和随机端口，清理运行数据后保留截图与报告。构建和运行方法见[运维文档](docs/26-agent-operations.md#isolated-routing-browser-acceptance)。它覆盖这次 Routing 工作流，不代表全应用已达到完整 L2/L3/D1 隔离标准。
 
-真实 API 测试会复用或启动 7024 端口的 Proxy，使用其实际配置和数据库，并向上游发起请求。浏览器测试需要先在 `packages/dashboard/` 运行 `bunx playwright install chromium`；旧 `test:ui` 要求 Proxy 端口空闲，使用固定测试数据库，但仍依赖 GitHub 认证。这两个旧 runner 不用于常规隔离验证。
+运行浏览器验收前需先在 `packages/dashboard/` 执行 `bunx playwright install chromium`。`test:live` 与 `test:typed-models` 仅用于授权的真实上游诊断，使用实际配置并向上游发起单次请求，不用于常规隔离验证。
 
 ## 技术栈
 
