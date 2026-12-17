@@ -33,14 +33,22 @@ export function TopBar({
   onSelectTab: (tab: TuiTab) => void;
   onSelectRange: (range: TimeRange) => void;
 }) {
-  const showRanges = width >= 120;
+  const showRanges = width >= 132;
   const showClock = width >= 100;
+  const compactClock = width < 158;
 
   return (
-    <box flexDirection="row" justifyContent="space-between" alignItems="center" width="100%">
+    <box
+      flexShrink={0}
+      flexDirection="row"
+      justifyContent="space-between"
+      alignItems="center"
+      width="100%"
+    >
       {/* 3-compartment framed hairline logo box — only framed box on main canvas */}
-      <box flexDirection="row" alignItems="center" gap={2}>
+      <box flexShrink={0} flexDirection="row" alignItems="center" gap={1}>
         <box
+          flexShrink={0}
           flexDirection="row"
           border
           borderStyle="single"
@@ -48,15 +56,19 @@ export function TopBar({
           height={3}
         >
           <box
+            flexShrink={0}
             border={["right"]}
             borderStyle="single"
             borderColor={THEME.hairline}
             paddingX={1}
             justifyContent="center"
           >
-            <text fg={THEME.pillBg}>▄█▄</text>
+            <text fg={THEME.pillBg} wrapMode="none">
+              ▄█▄
+            </text>
           </box>
           <box
+            flexShrink={0}
             border={["right"]}
             borderStyle="single"
             borderColor={THEME.hairline}
@@ -65,17 +77,20 @@ export function TopBar({
           >
             <SolidPill label="RAVEN" />
           </box>
-          <box paddingX={1} justifyContent="center">
-            <text fg={THEME.fg}>T O P</text>
+          <box flexShrink={0} paddingX={1} justifyContent="center">
+            <text fg={THEME.fg} wrapMode="none">
+              T O P
+            </text>
           </box>
         </box>
 
-        <box flexDirection="row" gap={1} alignItems="center">
+        <box flexShrink={0} flexDirection="row" gap={0} alignItems="center">
           {TABS.map(([id, key, label]) => {
             const active = activeTab === id;
             return (
               <box
                 key={id}
+                flexShrink={0}
                 backgroundColor={active ? THEME.pillBg : THEME.bg}
                 paddingX={1}
                 onMouseDown={() => onSelectTab(id)}
@@ -83,6 +98,7 @@ export function TopBar({
                 <text
                   fg={active ? THEME.pillFg : THEME.fgDim}
                   bg={active ? THEME.pillBg : THEME.bg}
+                  wrapMode="none"
                 >
                   <span fg={active ? THEME.pillFg : THEME.fgMuted}>{key} </span>
                   {active ? <strong>{label}</strong> : label}
@@ -94,23 +110,25 @@ export function TopBar({
 
         {showRanges && (
           <box
+            flexShrink={0}
             flexDirection="row"
             border={["left"]}
             borderStyle="single"
             borderColor={THEME.hairline}
             paddingLeft={1}
-            gap={1}
+            gap={0}
           >
             {RANGES.map((r) => {
               const active = timeRange === r;
               return (
                 <box
                   key={r}
+                  flexShrink={0}
                   backgroundColor={active ? THEME.surfaceSel : THEME.bg}
                   paddingX={1}
                   onMouseDown={() => onSelectRange(r)}
                 >
-                  <text fg={active ? THEME.accent : THEME.fgMuted}>
+                  <text fg={active ? THEME.accent : THEME.fgMuted} wrapMode="none">
                     {active ? <strong>{r.toUpperCase()}</strong> : r.toUpperCase()}
                   </text>
                 </box>
@@ -121,13 +139,13 @@ export function TopBar({
       </box>
 
       {showClock && (
-        <text>
-          <span fg={THEME.fgDim}>{formatDateYmd(nowMs, true)} </span>
+        <text flexShrink={0} wrapMode="none">
+          {!compactClock && <span fg={THEME.fgDim}>{formatDateYmd(nowMs, true)} </span>}
           <span fg={THEME.fg}>
             <strong>{formatTimeHms(nowMs)}</strong>
           </span>
           <span fg={THEME.hairline}> │ </span>
-          <span fg={THEME.fgDim}>UPTIME </span>
+          <span fg={THEME.fgDim}>{compactClock ? "UP " : "UPTIME "}</span>
           <span fg={THEME.fg}>
             <strong>{formatUptime(uptimeSec)}</strong>
           </span>

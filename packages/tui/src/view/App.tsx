@@ -1060,7 +1060,7 @@ export function App({
         </box>
       )}
 
-      <box flexDirection="column" flexGrow={1}>
+      <box flexDirection="column" flexGrow={1} minHeight={0}>
         {state.activeTab === "overview" && (
           <OverviewView
             state={state}

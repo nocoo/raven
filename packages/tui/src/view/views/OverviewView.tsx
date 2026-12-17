@@ -133,20 +133,26 @@ export function OverviewView({
   const showTopLeft = layout.tier !== "compact";
   const inFlightCount = Object.keys(state.inFlight).length;
   const coreSlice = host?.cores.slice(0, 10) ?? [];
+  const hostSubtitle = padTrunc(
+    `${host?.chip ?? "Host"} / ${host?.coresTotal ?? 0}c · ${state.copilotUser?.login ?? "—"}`,
+    Math.max(8, layout.leftCols - 21),
+  ).trimEnd();
+  const keyLabelWidth = Math.max(8, layout.stripCardWidths[3] - 13);
+  const modelLabelWidth = Math.max(8, layout.stripCardWidths[4] - 15);
 
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       {/* Hero Split */}
-      <box flexDirection={showTopLeft ? "row" : "column"} gap={showTopLeft ? 3 : 1}>
+      <box
+        flexShrink={0}
+        flexDirection={showTopLeft ? "row" : "column"}
+        gap={showTopLeft ? (layout.tier === "wide" ? 4 : 2) : 1}
+      >
         {showTopLeft && (
-          <box width={layout.leftCols} flexDirection="column">
-            <SectionHeader
-              index="00"
-              title="COPILOT & HOST"
-              right={`${host?.chip ?? "Host"} / ${host?.coresTotal ?? 0}c · ${state.copilotUser?.login ?? "—"}`}
-            />
-            <box flexDirection="row" justifyContent="space-between" marginTop={0}>
-              <text>
+          <box width={layout.leftCols} flexShrink={0} flexDirection="column">
+            <SectionHeader index="00" title="COPILOT & HOST" right={hostSubtitle} />
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between" marginTop={0}>
+              <text wrapMode="none">
                 <span fg={THEME.fgDim}>MEM </span>
                 <span fg={THEME.fg}>
                   <strong>{(memRatio * 100).toFixed(1)}%</strong>
@@ -156,13 +162,15 @@ export function OverviewView({
                 ratio={memRatio}
                 slots={Math.max(12, Math.min(24, layout.leftCols - 32))}
               />
-              <text fg={THEME.fgDim}>
+              <text fg={THEME.fgDim} wrapMode="none">
                 {host ? `${host.memUsedGb.toFixed(1)}/${host.memTotalGb.toFixed(0)}G` : "—"}
               </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>LOAD</text>
-              <text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                LOAD
+              </text>
+              <text wrapMode="none">
                 <span fg={THEME.fgMuted}>1m </span>
                 <span fg={THEME.fg}>{host?.load1.toFixed(2) ?? "—"} </span>
                 <span fg={THEME.fgMuted}>5m </span>
@@ -171,8 +179,13 @@ export function OverviewView({
                 <span fg={THEME.fg}>{host?.load15.toFixed(2) ?? "—"}</span>
               </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between" alignItems="center">
-              <text>
+            <box
+              flexShrink={0}
+              flexDirection="row"
+              justifyContent="space-between"
+              alignItems="center"
+            >
+              <text wrapMode="none">
                 <span fg={THEME.fgDim}>
                   {state.overviewLeftChart === "cpu" ? "CPU " : "LATENCY "}
                 </span>
@@ -189,31 +202,41 @@ export function OverviewView({
                 onClick={onToggleLeftChart}
               />
             </box>
-            <box flexDirection="row" gap={1}>
-              <box flexDirection="column" justifyContent="space-between" width={4}>
-                <text fg={THEME.fgDim}>{state.overviewLeftChart === "cpu" ? "20%" : "6s"}</text>
-                <text fg={THEME.fgDim}>0</text>
+            <box flexShrink={0} flexDirection="row" gap={1}>
+              <box flexShrink={0} flexDirection="column" justifyContent="space-between" width={4}>
+                <text fg={THEME.fgDim} wrapMode="none">
+                  {state.overviewLeftChart === "cpu" ? "20%" : "6s"}
+                </text>
+                <text fg={THEME.fgDim} wrapMode="none">
+                  0
+                </text>
               </box>
               <BrailleCanvas rows={leftBraille} />
             </box>
             {coreSlice.length > 0 && (
-              <box flexDirection="row" flexWrap="wrap" justifyContent="space-between">
+              <box
+                flexShrink={0}
+                flexDirection="row"
+                flexWrap="wrap"
+                justifyContent="space-between"
+              >
                 {coreSlice.map((pct, idx) => (
-                  <text key={idx} fg={pct > 25 ? THEME.accent : THEME.fgDim}>
+                  <text key={idx} fg={pct > 25 ? THEME.accent : THEME.fgDim} wrapMode="none">
                     C{String(idx + 1).padStart(2, "0")} {String(pct).padStart(2, " ")}%{" "}
                   </text>
                 ))}
               </box>
             )}
             <box
+              flexShrink={0}
               flexDirection="column"
               border={["top"]}
               borderStyle="single"
               borderColor={THEME.track}
               marginTop={0}
             >
-              <box flexDirection="row" justifyContent="space-between">
-                <text>
+              <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+                <text wrapMode="none">
                   <span fg={THEME.fgDim}>PREM </span>
                   <span fg={THEME.fg}>
                     <strong>{(quotaRatio * 100).toFixed(0)}%</strong>
@@ -224,7 +247,7 @@ export function OverviewView({
                   slots={Math.max(10, Math.min(20, layout.leftCols - 30))}
                   warnBelow={0.2}
                 />
-                <text fg={THEME.fgDim}>
+                <text fg={THEME.fgDim} wrapMode="none">
                   {premiumQuota
                     ? premiumQuota.unlimited
                       ? "∞"
@@ -232,12 +255,12 @@ export function OverviewView({
                     : "—"}
                 </text>
               </box>
-              <box flexDirection="row" justifyContent="space-between">
-                <text>
+              <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+                <text wrapMode="none">
                   <span fg={THEME.fgDim}>CHAT </span>
                   <span fg={THEME.accent}>∞</span>
                 </text>
-                <text fg={THEME.fgDim}>
+                <text fg={THEME.fgDim} wrapMode="none">
                   {state.copilotUser?.copilot_plan ?? "—"} · rst{" "}
                   {state.copilotUser?.quota_reset_date ?? "—"}
                 </text>
@@ -247,25 +270,30 @@ export function OverviewView({
         )}
 
         {/* Right Hero: 01 / TRAFFIC */}
-        <box width={showTopLeft ? layout.rightCols : "100%"} flexDirection="column">
+        <box width={showTopLeft ? layout.rightCols : "100%"} flexShrink={0} flexDirection="column">
           <SectionHeader
             index="01"
             title="TRAFFIC"
             right={
-              <box flexDirection="row" gap={1} alignItems="center">
+              <box flexShrink={0} flexDirection="row" gap={0} alignItems="center">
                 {(["requests", "tokens", "latency"] as const).map((m) => (
                   <box
                     key={m}
+                    flexShrink={0}
                     backgroundColor={state.trafficMetric === m ? THEME.surfaceSel : THEME.bg}
                     paddingX={1}
                     onMouseDown={() => onSelectTrafficMetric(m)}
                   >
-                    <text fg={state.trafficMetric === m ? THEME.accent : THEME.fgMuted}>
+                    <text
+                      fg={state.trafficMetric === m ? THEME.accent : THEME.fgMuted}
+                      wrapMode="none"
+                    >
                       {m.toUpperCase()}
                     </text>
                   </box>
                 ))}
-                <text fg={THEME.fgDim}>
+                <text fg={THEME.fgDim} wrapMode="none">
+                  {" "}
                   Peak <strong fg={THEME.fg}>{peakLabel}</strong> / {rangeWin.binsLabel}
                 </text>
               </box>
@@ -283,16 +311,20 @@ export function OverviewView({
               },
             ]}
           />
-          <box flexDirection="row" gap={1}>
-            <box flexDirection="column" justifyContent="space-between" width={5}>
-              <text fg={THEME.fgDim}>{trafficYMax}</text>
-              <text fg={THEME.fgDim}>0</text>
+          <box flexShrink={0} flexDirection="row" gap={1}>
+            <box flexShrink={0} flexDirection="column" justifyContent="space-between" width={5}>
+              <text fg={THEME.fgDim} wrapMode="none">
+                {trafficYMax}
+              </text>
+              <text fg={THEME.fgDim} wrapMode="none">
+                0
+              </text>
             </box>
             <BrailleCanvas rows={trafficBraille} />
           </box>
-          <box flexDirection="row" justifyContent="space-between" paddingLeft={6}>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between" paddingLeft={6}>
             {rangeWin.ticks.map((t) => (
-              <text key={t} fg={THEME.fgMuted}>
+              <text key={t} fg={THEME.fgMuted} wrapMode="none">
                 {t}
               </text>
             ))}
@@ -302,112 +334,171 @@ export function OverviewView({
 
       {/* Middle 5-Card Strip */}
       {layout.tier !== "compact" && (
-        <box flexDirection="row" gap={2} width="100%">
+        <box flexShrink={0} flexDirection="row" gap={2} width="100%">
           {/* 02 / PROTOCOL */}
-          <box width={layout.stripCardWidths[0]} flexDirection="column">
+          <box width={layout.stripCardWidths[0]} flexShrink={0} flexDirection="column">
             <SectionHeader
               index="02"
               title="PROTOCOL"
               right={`${state.copilotModels.length} cat`}
             />
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Native</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Native
+              </text>
               <SegmentedBar ratio={nativePct / 100} slots={10} />
-              <text fg={THEME.fg}>{nativePct.toFixed(0)}%</text>
+              <text fg={THEME.fg} wrapMode="none">
+                {nativePct.toFixed(0)}%
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Translated</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Translated
+              </text>
               <SegmentedBar ratio={translatedPct / 100} slots={10} />
-              <text fg={THEME.fg}>{translatedPct.toFixed(0)}%</text>
+              <text fg={THEME.fg} wrapMode="none">
+                {translatedPct.toFixed(0)}%
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Stream</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Stream
+              </text>
               <SegmentedBar ratio={streamPct / 100} slots={10} />
-              <text fg={THEME.fg}>{streamPct.toFixed(0)}%</text>
+              <text fg={THEME.fg} wrapMode="none">
+                {streamPct.toFixed(0)}%
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgMuted}>Sync {formatCompact(sum?.sync_count ?? 0)}</text>
-              <text fg={state.socks5?.bridgeStatus === "running" ? THEME.ok : THEME.fgMuted}>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgMuted} wrapMode="none">
+                Sync {formatCompact(sum?.sync_count ?? 0)}
+              </text>
+              <text
+                fg={state.socks5?.bridgeStatus === "running" ? THEME.ok : THEME.fgMuted}
+                wrapMode="none"
+              >
                 Bridge {bridgeLabel}
               </text>
             </box>
           </box>
 
           {/* 03 / LATENCY */}
-          <box width={layout.stripCardWidths[1]} flexDirection="column">
+          <box width={layout.stripCardWidths[1]} flexShrink={0} flexDirection="column">
             <SectionHeader index="03" title="LATENCY" />
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>TTFT P50</text>
-              <text fg={THEME.fg}>{formatLatency(state.ttftPercentiles?.p50)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                TTFT P50
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatLatency(state.ttftPercentiles?.p50)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Total P50</text>
-              <text fg={THEME.fg}>{formatLatency(state.latPercentiles?.p50)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Total P50
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatLatency(state.latPercentiles?.p50)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Total P90</text>
-              <text fg={THEME.fg}>{formatLatency(state.latPercentiles?.p90)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Total P90
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatLatency(state.latPercentiles?.p90)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Total P99</text>
-              <text fg={THEME.fg}>{formatLatency(state.latPercentiles?.p99)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Total P99
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatLatency(state.latPercentiles?.p99)}
+              </text>
             </box>
           </box>
 
           {/* 04 / USAGE */}
-          <box width={layout.stripCardWidths[2]} flexDirection="column">
+          <box width={layout.stripCardWidths[2]} flexShrink={0} flexDirection="column">
             <SectionHeader index="04" title="USAGE" />
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Input</text>
-              <text fg={THEME.fg}>{formatCompact(totalIn)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Input
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatCompact(totalIn)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Cached</text>
-              <text fg={THEME.fg}>{formatCompact(totalCache)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Cached
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatCompact(totalCache)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Output</text>
-              <text fg={THEME.fg}>{formatCompact(totalOut)}</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Output
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                {formatCompact(totalOut)}
+              </text>
             </box>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Cache Hit</text>
-              <text fg={THEME.accent}>{cacheHitPct.toFixed(1)}%</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                Cache Hit
+              </text>
+              <text fg={THEME.accent} wrapMode="none">
+                {cacheHitPct.toFixed(1)}%
+              </text>
             </box>
           </box>
 
           {/* 05 / CLIENTS */}
-          <box width={layout.stripCardWidths[3]} flexDirection="column">
+          <box width={layout.stripCardWidths[3]} flexShrink={0} flexDirection="column">
             <SectionHeader index="05" title="CLIENTS" />
             {topKeys.map((k) => {
               const label = k.account_name || k.key;
               return (
                 <box
                   key={k.key}
+                  flexShrink={0}
                   flexDirection="row"
                   justifyContent="space-between"
                   onMouseDown={() => onJumpKey(k.key)}
                 >
-                  <text fg={THEME.fgDim}>{padTrunc(label, 12)}</text>
+                  <text fg={THEME.fgDim} wrapMode="none">
+                    {padTrunc(label, keyLabelWidth)}
+                  </text>
                   <SegmentedBar ratio={k.count / maxKeyCnt} slots={6} />
-                  <text fg={THEME.fg}>{formatCompact(k.count)}</text>
+                  <text fg={THEME.fg} wrapMode="none">
+                    {formatCompact(k.count)}
+                  </text>
                 </box>
               );
             })}
           </box>
 
           {/* 06 / MODELS */}
-          <box width={layout.stripCardWidths[4]} flexDirection="column">
+          <box width={layout.stripCardWidths[4]} flexShrink={0} flexDirection="column">
             <SectionHeader index="06" title="MODELS" />
             {topModels.map((m) => (
               <box
                 key={m.key}
+                flexShrink={0}
                 flexDirection="row"
                 justifyContent="space-between"
                 onMouseDown={() => onJumpModel(m.key)}
               >
-                <text fg={THEME.fgDim}>{padTrunc(m.key, 17)}</text>
+                <text fg={THEME.fgDim} wrapMode="none">
+                  {padTrunc(m.key, modelLabelWidth)}
+                </text>
                 <SegmentedBar ratio={m.count / maxModelCnt} slots={8} />
-                <text fg={THEME.fg}>{formatCompact(m.count)}</text>
+                <text fg={THEME.fg} wrapMode="none">
+                  {formatCompact(m.count)}
+                </text>
               </box>
             ))}
           </box>
@@ -415,8 +506,9 @@ export function OverviewView({
       )}
 
       {/* Bottom RAVEN LOG / Requests + Continuous Diverging Curve */}
-      <box flexDirection="column" flexGrow={1}>
+      <box flexDirection="column" flexGrow={1} minHeight={0}>
         <box
+          flexShrink={0}
           flexDirection="row"
           justifyContent="space-between"
           alignItems="center"
@@ -424,9 +516,9 @@ export function OverviewView({
           borderStyle="single"
           borderColor={THEME.hairline}
         >
-          <box flexDirection="row" gap={1} alignItems="center">
+          <box flexShrink={0} flexDirection="row" gap={1} alignItems="center">
             <SolidPill label="RAVEN" />
-            <text>
+            <text wrapMode="none">
               <span fg={THEME.fg}>
                 <strong>L O G</strong>
               </span>
@@ -445,10 +537,12 @@ export function OverviewView({
               onClick={onTogglePause}
             />
             {state.overviewFilter && (
-              <text fg={THEME.accent}>Filter: "{state.overviewFilter}"</text>
+              <text fg={THEME.accent} wrapMode="none">
+                Filter: "{state.overviewFilter}"
+              </text>
             )}
           </box>
-          <text>
+          <text wrapMode="none">
             <span fg={THEME.fgDim}>Active </span>
             <span fg={THEME.fg}>{inFlightCount} </span>
             <span fg={THEME.fgDim}>Showing </span>
@@ -458,7 +552,7 @@ export function OverviewView({
         </box>
 
         {/* Table + Curve Header */}
-        <box flexDirection="row" gap={2}>
+        <box flexShrink={0} flexDirection="row" gap={2}>
           <box flexGrow={1}>
             <text fg={THEME.fgMuted} wrapMode="none">
               {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", 22)}{" "}

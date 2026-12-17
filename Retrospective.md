@@ -2,6 +2,12 @@
 
 Accident narratives and original lessons. Historical instructions below describe their time; the current handbook and its local-isolation contract take precedence.
 
+## 2026-12-17: Bun filter stripped TTY and OpenTUI borders/flexShrink clipped TUI layout
+
+Root `package.json` invoked `dev:proxy`, `start:proxy`, and `tui` through `bun run --filter`. Bun's `--filter` runner always pipes child stdio behind a multiplexer (`│ ...` / `└─ Running...`), setting `process.stdout.isTTY` and `process.stdin.isTTY` to `undefined` so interactive `bun run start:proxy` stayed in plain log mode and `bun run tui` exited with `raven tui requires an interactive TTY terminal.`. Single-package interactive scripts must use `bun run --cwd <dir> <script>` (with `--cwd` after `run` so Bun forwards flags such as `--help` and `--no-tui`) and be verified inside a real PTY, while dual-process `dev`/`start` (`--filter '*'`) stays multiplexed. Standalone `@raven/tui` also assumed `RAVEN_INTERNAL_KEY` was exported in the shell or located in `packages/tui/.env.local`, whereas existing configurations store it in `packages/proxy/.env.local` and `packages/dashboard/.env.local`; an allowlisted `.env.local` fallback (`RAVEN_INTERNAL_KEY`, `RAVEN_PROXY_URL`, `RAVEN_PORT`) now resolves sibling env files without overriding explicit env vars or loading unrelated secrets.
+
+Inspecting a `140x42` OpenTUI `captureCharFrame()` snapshot also exposed three renderer behaviors missed by substring-only checks at `180x55`: `BoxRenderable` enables all four borders whenever `border={false}` is passed alongside `borderStyle` or `borderColor` (which framed the fourth `BigKpiStrip` cell), unsized `<box>` children default to `flexShrink: 1` (crushing `TopBar` tabs, `FooterBar` borders, and host/strip rows), and bordered `ChipButton`s consumed extra rows. Tests and layout verification now assert unbroken rendering at `140x42` and inspect full rendered frames.
+
 ## 2026-11-14: A task PATH with spaces broke an env argument
 
 The first authorized push attempt passed `PATH=/tmp/raven-node-v26.13.1/bin:$PATH` as an unquoted argument to env. Cindy's task-bin path contains Application Support, so shell word splitting made env try to execute the remaining path fragment. It exited 127 before Git or hooks started; no push occurred. Quote the entire env assignment as `"PATH=/tmp/raven-node-v26.13.1/bin:$PATH"` when forwarding the task-local runtime through direnv, preserving the normal hook path.

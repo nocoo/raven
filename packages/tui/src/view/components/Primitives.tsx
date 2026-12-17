@@ -16,8 +16,13 @@ export function SolidPill({
   onClick?: () => void;
 }) {
   return (
-    <box backgroundColor={bg} paddingX={1} {...(onClick ? { onMouseDown: onClick } : {})}>
-      <text fg={fg} bg={bg}>
+    <box
+      flexShrink={0}
+      backgroundColor={bg}
+      paddingX={1}
+      {...(onClick ? { onMouseDown: onClick } : {})}
+    >
+      <text fg={fg} bg={bg} wrapMode="none">
         <strong>{label}</strong>
       </text>
     </box>
@@ -35,6 +40,7 @@ export function SectionHeader({
 }) {
   return (
     <box
+      flexShrink={0}
       flexDirection="row"
       justifyContent="space-between"
       alignItems="center"
@@ -43,7 +49,7 @@ export function SectionHeader({
       borderColor={THEME.hairline}
       paddingBottom={0}
     >
-      <text>
+      <text flexShrink={0} wrapMode="none">
         <span fg={THEME.accent}>
           <strong>{index}</strong>
         </span>
@@ -52,7 +58,13 @@ export function SectionHeader({
           <strong>{title}</strong>
         </span>
       </text>
-      {typeof right === "string" ? <text fg={THEME.fgDim}>{right}</text> : right}
+      {typeof right === "string" ? (
+        <text fg={THEME.fgDim} wrapMode="none">
+          {right}
+        </text>
+      ) : (
+        right
+      )}
     </box>
   );
 }
@@ -99,7 +111,7 @@ export interface KpiItem {
 
 export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiItem, KpiItem] }) {
   return (
-    <box flexDirection="row" width="100%" marginY={0}>
+    <box flexShrink={0} flexDirection="row" width="100%" marginY={0}>
       {items.map((item, idx) => {
         const [topLine, botLine] = renderBigNumber(item.value);
         const color = item.fg ?? THEME.pillBg;
@@ -107,16 +119,27 @@ export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiI
           <box
             key={item.label}
             flexGrow={1}
+            flexShrink={0}
             flexDirection="column"
             alignItems="center"
-            border={idx < items.length - 1 ? ["right"] : false}
-            borderStyle="single"
-            borderColor={THEME.hairline}
+            {...(idx < items.length - 1
+              ? {
+                  border: ["right" as const],
+                  borderStyle: "single" as const,
+                  borderColor: THEME.hairline,
+                }
+              : {})}
             paddingX={1}
           >
-            <text fg={THEME.fgDim}>{item.label}</text>
-            <text fg={color}>{topLine}</text>
-            <text fg={color}>{botLine}</text>
+            <text fg={THEME.fgDim} wrapMode="none">
+              {item.label}
+            </text>
+            <text fg={color} wrapMode="none">
+              {topLine}
+            </text>
+            <text fg={color} wrapMode="none">
+              {botLine}
+            </text>
           </box>
         );
       })}
@@ -135,7 +158,16 @@ export function ChipButton({
   tone?: "default" | "primary" | "warn" | "err" | "ok";
   onClick?: () => void;
 }) {
-  const bg = tone === "primary" ? THEME.pillBg : active ? THEME.surfaceSel : THEME.bg;
+  const bg =
+    tone === "primary"
+      ? THEME.pillBg
+      : tone === "err"
+        ? "#2c1520"
+        : tone === "warn"
+          ? "#2a2315"
+          : tone === "ok"
+            ? "#13261d"
+            : THEME.surfaceSel;
   const fg =
     tone === "primary"
       ? THEME.pillFg
@@ -148,27 +180,15 @@ export function ChipButton({
             : active
               ? THEME.accent
               : THEME.fgDim;
-  const borderColor =
-    tone === "primary"
-      ? THEME.pillBg
-      : tone === "err"
-        ? THEME.err
-        : tone === "warn"
-          ? THEME.warn
-          : active
-            ? THEME.accent
-            : THEME.hairline;
 
   return (
     <box
-      border
-      borderStyle="single"
-      borderColor={borderColor}
+      flexShrink={0}
       backgroundColor={bg}
       paddingX={1}
       {...(onClick ? { onMouseDown: onClick } : {})}
     >
-      <text fg={fg} bg={bg}>
+      <text fg={fg} bg={bg} wrapMode="none">
         {tone === "primary" || active ? <strong>{label}</strong> : label}
       </text>
     </box>

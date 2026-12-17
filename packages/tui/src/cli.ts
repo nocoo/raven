@@ -1,4 +1,5 @@
 import { startRavenTui } from "./index.ts";
+import { getDefaultEnvCandidates, resolveEnvWithFallback } from "./model/env-fallback.ts";
 import { createHttpTuiSource } from "./model/http-source.ts";
 
 export interface CliOptions {
@@ -34,7 +35,8 @@ export function parseCliArgs(
 }
 
 async function main(): Promise<void> {
-  const opts = parseCliArgs(process.argv.slice(2));
+  const env = resolveEnvWithFallback(process.env, getDefaultEnvCandidates(import.meta.dir));
+  const opts = parseCliArgs(process.argv.slice(2), env);
   if (opts.help) {
     console.log(
       [

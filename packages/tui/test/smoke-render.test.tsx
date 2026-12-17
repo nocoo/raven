@@ -164,4 +164,47 @@ describe("OpenTUI App smoke render", () => {
       });
     }
   });
+
+  it("preserves single-line tabs, KPIs, host/strip metrics, and footer hairline at 140x42", async () => {
+    const setup = await testRender(<App source={createMockSource()} onQuit={() => {}} />, {
+      width: 140,
+      height: 42,
+    });
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        await setup.renderOnce();
+      });
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("1 Overview");
+      expect(frame).toContain("2 Analytics");
+      expect(frame).toContain("3 Copilot");
+      expect(frame).toContain("4 Connect");
+      expect(frame).toContain("5 Settings");
+      expect(frame).toContain("6 Logs");
+
+      expect(frame).toContain("REQUESTS");
+      expect(frame).toContain("TOKENS");
+      expect(frame).toContain("SUCCESS");
+      expect(frame).toContain("ERRORS");
+
+      expect(frame).toContain("LOAD");
+      expect(frame).toContain("PREM");
+      expect(frame).toContain("CHAT");
+      expect(frame).toContain("Native");
+      expect(frame).toContain("Translated");
+      expect(frame).toContain("Stream");
+      expect(frame).toContain("Sync");
+      expect(frame).toContain("TTFT P50");
+      expect(frame).toContain("Total P99");
+      expect(frame).toContain("Input");
+      expect(frame).toContain("Cache Hit");
+
+      expect(frame).not.toContain("Tab─Range");
+    } finally {
+      await act(async () => {
+        setup.renderer.destroy();
+      });
+    }
+  });
 });

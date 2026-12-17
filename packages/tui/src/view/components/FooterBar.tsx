@@ -111,6 +111,7 @@ export function FooterBar({
 
   return (
     <box
+      flexShrink={0}
       flexDirection="row"
       justifyContent="space-between"
       alignItems="center"
@@ -120,17 +121,17 @@ export function FooterBar({
       borderColor={THEME.hairline}
       paddingTop={0}
     >
-      <box flexDirection="row" gap={1}>
+      <box flexDirection="row" gap={1} flexShrink={1} overflow="hidden">
         {hints.map(([k, lbl]) => (
-          <text key={k + lbl}>
+          <text key={k + lbl} flexShrink={0} wrapMode="none">
             <span fg={THEME.fg}>
               <strong>{k}</strong>
             </span>
-            <span fg={THEME.fgDim}> {lbl} </span>
+            <span fg={THEME.fgDim}> {lbl}</span>
           </text>
         ))}
       </box>
-      <text>
+      <text flexShrink={0} wrapMode="none">
         <span fg={THEME.fgDim}>{computeRangeWindow(timeRange).label} · </span>
         <span fg={THEME.fgDim}>In-flight </span>
         <span fg={THEME.fg}>
