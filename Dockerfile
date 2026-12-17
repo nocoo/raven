@@ -7,6 +7,7 @@ WORKDIR /app
 COPY package.json bun.lock .npmrc tsconfig.json ./
 COPY packages/proxy/package.json packages/proxy/package.json
 COPY packages/dashboard/package.json packages/dashboard/package.json
+COPY packages/tui/package.json packages/tui/package.json
 ARG BUN_CONFIG_REGISTRY
 RUN if [ -n "$BUN_CONFIG_REGISTRY" ]; then export BUN_CONFIG_REGISTRY; fi; \
     HUSKY=0 bun install --frozen-lockfile && \
@@ -32,11 +33,13 @@ ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     HOME=/home/node \
     RAVEN_CONFIG_DIR=/var/lib/raven/config \
-    RAVEN_DATA_DIR=/var/lib/raven/data
+    RAVEN_DATA_DIR=/var/lib/raven/data \
+    RAVEN_NO_TUI=1
 
 COPY package.json bun.lock .npmrc tsconfig.json ./
 COPY packages/proxy/package.json packages/proxy/package.json
 COPY packages/dashboard/package.json packages/dashboard/package.json
+COPY packages/tui/package.json packages/tui/package.json
 ARG BUN_CONFIG_REGISTRY
 RUN if [ -n "$BUN_CONFIG_REGISTRY" ]; then export BUN_CONFIG_REGISTRY; fi; \
     HUSKY=0 bun install --frozen-lockfile --production --ignore-scripts && \
@@ -46,6 +49,7 @@ COPY --from=build --chown=node:node /app/packages/dashboard/.next packages/dashb
 COPY --chown=node:node packages/dashboard/public packages/dashboard/public
 COPY --chown=node:node packages/dashboard/next.config.ts packages/dashboard/
 COPY --from=build --chown=node:node /app/packages/proxy/src packages/proxy/src
+COPY --chown=node:node packages/tui/src packages/tui/src
 COPY --chown=node:node scripts/container-entrypoint.ts scripts/container-entrypoint.ts
 
 RUN mkdir -p /var/lib/raven/config /var/lib/raven/data && \

@@ -1,0 +1,469 @@
+import { describe, expect, it } from "vitest";
+import type { LogEvent, RequestRow } from "../src/model/types.ts";
+import {
+  createInitialState,
+  filterCopilotModels,
+  filterRequests,
+  groupLogEvents,
+  isPrivateOrLoopbackIP,
+  parseNonEmptyLines,
+  reduceState,
+  validateOriginUrl,
+  validateSemver,
+} from "../src/viewmodel/store.ts";
+
+function makeReq(id: string, model: string, status: "success" | "error" = "success"): RequestRow {
+  return {
+    id,
+    timestamp: 1_700_000_000_000,
+    path: "/v1/messages",
+    client_format: "anthropic",
+    model,
+    resolved_model: model,
+    stream: 1,
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_tokens: 500,
+    cache_write_tokens: 0,
+    latency_ms: 1200,
+    ttft_ms: 200,
+    status,
+    status_code: status === "error" ? 502 : 200,
+    upstream_status: status === "error" ? 502 : 200,
+    error_message: status === "error" ? "Upstream closed" : null,
+    account_name: "claude-mbp",
+    api_key_id: "key_1",
+    session_id: "sess_1",
+    client_name: "claude-code",
+    client_version: "2.1",
+    processing_ms: 20,
+    strategy: "copilot-native",
+    upstream: "copilot",
+    upstream_format: "anthropic",
+    translated_model: model,
+    copilot_model: model,
+    routing_path: "native",
+    stop_reason: "end_turn",
+    tool_call_count: 0,
+    server_tools_used: 0,
+    client_ip: "127.0.0.1",
+    key_id: "key_1",
+    protocol_mode: "native",
+  };
+}
+
+describe("store reducer and pure helpers", () => {
+  it("handles navigation, ranges, toggles, selection, and modals", () => {
+    let state = createInitialState();
+    expect(state.activeTab).toBe("overview");
+
+    state = reduceState(state, { type: "SET_TAB", tab: "connect" });
+    expect(state.activeTab).toBe("connect");
+
+    state = reduceState(state, { type: "CYCLE_RANGE" });
+    expect(state.timeRange).toBe("7d");
+    state = reduceState(state, { type: "SET_RANGE", range: "1h" });
+    expect(state.timeRange).toBe("1h");
+
+    state = reduceState(state, { type: "SET_TRAFFIC_METRIC", metric: "tokens" });
+    state = reduceState(state, { type: "TOGGLE_LEFT_CHART" });
+    state = reduceState(state, { type: "TOGGLE_PAUSE" });
+    state = reduceState(state, { type: "TOGGLE_MOUSE" });
+    state = reduceState(state, { type: "SET_FILTER_PROMPT", open: true });
+    expect(state.overviewLeftChart).toBe("latency");
+    expect(state.paused).toBe(true);
+    expect(state.mouseEnabled).toBe(false);
+    expect(state.filterPromptOpen).toBe(true);
+
+    const req1 = makeReq("req_1", "claude-sonnet-4", "success");
+    const req2 = makeReq("req_2", "gpt-5.4", "error");
+    state = reduceState(state, {
+      type: "SET_OVERVIEW_DATA",
+      summary: {
+        total_requests: 2,
+        total_tokens: 2400,
+        total_input_tokens: 2000,
+        total_output_tokens: 400,
+        total_cache_read_tokens: 1000,
+        total_cache_write_tokens: 0,
+        total_observed_input_tokens: 2000,
+        error_count: 1,
+        error_rate: 0.5,
+        avg_latency_ms: 1200,
+        avg_ttft_ms: 200,
+        avg_processing_ms: 20,
+        stream_count: 2,
+        sync_count: 0,
+        native_count: 2,
+        translated_count: 0,
+        unknown_count: 0,
+      },
+      timeseries: [],
+      latPercentiles: {
+        p50: 1200,
+        p75: 1200,
+        p90: 1200,
+        p95: 1200,
+        p99: 1200,
+        min: 1200,
+        max: 1200,
+        count: 2,
+      },
+      ttftPercentiles: {
+        p50: 200,
+        p75: 200,
+        p90: 200,
+        p95: 200,
+        p99: 200,
+        min: 200,
+        max: 200,
+        count: 2,
+      },
+      topModels: [],
+      topKeys: [],
+      requests: [req1, req2],
+    });
+    expect(state.selectedOverviewReqId).toBe("req_1");
+
+    state = reduceState(state, { type: "MOVE_OVERVIEW_REQ", delta: 1 });
+    expect(state.selectedOverviewReqId).toBe("req_2");
+    state = reduceState(state, { type: "CYCLE_OVERVIEW_SORT" });
+    expect(state.overviewSort).toBe("latency_ms");
+    state = reduceState(state, { type: "TOGGLE_OVERVIEW_ERRORS" });
+    expect(state.overviewErrorsOnly).toBe(true);
+    state = reduceState(state, { type: "SET_OVERVIEW_FILTER", value: "gpt" });
+    expect(filterRequests(state.overviewRequests, state.overviewFilter, true)).toHaveLength(1);
+
+    state = reduceState(state, { type: "OPEN_MODAL", modal: { type: "help" } });
+    expect(state.modal?.type).toBe("help");
+    state = reduceState(state, { type: "CLOSE_MODAL" });
+    expect(state.modal).toBeNull();
+  });
+
+  it("tracks in-flight requests, buffered logs when paused, and filters log groups", () => {
+    let state = createInitialState();
+    const startEv: LogEvent = {
+      ts: 1000,
+      level: "info",
+      type: "request_start",
+      requestId: "r1",
+      msg: "start",
+      data: { model: "claude-sonnet-4", accountName: "claude-mbp", path: "/v1/messages" },
+    };
+    const endEv: LogEvent = {
+      ts: 1500,
+      level: "error",
+      type: "upstream_error",
+      requestId: "r1",
+      msg: "failed",
+    };
+
+    state = reduceState(state, { type: "PUSH_LOG_EVENT", event: startEv });
+    expect(Object.keys(state.inFlight)).toEqual(["r1"]);
+    expect(state.logs).toHaveLength(1);
+
+    state = reduceState(state, { type: "TOGGLE_PAUSE" });
+    state = reduceState(state, { type: "PUSH_LOG_EVENT", event: endEv });
+    expect(Object.keys(state.inFlight)).toEqual([]);
+    expect(state.logs).toHaveLength(1); // paused suppresses UI log list append
+
+    state = reduceState(state, { type: "TOGGLE_PAUSE" });
+    state = reduceState(state, { type: "PUSH_LOG_EVENT", event: endEv });
+    const groups = groupLogEvents(state.logs, "info", "", null);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.maxLevel).toBe("error");
+    expect(groupLogEvents(state.logs, "error", "failed", "r1")).toHaveLength(1);
+
+    state = reduceState(state, { type: "CLEAR_LOGS" });
+    expect(state.logs).toHaveLength(0);
+  });
+
+  it("validates semver, origin URLs, IP lines, private IPs, and Copilot model filters", () => {
+    expect(validateSemver("1.117.0")).toBe(true);
+    expect(validateSemver("bad")).toBe(false);
+    expect(validateOriginUrl("https://raven.dev.hexly.ai/foo")).toBe("https://raven.dev.hexly.ai");
+    expect(validateOriginUrl("ftp://bad")).toBeNull();
+    expect(validateOriginUrl("not-a-url")).toBeNull();
+    expect(parseNonEmptyLines("1.1.1.1\n2.2.2.2, 3.3.3.3\n")).toEqual([
+      "1.1.1.1",
+      "2.2.2.2",
+      "3.3.3.3",
+    ]);
+    expect(isPrivateOrLoopbackIP("127.0.0.1")).toBe(true);
+    expect(isPrivateOrLoopbackIP("100.64.1.2")).toBe(true);
+    expect(isPrivateOrLoopbackIP("172.16.0.1")).toBe(true);
+    expect(isPrivateOrLoopbackIP("203.0.113.42")).toBe(false);
+
+    const models = [
+      {
+        id: "claude-sonnet-4",
+        vendor: "Anthropic",
+        name: "Claude Sonnet 4",
+        capabilities: { family: "claude" },
+      },
+      { id: "gpt-5.4", vendor: "OpenAI", name: "GPT-5.4", capabilities: { family: "gpt" } },
+    ];
+    expect(filterCopilotModels(models, "Anthropic", "sonnet")).toHaveLength(1);
+    expect(filterCopilotModels(models, "Anthropic", "nomatch")).toHaveLength(0);
+    expect(filterCopilotModels([{ id: "bare" }], "Unknown", "bare")).toHaveLength(1);
+    expect(filterCopilotModels(models, "all", "")).toHaveLength(2);
+    expect(isPrivateOrLoopbackIP(null)).toBe(true);
+    expect(isPrivateOrLoopbackIP("192.168.1.1")).toBe(true);
+    expect(isPrivateOrLoopbackIP("10.0.0.1")).toBe(true);
+    expect(isPrivateOrLoopbackIP("::1")).toBe(true);
+    expect(isPrivateOrLoopbackIP("172.32.0.1")).toBe(false);
+    expect(isPrivateOrLoopbackIP("100.128.0.1")).toBe(false);
+  });
+
+  it("handles analytics, copilot, connect, settings, and feedback reducer actions", () => {
+    let s = createInitialState();
+    s = reduceState(s, {
+      type: "SET_HOST",
+      host: {
+        chip: "M4",
+        coresTotal: 1,
+        memUsedGb: 8,
+        memTotalGb: 16,
+        load1: 1,
+        load5: 1,
+        load15: 1,
+        cpuPct: 10,
+        cpuHistory: [10],
+        cores: [10],
+      },
+    });
+    s = reduceState(s, {
+      type: "SET_LIVE",
+      live: {
+        status: "ok",
+        version: "3.4.3",
+        component: "proxy",
+        timestamp: "",
+        uptime: 10,
+        database: { connected: true },
+      },
+    });
+    s = reduceState(s, {
+      type: "SET_SENTINEL",
+      sentinel: {
+        active: true,
+        hasInflight: false,
+        cooldownRemainingMs: 0,
+        lastSuccessAt: 1,
+        counters: {
+          refreshSucceededTokenUpdated: 1,
+          llm401TokenExpired: 0,
+          llm401Other: 0,
+          cacheModels401: 0,
+          refreshFailed: 0,
+          refreshUpstreamCalls: 1,
+        },
+      },
+    });
+    s = reduceState(s, { type: "SELECT_OVERVIEW_REQ", id: "req_x" });
+    s = reduceState(s, { type: "MOVE_OVERVIEW_REQ", delta: 1 }); // empty list guard
+    s = reduceState(s, { type: "SET_ANALYTICS_SUB", sub: "keys" });
+    s = reduceState(s, {
+      type: "SET_ANALYTICS_MODELS",
+      models: [],
+      selectedKey: "m1",
+      drillTimeseries: [],
+    });
+    s = reduceState(s, {
+      type: "SET_ANALYTICS_KEYS",
+      keys: [],
+      selectedKeyId: "k1",
+      drillTimeseries: [],
+      keyIpBreakdown: [],
+    });
+    s = reduceState(s, {
+      type: "SET_ANALYTICS_REQUESTS",
+      rows: [makeReq("a1", "gpt-5.4")],
+      total: 1,
+    });
+    s = reduceState(s, {
+      type: "SET_ANALYTICS_FILTER",
+      model: "gpt-5.4",
+      keyId: "k1",
+      status: "error",
+      search: "x",
+      page: 2,
+    });
+    s = reduceState(s, { type: "SELECT_ANALYTICS_REQ", id: "a1" });
+    s = reduceState(s, {
+      type: "SET_IP_LOCATION",
+      ip: "1.1.1.1",
+      location: { ip: "1.1.1.1", location: { city: "Sydney" }, fetched_at: 1, cached: true },
+    });
+    s = reduceState(s, {
+      type: "SET_COPILOT_DATA",
+      user: { login: "u" },
+      sentinel: null,
+      models: [{ id: "m1" }],
+    });
+    s = reduceState(s, { type: "SET_COPILOT_FILTER", vendor: "OpenAI", search: "gpt" });
+    s = reduceState(s, { type: "SELECT_COPILOT_MODEL", id: "m1" });
+    s = reduceState(s, { type: "SET_CONNECT_SUB", sub: "snippets" });
+    s = reduceState(s, {
+      type: "SET_CONNECT_DATA",
+      keys: [
+        {
+          id: "k1",
+          name: "k1",
+          key_prefix: "rk-1",
+          created_at: 1,
+          last_used_at: null,
+          revoked_at: null,
+        },
+      ],
+      globalIp: { enabled: false, ranges: [], trusted_proxies: [] },
+      connectionInfo: {
+        base_url: "http://127.0.0.1:7024",
+        endpoints: {
+          chat_completions: "",
+          messages: "",
+          responses: "",
+          models: "",
+          embeddings: "",
+        },
+        models: ["claude-opus-4-6"],
+      },
+    });
+    s = reduceState(s, { type: "SELECT_CONNECT_KEY", id: "k1" });
+    s = reduceState(s, {
+      type: "SET_KEY_IP_POLICY",
+      keyId: "k1",
+      policy: { enabled: true, ranges: ["127.0.0.1/32"] },
+    });
+    s = reduceState(s, {
+      type: "SET_SNIPPET_OPTS",
+      lang: "python",
+      guide: "codex",
+      model: "gpt-5.4",
+    });
+    s = reduceState(s, {
+      type: "SET_SETTINGS_DATA",
+      settings: {
+        history_retention_days: 30,
+        vscode_version: { effective: "1.1", source: "local", override: null },
+        copilot_chat_version: { effective: "0.4", source: "local", override: null },
+        optimizations: {
+          sanitize_orphaned_tool_results: { enabled: true, key: "a" },
+          reorder_tool_results: { enabled: true, key: "b" },
+          tool_call_debug: { enabled: false, key: "c" },
+        },
+        debug: { tool_call_debug: { enabled: false, key: "c" } },
+        server_tools: { web_search: { enabled: false, has_api_key: false } },
+        ip_whitelist: { enabled: false, trusted_proxies: [], ranges: [] },
+        cors: { enabled: false, allowed_origins: [] },
+      },
+      socks5: {
+        enabled: false,
+        host: null,
+        port: null,
+        username: null,
+        hasPassword: false,
+        copilotPolicy: "default",
+        bridgeStatus: "stopped",
+        bridgePort: null,
+      },
+    });
+    s = reduceState(s, {
+      type: "SET_SOCKS5_TEST",
+      testing: false,
+      result: { success: true, latencyMs: 5 },
+    });
+    s = reduceState(s, { type: "MOVE_SETTING_ROW", delta: 3, maxRows: 10 });
+    s = reduceState(s, { type: "SET_LOGS_CONNECTED", connected: true });
+    s = reduceState(s, { type: "SET_LOG_FILTERS", level: "debug", search: "ok", requestId: "r1" });
+    s = reduceState(s, { type: "SELECT_LOG_GROUP", groupKey: "r1" });
+    s = reduceState(s, { type: "SET_TOAST", msg: "saved" });
+    s = reduceState(s, { type: "SET_ERROR", msg: "oops" });
+
+    expect(s.selectedSettingRow).toBe(3);
+    expect(s.toast).toBe("saved");
+    expect(s.errorBanner).toBe("oops");
+    expect(s.snippetModel).toBe("gpt-5.4");
+    expect(s.ipLocations["1.1.1.1"]?.location?.city).toBe("Sydney");
+
+    // Additional edge branches: preserves existing selections, partial filters, log cap & filters
+    s = reduceState(s, {
+      type: "SET_COPILOT_DATA",
+      user: null,
+      sentinel: s.sentinel,
+      models: [{ id: "m1" }],
+    });
+    s = reduceState(s, {
+      type: "SET_CONNECT_DATA",
+      keys: [
+        {
+          id: "k1",
+          name: "k1",
+          key_prefix: "rk-1",
+          created_at: 1,
+          last_used_at: null,
+          revoked_at: null,
+        },
+      ],
+      globalIp: { enabled: true, ranges: [], trusted_proxies: [] },
+      connectionInfo: {
+        base_url: "http://127.0.0.1:7024",
+        endpoints: {
+          chat_completions: "",
+          messages: "",
+          responses: "",
+          models: "",
+          embeddings: "",
+        },
+        models: [],
+      },
+    });
+    s = reduceState(s, { type: "SET_ANALYTICS_FILTER" });
+    s = reduceState(s, { type: "SET_SNIPPET_OPTS" });
+    s = reduceState(s, {
+      type: "SET_SETTINGS_DATA",
+      settings: s.settings!,
+      socks5: s.socks5!,
+      globalIp: { enabled: true, ranges: ["127.0.0.1/32"], trusted_proxies: [] },
+    });
+    s = reduceState(s, { type: "SET_LOG_FILTERS" });
+    s = reduceState(s, {
+      type: "PUSH_LOG_EVENT",
+      event: { ts: 2, level: "debug", type: "sse_chunk", requestId: null, msg: "chunk" },
+    });
+    s = reduceState(s, {
+      type: "PUSH_LOG_EVENT",
+      event: { ts: 3, level: "info", type: "request_end", requestId: "missing", msg: "end" },
+    });
+    for (let i = 0; i < 405; i++) {
+      s = reduceState(s, {
+        type: "PUSH_LOG_EVENT",
+        event: { ts: 10 + i, level: "info", type: "system", requestId: `r_${i % 3}`, msg: `m${i}` },
+      });
+    }
+    expect(s.logs.length).toBe(400);
+    expect(groupLogEvents(s.logs, "warn", "", null)).toHaveLength(0);
+    expect(groupLogEvents(s.logs, "info", "nomatch", null)).toHaveLength(0);
+    expect(groupLogEvents(s.logs, "info", "", "r_0").length).toBeGreaterThan(0);
+    expect(
+      groupLogEvents(
+        [{ ts: 1, level: "info", type: "system", requestId: null, msg: "sys", data: { k: "v" } }],
+        "info",
+        "v",
+        null,
+      ),
+    ).toHaveLength(1);
+
+    // Same requestId: info followed by error upgrades group maxLevel (line 623)
+    const upgradeGroups = groupLogEvents(
+      [
+        { ts: 1, level: "info", type: "request_start", requestId: "up1", msg: "start" },
+        { ts: 2, level: "error", type: "upstream_error", requestId: "up1", msg: "fail" },
+      ],
+      "info",
+      "",
+      null,
+    );
+    expect(upgradeGroups[0]?.maxLevel).toBe("error");
+  });
+});

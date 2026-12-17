@@ -1,8 +1,9 @@
 import { mkdirSync } from "node:fs";
 import type { Server } from "bun";
 import { Database } from "bun:sqlite";
-import { createApp } from "./app";
+import { createApp, createInternalApiApp } from "./app";
 import { restoreCopilotCatalog, startCopilotCatalogRefresh } from "./composition/catalog";
+import { createInProcessTuiSource, shouldStartTui } from "./composition/tui-source";
 import { loadConfig } from "./config";
 import { startRequestSink } from "./db/request-sink";
 import { initDatabase } from "./db/requests";
@@ -21,7 +22,14 @@ import {
 import { setupCopilotToken, setupGitHubToken } from "./lib/token";
 import { checkManagementAccess } from "./middleware";
 import { startHistoryRetention } from "./services/history-retention";
-import { LEVEL_ORDER, type LogLevel, logger, setLogLevel } from "./util/logger";
+import {
+  disableTerminalSink,
+  LEVEL_ORDER,
+  logEmitter,
+  type LogLevel,
+  logger,
+  setLogLevel,
+} from "./util/logger";
 import { type WsData, wsHandler } from "./ws/logs";
 
 const config = loadConfig();
@@ -86,33 +94,41 @@ const app = createApp({
 });
 logger.info(`Raven proxy listening on port ${config.port}`);
 
-export default {
+const server = Bun.serve<WsData>({
   port: config.port,
-  fetch(req: Request, server: Server<WsData>) {
+  fetch(req: Request, srv: Server<WsData>) {
     const url = new URL(req.url);
     if (url.pathname === "/ws/logs") {
       const denied = checkManagementAccess(
-        server.requestIP(req)?.address ?? null,
+        srv.requestIP(req)?.address ?? null,
         url.searchParams.get("token"),
         envInternalKey,
       );
       if (denied) return denied;
       const levelParam = url.searchParams.get("level") ?? "info";
       const minLevel: LogLevel = levelParam in LEVEL_ORDER ? (levelParam as LogLevel) : "info";
-      const upgraded = server.upgrade(req, {
+      const upgraded = srv.upgrade(req, {
         data: { minLevel, filterRequestId: url.searchParams.get("requestId") },
       });
       return upgraded ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
     }
-    return app.fetch(req, { remoteAddress: server.requestIP(req)?.address ?? null });
+    return app.fetch(req, { remoteAddress: srv.requestIP(req)?.address ?? null });
   },
   websocket: wsHandler,
   idleTimeout: 255,
-};
+});
 
-export { app, config };
+export { app, config, server };
+
+let stopTui: (() => void) | null = null;
+let shuttingDown = false;
 
 const shutdown = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  stopTui?.();
+  stopTui = null;
+  server.stop(true);
   stopHistoryRetention();
   stopCatalogRefresh();
   await stopBridge();
@@ -120,3 +136,29 @@ const shutdown = async () => {
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+if (
+  shouldStartTui(
+    process.argv,
+    process.env,
+    Boolean(process.stdout.isTTY),
+    Boolean(process.stdin.isTTY),
+  )
+) {
+  disableTerminalSink();
+  const { startRavenTui } = await import("@raven/tui");
+  const internalApiApp = createInternalApiApp({
+    db,
+    port: config.port ?? null,
+    baseUrl: config.baseUrl ?? null,
+  });
+  stopTui = await startRavenTui({
+    source: createInProcessTuiSource({
+      apiApp: internalApiApp,
+      logEmitter,
+      port: config.port,
+      baseUrl: config.baseUrl ?? null,
+    }),
+    onQuit: shutdown,
+  });
+}

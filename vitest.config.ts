@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     allowOnly: false,
     passWithNoTests: false,
-    projects: ["packages/proxy", "packages/dashboard", "./vitest.scripts.config.ts"],
+    projects: ["packages/proxy", "packages/dashboard", "packages/tui", "./vitest.scripts.config.ts"],
   },
 });

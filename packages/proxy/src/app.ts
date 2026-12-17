@@ -21,6 +21,19 @@ export interface AppDeps {
   baseUrl?: string | null;
 }
 
+export function createInternalApiApp(deps: Pick<AppDeps, "db" | "port" | "baseUrl">): Hono {
+  const { db, port, baseUrl } = deps;
+  const internal = new Hono();
+  internal.route("/api", createAnalyticsRoute(db));
+  internal.route(
+    "/api",
+    createManagementRoutes({ db, port: port ?? 7024, baseUrl: baseUrl ?? null }),
+  );
+  internal.route("/api", createSettingsRoute(db));
+  internal.route("/api", createSocks5SettingsRoute(db));
+  return internal;
+}
+
 export function createApp(deps: AppDeps): Hono {
   const { db, apiKey, internalKey, port, baseUrl } = deps;
   const app = new Hono();

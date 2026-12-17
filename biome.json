@@ -140,6 +140,19 @@
 					}
 				}
 			}
+		},
+		{
+			"includes": ["packages/tui/src/view/**"],
+			"linter": {
+				"rules": {
+					"a11y": {
+						"noStaticElementInteractions": "off"
+					},
+					"suspicious": {
+						"noArrayIndexKey": "off"
+					}
+				}
+			}
 		}
 	]
 }

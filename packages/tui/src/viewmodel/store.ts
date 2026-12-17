@@ -1,0 +1,672 @@
+import type {
+  ApiKeyPublic,
+  BreakdownEntry,
+  ConnectionInfo,
+  CopilotModel,
+  CopilotUser,
+  HostSnapshot,
+  InFlightRequest,
+  IPLocation,
+  IPPolicy,
+  LiveInfo,
+  LogEvent,
+  LogLevel,
+  PercentilesResult,
+  RequestRow,
+  SentinelStatus,
+  SettingsData,
+  Socks5Data,
+  Socks5TestResult,
+  SummaryResult,
+  TimeseriesBucket,
+} from "../model/types.ts";
+import type { TimeRange } from "./format.ts";
+
+export type TuiTab = "overview" | "analytics" | "copilot" | "connect" | "settings" | "logs";
+export type TrafficMetric = "requests" | "tokens" | "latency";
+export type AnalyticsSubTab = "models" | "keys" | "requests";
+export type ConnectSubTab = "keys" | "snippets";
+export type OverviewSort = "timestamp" | "latency_ms" | "total_tokens" | "ttft_ms";
+export type SnippetLang = "curl" | "python" | "typescript";
+export type SetupGuideClient = "claude-code" | "codex" | "cc-switch";
+
+export type ModalState =
+  | { type: "request-inspect"; requestId: string }
+  | { type: "create-key"; draftName: string; createdSecret: string | null }
+  | {
+      type: "ip-policy";
+      keyId: string | null;
+      keyName: string;
+      enabled: boolean;
+      rangesText: string;
+      trustedText: string;
+      focusField: "ranges" | "trusted";
+    }
+  | { type: "confirm-delete-key"; keyId: string; keyName: string }
+  | {
+      type: "edit-value";
+      target:
+        | "vscode_version"
+        | "copilot_chat_version"
+        | "cors_add_origin"
+        | "socks5_host"
+        | "socks5_port"
+        | "socks5_user"
+        | "socks5_pass"
+        | "tavily_key";
+      title: string;
+      value: string;
+      placeholder: string;
+    }
+  | { type: "log-json"; groupKey: string }
+  | { type: "help" };
+
+export interface LogGroup {
+  key: string;
+  requestId: string | null;
+  ts: number;
+  maxLevel: LogLevel;
+  events: LogEvent[];
+}
+
+export interface TuiState {
+  activeTab: TuiTab;
+  timeRange: TimeRange;
+  trafficMetric: TrafficMetric;
+  overviewLeftChart: "cpu" | "latency";
+  paused: boolean;
+  mouseEnabled: boolean;
+  filterPromptOpen: boolean;
+
+  // Overview + live metrics
+  live: LiveInfo | null;
+  host: HostSnapshot | null;
+  summary: SummaryResult | null;
+  timeseries: TimeseriesBucket[];
+  latPercentiles: PercentilesResult | null;
+  ttftPercentiles: PercentilesResult | null;
+  topModels: BreakdownEntry[];
+  topKeys: BreakdownEntry[];
+  overviewRequests: RequestRow[];
+  overviewSort: OverviewSort;
+  overviewErrorsOnly: boolean;
+  overviewFilter: string;
+  selectedOverviewReqId: string | null;
+
+  // Analytics
+  analyticsSubTab: AnalyticsSubTab;
+  allModelsBreakdown: BreakdownEntry[];
+  allKeysBreakdown: BreakdownEntry[];
+  selectedModelKey: string | null;
+  selectedKeyId: string | null;
+  drillTimeseries: TimeseriesBucket[];
+  keyIpBreakdown: BreakdownEntry[];
+  analyticsRequests: RequestRow[];
+  analyticsRequestsTotal: number;
+  analyticsPage: number;
+  analyticsModelFilter: string | null;
+  analyticsKeyFilter: string | null;
+  analyticsStatusFilter: string | null;
+  analyticsSearch: string;
+  selectedAnalyticsReqId: string | null;
+  ipLocations: Record<string, IPLocation>;
+
+  // Copilot
+  copilotUser: CopilotUser | null;
+  sentinel: SentinelStatus | null;
+  copilotModels: CopilotModel[];
+  copilotVendorFilter: string;
+  copilotSearch: string;
+  selectedCopilotModelId: string | null;
+
+  // Connect
+  connectSubTab: ConnectSubTab;
+  keys: ApiKeyPublic[];
+  selectedConnectKeyId: string | null;
+  globalIpPolicy: IPPolicy | null;
+  keyIpPolicies: Record<string, IPPolicy>;
+  connectionInfo: ConnectionInfo | null;
+  snippetLang: SnippetLang;
+  setupGuide: SetupGuideClient;
+  snippetModel: string;
+
+  // Settings
+  settings: SettingsData | null;
+  socks5: Socks5Data | null;
+  socks5TestResult: Socks5TestResult | null;
+  socks5Testing: boolean;
+  selectedSettingRow: number;
+
+  // Logs & In-Flight
+  logsConnected: boolean;
+  logs: LogEvent[];
+  logLevelFilter: LogLevel;
+  logSearch: string;
+  logRequestIdFilter: string | null;
+  selectedLogGroupKey: string | null;
+  inFlight: Record<string, InFlightRequest>;
+
+  // Feedback
+  modal: ModalState | null;
+  toast: string | null;
+  errorBanner: string | null;
+}
+
+export type TuiAction =
+  | { type: "SET_TAB"; tab: TuiTab }
+  | { type: "CYCLE_RANGE" }
+  | { type: "SET_RANGE"; range: TimeRange }
+  | { type: "SET_TRAFFIC_METRIC"; metric: TrafficMetric }
+  | { type: "TOGGLE_LEFT_CHART" }
+  | { type: "TOGGLE_PAUSE" }
+  | { type: "TOGGLE_MOUSE" }
+  | { type: "SET_FILTER_PROMPT"; open: boolean }
+  | { type: "SET_HOST"; host: HostSnapshot }
+  | { type: "SET_LIVE"; live: LiveInfo }
+  | { type: "SET_SENTINEL"; sentinel: SentinelStatus }
+  | {
+      type: "SET_OVERVIEW_DATA";
+      summary: SummaryResult;
+      timeseries: TimeseriesBucket[];
+      latPercentiles: PercentilesResult;
+      ttftPercentiles: PercentilesResult;
+      topModels: BreakdownEntry[];
+      topKeys: BreakdownEntry[];
+      requests: RequestRow[];
+    }
+  | { type: "CYCLE_OVERVIEW_SORT" }
+  | { type: "TOGGLE_OVERVIEW_ERRORS" }
+  | { type: "SET_OVERVIEW_FILTER"; value: string }
+  | { type: "SELECT_OVERVIEW_REQ"; id: string | null }
+  | { type: "MOVE_OVERVIEW_REQ"; delta: number }
+  | { type: "SET_ANALYTICS_SUB"; sub: AnalyticsSubTab }
+  | {
+      type: "SET_ANALYTICS_MODELS";
+      models: BreakdownEntry[];
+      selectedKey: string | null;
+      drillTimeseries: TimeseriesBucket[];
+    }
+  | {
+      type: "SET_ANALYTICS_KEYS";
+      keys: BreakdownEntry[];
+      selectedKeyId: string | null;
+      drillTimeseries: TimeseriesBucket[];
+      keyIpBreakdown: BreakdownEntry[];
+    }
+  | { type: "SET_ANALYTICS_REQUESTS"; rows: RequestRow[]; total: number }
+  | {
+      type: "SET_ANALYTICS_FILTER";
+      model?: string | null;
+      keyId?: string | null;
+      status?: string | null;
+      search?: string;
+      page?: number;
+    }
+  | { type: "SELECT_ANALYTICS_REQ"; id: string | null }
+  | { type: "SET_IP_LOCATION"; ip: string; location: IPLocation }
+  | {
+      type: "SET_COPILOT_DATA";
+      user: CopilotUser | null;
+      sentinel: SentinelStatus | null;
+      models: CopilotModel[];
+    }
+  | { type: "SET_COPILOT_FILTER"; vendor?: string; search?: string }
+  | { type: "SELECT_COPILOT_MODEL"; id: string | null }
+  | { type: "SET_CONNECT_SUB"; sub: ConnectSubTab }
+  | {
+      type: "SET_CONNECT_DATA";
+      keys: ApiKeyPublic[];
+      globalIp: IPPolicy;
+      connectionInfo: ConnectionInfo;
+    }
+  | { type: "SELECT_CONNECT_KEY"; id: string | null }
+  | { type: "SET_KEY_IP_POLICY"; keyId: string; policy: IPPolicy }
+  | { type: "SET_SNIPPET_OPTS"; lang?: SnippetLang; guide?: SetupGuideClient; model?: string }
+  | { type: "SET_SETTINGS_DATA"; settings: SettingsData; socks5: Socks5Data; globalIp?: IPPolicy }
+  | { type: "SET_SOCKS5_TEST"; testing: boolean; result: Socks5TestResult | null }
+  | { type: "MOVE_SETTING_ROW"; delta: number; maxRows: number }
+  | { type: "PUSH_LOG_EVENT"; event: LogEvent }
+  | { type: "SET_LOGS_CONNECTED"; connected: boolean }
+  | { type: "SET_LOG_FILTERS"; level?: LogLevel; search?: string; requestId?: string | null }
+  | { type: "CLEAR_LOGS" }
+  | { type: "SELECT_LOG_GROUP"; groupKey: string | null }
+  | { type: "OPEN_MODAL"; modal: ModalState }
+  | { type: "CLOSE_MODAL" }
+  | { type: "SET_TOAST"; msg: string | null }
+  | { type: "SET_ERROR"; msg: string | null };
+
+const TIME_RANGES: readonly TimeRange[] = ["1h", "6h", "24h", "7d", "30d"];
+const OVERVIEW_SORTS: readonly OverviewSort[] = [
+  "timestamp",
+  "latency_ms",
+  "total_tokens",
+  "ttft_ms",
+];
+const LOG_ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
+const MAX_LOG_EVENTS = 400;
+
+export function createInitialState(): TuiState {
+  return {
+    activeTab: "overview",
+    timeRange: "24h",
+    trafficMetric: "requests",
+    overviewLeftChart: "cpu",
+    paused: false,
+    mouseEnabled: true,
+    filterPromptOpen: false,
+
+    live: null,
+    host: null,
+    summary: null,
+    timeseries: [],
+    latPercentiles: null,
+    ttftPercentiles: null,
+    topModels: [],
+    topKeys: [],
+    overviewRequests: [],
+    overviewSort: "timestamp",
+    overviewErrorsOnly: false,
+    overviewFilter: "",
+    selectedOverviewReqId: null,
+
+    analyticsSubTab: "models",
+    allModelsBreakdown: [],
+    allKeysBreakdown: [],
+    selectedModelKey: null,
+    selectedKeyId: null,
+    drillTimeseries: [],
+    keyIpBreakdown: [],
+    analyticsRequests: [],
+    analyticsRequestsTotal: 0,
+    analyticsPage: 0,
+    analyticsModelFilter: null,
+    analyticsKeyFilter: null,
+    analyticsStatusFilter: null,
+    analyticsSearch: "",
+    selectedAnalyticsReqId: null,
+    ipLocations: {},
+
+    copilotUser: null,
+    sentinel: null,
+    copilotModels: [],
+    copilotVendorFilter: "all",
+    copilotSearch: "",
+    selectedCopilotModelId: null,
+
+    connectSubTab: "keys",
+    keys: [],
+    selectedConnectKeyId: null,
+    globalIpPolicy: null,
+    keyIpPolicies: {},
+    connectionInfo: null,
+    snippetLang: "curl",
+    setupGuide: "claude-code",
+    snippetModel: "claude-sonnet-4",
+
+    settings: null,
+    socks5: null,
+    socks5TestResult: null,
+    socks5Testing: false,
+    selectedSettingRow: 0,
+
+    logsConnected: false,
+    logs: [],
+    logLevelFilter: "info",
+    logSearch: "",
+    logRequestIdFilter: null,
+    selectedLogGroupKey: null,
+    inFlight: {},
+
+    modal: null,
+    toast: null,
+    errorBanner: null,
+  };
+}
+
+function updateInFlight(
+  inFlight: Record<string, InFlightRequest>,
+  ev: LogEvent,
+): Record<string, InFlightRequest> {
+  if (!ev.requestId) return inFlight;
+  if (ev.type === "request_start") {
+    const data = ev.data ?? {};
+    return {
+      ...inFlight,
+      [ev.requestId]: {
+        requestId: ev.requestId,
+        startedAt: ev.ts,
+        model: typeof data.model === "string" ? data.model : "copilot",
+        keyName: typeof data.accountName === "string" ? data.accountName : "key",
+        path: typeof data.path === "string" ? data.path : "/v1",
+      },
+    };
+  }
+  if (ev.type === "request_end" || ev.type === "upstream_error") {
+    if (!(ev.requestId in inFlight)) return inFlight;
+    const next = { ...inFlight };
+    delete next[ev.requestId];
+    return next;
+  }
+  return inFlight;
+}
+
+export function reduceState(state: TuiState, action: TuiAction): TuiState {
+  switch (action.type) {
+    case "SET_TAB":
+      return { ...state, activeTab: action.tab, filterPromptOpen: false };
+    case "CYCLE_RANGE": {
+      const idx = TIME_RANGES.indexOf(state.timeRange);
+      const next = TIME_RANGES[(idx + 1) % TIME_RANGES.length] ?? "24h";
+      return { ...state, timeRange: next };
+    }
+    case "SET_RANGE":
+      return { ...state, timeRange: action.range };
+    case "SET_TRAFFIC_METRIC":
+      return { ...state, trafficMetric: action.metric };
+    case "TOGGLE_LEFT_CHART":
+      return {
+        ...state,
+        overviewLeftChart: state.overviewLeftChart === "cpu" ? "latency" : "cpu",
+      };
+    case "TOGGLE_PAUSE":
+      return { ...state, paused: !state.paused };
+    case "TOGGLE_MOUSE":
+      return { ...state, mouseEnabled: !state.mouseEnabled };
+    case "SET_FILTER_PROMPT":
+      return { ...state, filterPromptOpen: action.open };
+    case "SET_HOST":
+      return { ...state, host: action.host };
+    case "SET_LIVE":
+      return { ...state, live: action.live };
+    case "SET_SENTINEL":
+      return { ...state, sentinel: action.sentinel };
+    case "SET_OVERVIEW_DATA": {
+      const selectedStillExists = action.requests.some((r) => r.id === state.selectedOverviewReqId);
+      const nextSel = selectedStillExists
+        ? state.selectedOverviewReqId
+        : (action.requests[0]?.id ?? null);
+      return {
+        ...state,
+        summary: action.summary,
+        timeseries: action.timeseries,
+        latPercentiles: action.latPercentiles,
+        ttftPercentiles: action.ttftPercentiles,
+        topModels: action.topModels,
+        topKeys: action.topKeys,
+        overviewRequests: action.requests,
+        selectedOverviewReqId: nextSel,
+      };
+    }
+    case "CYCLE_OVERVIEW_SORT": {
+      const idx = OVERVIEW_SORTS.indexOf(state.overviewSort);
+      const next = OVERVIEW_SORTS[(idx + 1) % OVERVIEW_SORTS.length] ?? "timestamp";
+      return { ...state, overviewSort: next };
+    }
+    case "TOGGLE_OVERVIEW_ERRORS":
+      return { ...state, overviewErrorsOnly: !state.overviewErrorsOnly };
+    case "SET_OVERVIEW_FILTER":
+      return { ...state, overviewFilter: action.value };
+    case "SELECT_OVERVIEW_REQ":
+      return { ...state, selectedOverviewReqId: action.id };
+    case "MOVE_OVERVIEW_REQ": {
+      const visible = filterRequests(
+        state.overviewRequests,
+        state.overviewFilter,
+        state.overviewErrorsOnly,
+      );
+      if (visible.length === 0) return state;
+      const curIdx = visible.findIndex((r) => r.id === state.selectedOverviewReqId);
+      const base = Math.max(0, curIdx);
+      const nextIdx = Math.max(0, Math.min(visible.length - 1, base + action.delta));
+      return { ...state, selectedOverviewReqId: visible[nextIdx]?.id ?? null };
+    }
+    case "SET_ANALYTICS_SUB":
+      return { ...state, analyticsSubTab: action.sub, filterPromptOpen: false };
+    case "SET_ANALYTICS_MODELS":
+      return {
+        ...state,
+        allModelsBreakdown: action.models,
+        selectedModelKey: action.selectedKey,
+        drillTimeseries: action.drillTimeseries,
+      };
+    case "SET_ANALYTICS_KEYS":
+      return {
+        ...state,
+        allKeysBreakdown: action.keys,
+        selectedKeyId: action.selectedKeyId,
+        drillTimeseries: action.drillTimeseries,
+        keyIpBreakdown: action.keyIpBreakdown,
+      };
+    case "SET_ANALYTICS_REQUESTS":
+      return {
+        ...state,
+        analyticsRequests: action.rows,
+        analyticsRequestsTotal: action.total,
+        selectedAnalyticsReqId: action.rows.some((r) => r.id === state.selectedAnalyticsReqId)
+          ? state.selectedAnalyticsReqId
+          : (action.rows[0]?.id ?? null),
+      };
+    case "SET_ANALYTICS_FILTER":
+      return {
+        ...state,
+        analyticsModelFilter:
+          action.model !== undefined ? action.model : state.analyticsModelFilter,
+        analyticsKeyFilter: action.keyId !== undefined ? action.keyId : state.analyticsKeyFilter,
+        analyticsStatusFilter:
+          action.status !== undefined ? action.status : state.analyticsStatusFilter,
+        analyticsSearch: action.search !== undefined ? action.search : state.analyticsSearch,
+        analyticsPage: action.page !== undefined ? action.page : state.analyticsPage,
+      };
+    case "SELECT_ANALYTICS_REQ":
+      return { ...state, selectedAnalyticsReqId: action.id };
+    case "SET_IP_LOCATION":
+      return { ...state, ipLocations: { ...state.ipLocations, [action.ip]: action.location } };
+    case "SET_COPILOT_DATA":
+      return {
+        ...state,
+        copilotUser: action.user ?? state.copilotUser,
+        sentinel: action.sentinel ?? state.sentinel,
+        copilotModels: action.models,
+        selectedCopilotModelId: action.models.some((m) => m.id === state.selectedCopilotModelId)
+          ? state.selectedCopilotModelId
+          : (action.models[0]?.id ?? null),
+      };
+    case "SET_COPILOT_FILTER":
+      return {
+        ...state,
+        copilotVendorFilter: action.vendor ?? state.copilotVendorFilter,
+        copilotSearch: action.search ?? state.copilotSearch,
+      };
+    case "SELECT_COPILOT_MODEL":
+      return { ...state, selectedCopilotModelId: action.id };
+    case "SET_CONNECT_SUB":
+      return { ...state, connectSubTab: action.sub };
+    case "SET_CONNECT_DATA":
+      return {
+        ...state,
+        keys: action.keys,
+        globalIpPolicy: action.globalIp,
+        connectionInfo: action.connectionInfo,
+        selectedConnectKeyId: action.keys.some((k) => k.id === state.selectedConnectKeyId)
+          ? state.selectedConnectKeyId
+          : (action.keys[0]?.id ?? null),
+        snippetModel: action.connectionInfo.models[0] ?? state.snippetModel,
+      };
+    case "SELECT_CONNECT_KEY":
+      return { ...state, selectedConnectKeyId: action.id };
+    case "SET_KEY_IP_POLICY":
+      return {
+        ...state,
+        keyIpPolicies: { ...state.keyIpPolicies, [action.keyId]: action.policy },
+      };
+    case "SET_SNIPPET_OPTS":
+      return {
+        ...state,
+        snippetLang: action.lang ?? state.snippetLang,
+        setupGuide: action.guide ?? state.setupGuide,
+        snippetModel: action.model ?? state.snippetModel,
+      };
+    case "SET_SETTINGS_DATA":
+      return {
+        ...state,
+        settings: action.settings,
+        socks5: action.socks5,
+        globalIpPolicy: action.globalIp ?? state.globalIpPolicy,
+      };
+    case "SET_SOCKS5_TEST":
+      return { ...state, socks5Testing: action.testing, socks5TestResult: action.result };
+    case "MOVE_SETTING_ROW": {
+      const next = Math.max(
+        0,
+        Math.min(Math.max(0, action.maxRows - 1), state.selectedSettingRow + action.delta),
+      );
+      return { ...state, selectedSettingRow: next };
+    }
+    case "PUSH_LOG_EVENT": {
+      const nextInFlight = updateInFlight(state.inFlight, action.event);
+      if (state.paused) return { ...state, inFlight: nextInFlight };
+      const logs = [action.event, ...state.logs];
+      if (logs.length > MAX_LOG_EVENTS) logs.length = MAX_LOG_EVENTS;
+      return { ...state, logs, inFlight: nextInFlight };
+    }
+    case "SET_LOGS_CONNECTED":
+      return { ...state, logsConnected: action.connected };
+    case "SET_LOG_FILTERS":
+      return {
+        ...state,
+        logLevelFilter: action.level ?? state.logLevelFilter,
+        logSearch: action.search ?? state.logSearch,
+        logRequestIdFilter:
+          action.requestId !== undefined ? action.requestId : state.logRequestIdFilter,
+      };
+    case "CLEAR_LOGS":
+      return { ...state, logs: [], selectedLogGroupKey: null };
+    case "SELECT_LOG_GROUP":
+      return { ...state, selectedLogGroupKey: action.groupKey };
+    case "OPEN_MODAL":
+      return { ...state, modal: action.modal, filterPromptOpen: false };
+    case "CLOSE_MODAL":
+      return { ...state, modal: null };
+    case "SET_TOAST":
+      return { ...state, toast: action.msg };
+    case "SET_ERROR":
+      return { ...state, errorBanner: action.msg };
+  }
+}
+
+export function filterRequests(
+  rows: readonly RequestRow[],
+  search: string,
+  errorsOnly = false,
+): RequestRow[] {
+  const q = search.trim().toLowerCase();
+  return rows.filter((r) => {
+    if (errorsOnly && r.status !== "error") return false;
+    if (!q) return true;
+    const hay =
+      `${r.id} ${r.model} ${r.account_name} ${r.client_format} ${r.client_ip ?? ""} ${r.path}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+export function filterCopilotModels(
+  models: readonly CopilotModel[],
+  vendor: string,
+  search: string,
+): CopilotModel[] {
+  const q = search.trim().toLowerCase();
+  return models.filter((m) => {
+    if (vendor !== "all" && (m.vendor ?? "Unknown") !== vendor) return false;
+    if (!q) return true;
+    const hay =
+      `${m.id} ${m.name ?? ""} ${m.vendor ?? ""} ${m.capabilities?.family ?? ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+export function groupLogEvents(
+  events: readonly LogEvent[],
+  minLevel: LogLevel,
+  search: string,
+  requestIdFilter: string | null,
+): LogGroup[] {
+  const threshold = LOG_ORDER[minLevel];
+  const q = search.trim().toLowerCase();
+
+  const groups: LogGroup[] = [];
+  const byKey = new Map<string, LogGroup>();
+
+  for (const ev of events) {
+    if (LOG_ORDER[ev.level] < threshold) continue;
+    if (requestIdFilter && ev.requestId !== requestIdFilter) continue;
+    if (q) {
+      const hay =
+        `${ev.msg} ${ev.requestId ?? ""} ${ev.data ? JSON.stringify(ev.data) : ""}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    const key = ev.requestId ?? `sys_${ev.ts}_${groups.length}`;
+    let grp = byKey.get(key);
+    if (!grp) {
+      grp = {
+        key,
+        requestId: ev.requestId,
+        ts: ev.ts,
+        maxLevel: ev.level,
+        events: [],
+      };
+      byKey.set(key, grp);
+      groups.push(grp);
+    }
+    grp.events.push(ev);
+    if (LOG_ORDER[ev.level] > LOG_ORDER[grp.maxLevel]) {
+      grp.maxLevel = ev.level;
+    }
+  }
+  return groups;
+}
+
+export function validateSemver(v: string): boolean {
+  return /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(v.trim());
+}
+
+export function validateOriginUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function parseNonEmptyLines(text: string): string[] {
+  return text
+    .split(/\r?\n|,/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function isPrivateOrLoopbackIP(ip: string | null | undefined): boolean {
+  if (!ip) return true;
+  if (ip === "::1" || ip.startsWith("127.") || ip.startsWith("10.")) return true;
+  if (
+    ip.startsWith("192.168.") ||
+    ip.startsWith("fc") ||
+    ip.startsWith("fd") ||
+    ip.startsWith("fe80:")
+  ) {
+    return true;
+  }
+  const m172 = /^172\.(\d+)\./.exec(ip);
+  if (m172?.[1]) {
+    const second = Number.parseInt(m172[1], 10);
+    if (second >= 16 && second <= 31) return true;
+  }
+  const m100 = /^100\.(\d+)\./.exec(ip);
+  if (m100?.[1]) {
+    const second = Number.parseInt(m100[1], 10);
+    if (second >= 64 && second <= 127) return true;
+  }
+  return false;
+}

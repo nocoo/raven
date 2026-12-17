@@ -12,6 +12,7 @@
     "typecheck": "bunx tsc --noEmit"
   },
   "dependencies": {
+    "@raven/tui": "workspace:*",
     "gpt-tokenizer": "4.1.2",
     "hono": "4.13.23",
     "socks": "^2.8.11",

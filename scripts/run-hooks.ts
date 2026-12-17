@@ -8,7 +8,7 @@ interface Task {
 }
 
 const LINT_PATH_RE =
-  /^(packages\/(proxy|dashboard)\/(src|test)\/.*\.(ts|tsx|js|jsx)|scripts\/.*\.ts)$/;
+  /^(packages\/(proxy|dashboard|tui)\/(src|test)\/.*\.(ts|tsx|js|jsx)|scripts\/.*\.ts)$/;
 const BIOME_ARGS = [
   "bunx",
   "biome",
@@ -46,6 +46,7 @@ const HOOKS: Record<string, Task[]> = {
   "pre-commit": [
     { name: "coverage", gate: "L1", cmd: ["bun", "run", "gate:coverage"] },
     { name: "dashboard-tests", gate: "L1", cmd: ["bun", "run", "--filter", "dashboard", "test"] },
+    { name: "tui-tests", gate: "L1", cmd: ["bun", "run", "--filter", "@raven/tui", "test"] },
     {
       name: "scripts-tests",
       gate: "L1",

@@ -90,7 +90,7 @@ RAVEN_INTERNAL_KEY=replace-with-management-key
 bun run dev
 ```
 
-首次启动在终端显示 GitHub Device Flow 的地址和验证码；在浏览器完成授权后，Proxy 初始化 Copilot token、恢复本地模型缓存并启动后台刷新。默认 Proxy 端口为 7024，Dashboard 为 7023。本机开发通过已配置的 Caddy 地址 `https://raven.dev.hexly.ai` 预览，在 Connect 中查看连接信息和管理 API key；其他安装环境使用自己的 Dashboard 地址。
+首次启动在终端显示 GitHub Device Flow 的地址和验证码；在浏览器完成授权后，Proxy 初始化 Copilot token、恢复本地模型缓存并启动后台刷新。默认 Proxy 端口为 7024，Dashboard 为 7023。在交互式终端单独运行 `bun run start:proxy` 时，完成认证后会自动进入内置的 Raven TOP TUI（传入 `--no-tui` 或 `RAVEN_NO_TUI=1` 可关闭）；也可以在另一个终端执行 `bun run tui`（读取 `RAVEN_PROXY_URL` 与 `RAVEN_INTERNAL_KEY`）独立挂载到已运行的 Proxy。本机开发通过已配置的 Caddy 地址 `https://raven.dev.hexly.ai` 预览，在 Connect 中查看连接信息和管理 API key；其他安装环境使用自己的 Dashboard 地址。
 
 AI 接口接受 `Authorization: Bearer ...` 或 `x-api-key`，始终需要有效客户端 key。`RAVEN_INTERNAL_KEY` 只用于管理接口。数据库生成的 key 以 `rk-` 开头；手工配置的环境变量 key 请使用生成的随机值。
 

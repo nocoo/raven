@@ -1,12 +1,12 @@
 # Raven
 
-Personal local model-API proxy (`packages/proxy`: Bun/Hono, SQLite; no Cloudflare runtime) and dashboard (`packages/dashboard`: Next.js, `@nocoo/basalt`) for GitHub Copilot.
+Personal local model-API proxy (`packages/proxy`: Bun/Hono, SQLite; no Cloudflare runtime), terminal TUI (`packages/tui`: `@opentui/react`), and web dashboard (`packages/dashboard`: Next.js, `@nocoo/basalt`) for GitHub Copilot.
 Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-architecture-refactor.md) · [Operations](docs/26-agent-operations.md) · [Systemone](docs/30-systemone.md) · [Docker](docs/31-docker-deployment.md) · [VPS](docs/14-vps-deployment.md) · [Retrospective](Retrospective.md)
 
 ## Commands & Pitfalls
 
 - Bun workspaces only (mixing package managers duplicates React); Node version is pinned in [.node-version](.node-version).
-- `bun run dev` (`https://raven.dev.hexly.ai` -> `:7023`/`:7024`) and `start:proxy` perform real GitHub/Copilot auth; never use as test setup.
+- `bun run dev` (`https://raven.dev.hexly.ai` -> `:7023`/`:7024`) and `start:proxy` perform real GitHub/Copilot auth; never use as test setup. Interactive proxy TTY launches `@raven/tui` automatically after auth (disable with `--no-tui` / `RAVEN_NO_TUI=1`); `bun run tui` attaches standalone via `RAVEN_PROXY_URL` + `RAVEN_INTERNAL_KEY`.
 - Proxy requires separate `RAVEN_API_KEY` and `RAVEN_INTERNAL_KEY`; Dashboard requires matching `RAVEN_INTERNAL_KEY` and `RAVEN_PROXY_URL`.
 - After `bun run build`, use `bun run scripts/verify-ui.ts` for isolated Dashboard UI checks; use `bun run test:eval` for isolated 58-case evals, and `bun run test:live` / `test:typed-models` (with `scripts/live-proxy-sidecar.ts`) only for authorized live diagnostics.
 - `bun run gate:coverage` enforces native Vitest v8 thresholds (>=90% stmts/lines/funcs, >=85% branches); `bun run gate:arch` checks dependency-cruiser layers; `gate:security` fails closed.
@@ -30,7 +30,7 @@ Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-ar
 
 Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.yml)); `pipeline.yml` runs `quality` then GHCR `deploy`.
 
-- `L1` enforces >=90% stmts/lines/funcs, >=85% branches (`v8`; excludes pure View `src/components/**`, `src/app/**/*.tsx`).
+- `L1` enforces >=90% stmts/lines/funcs, >=85% branches (`v8`; excludes pure View `src/components/**`, `src/app/**/*.tsx`, TUI `src/view/**`).
 - `L2 Runtime`: `N/A` (covered by `L1`/`L3`); `L3` runs mocked-upstream `test:l2`; isolated real-HTTP `L3` and `L4 E2E` are `planned`; doc sync is `manual`.
 
 ## Resources & Isolation

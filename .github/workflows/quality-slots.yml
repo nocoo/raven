@@ -131,7 +131,7 @@ jobs:
           runtime-version: ${{ env.BUN_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
           install-policy: project
-      - run: bun run gate:coverage && bun run --filter dashboard test
+      - run: bun run gate:coverage && bun run --filter dashboard test && bun run --filter @raven/tui test
       - name: Record tested SHA
         id: record-sha
         if: always()

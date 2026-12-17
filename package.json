@@ -10,6 +10,7 @@
     "dev": "bun run --filter '*' dev",
     "dev:proxy": "bun run --filter '@raven/proxy' dev",
     "dev:dashboard": "bun run --filter dashboard dev",
+    "tui": "bun run --filter '@raven/tui' tui",
     "start": "bun run build && bun run --filter '*' start",
     "start:proxy": "bun run --filter '@raven/proxy' start",
     "start:dashboard": "bun run --filter dashboard start",
