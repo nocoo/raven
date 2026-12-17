@@ -69,7 +69,7 @@
       "name": "@raven/tui",
       "dependencies": {
         "@opentui/core": "0.9.18",
-        "@opentui/react": "0.9.17",
+        "@opentui/react": "0.9.18",
         "react": "19.3.1",
       },
       "devDependencies": {
@@ -82,7 +82,6 @@
   },
   "overrides": {
     "@babel/core": ">=7.29.6",
-    "@opentui/core": "0.9.18",
     "brace-expansion": ">=5.0.5",
     "browserslist": ">=4.28.7",
     "flatted": ">=3.4.2",
@@ -272,7 +271,7 @@
 
     "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.9.18", "", { "os": "win32", "cpu": "x64" }, "sha512-6s23F7N7TvXk95xEfuIuTymF3o/azUtl8ae1tPWARfC/deVIHa/dbmYsf1E+j3CryVPgAERQnf/Lx38b7gzJlQ=="],
 
-    "@opentui/react": ["@opentui/react@0.9.17", "", { "dependencies": { "@opentui/core": "0.9.17", "react-reconciler": "^0.33.0" }, "peerDependencies": { "react": ">=19.2.0", "react-devtools-core": "^7.0.1", "ws": "^8.18.0" } }, "sha512-PZDSSuxGcfvao732UUj5LdReuixUbazjt3hIs21/SttCE0oR0xr4INZrp/vaTc5j5m4vz+RC3KvAutovg7/8TQ=="],
+    "@opentui/react": ["@opentui/react@0.9.18", "", { "dependencies": { "@opentui/core": "0.9.18", "react-reconciler": "^0.33.0" }, "peerDependencies": { "react": ">=19.2.0", "react-devtools-core": "^7.0.1", "ws": "^8.18.0" } }, "sha512-M8BLgZjsgMe7xy41Nu9WWk1NXk2sTIP87p8RSIHEei4nbonBZ/M/zzSR05sKcLxI7zXYOXVPDlOctt9vdQCPuw=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.160.0", "", {}, "sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA=="],
 
