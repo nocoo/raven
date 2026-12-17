@@ -206,46 +206,49 @@ export function buildSetupGuide(
   ].join("\n");
 }
 
-// 2-row tall crisp vector numerals using thin box-drawing strokes
-const BIG_GLYPHS: Record<string, [string, string]> = {
-  "0": ["┌─┐", "└─┘"],
-  "1": [" ┐ ", " ┴ "],
-  "2": ["┌─┐", "└─ "],
-  "3": ["──┐", "──┘"],
-  "4": ["│ │", "└─┤"],
-  "5": ["┌──", "──┘"],
-  "6": ["┌──", "└─┘"],
-  "7": ["──┐", "  │"],
-  "8": ["┌─┐", "└─┘"],
-  "9": ["┌─┐", "──┘"],
-  ".": ["   ", " · "],
-  ",": ["   ", " , "],
-  "/": ["  /", "/  "],
-  "-": ["   ", "───"],
-  "—": ["   ", "───"],
-  " ": ["  ", "  "],
-  k: ["│ ", "├<"],
-  M: ["┌┬┐", "│││"],
-  B: ["├─┐", "├─┘"],
-  "%": ["o/", "/o"],
-  s: ["┌─", "─┘"],
-  m: ["┌┬┐", "│││"],
+// 3-row tall crisp rounded vector numerals using box-drawing strokes
+const BIG_GLYPHS: Record<string, [string, string, string]> = {
+  "0": ["╭─╮", "│ │", "╰─╯"],
+  "1": [" ╮ ", " │ ", "╶┴╴"],
+  "2": ["╭─╮", "╭─╯", "╰──"],
+  "3": ["╭─╮", " ─┤", "╰─╯"],
+  "4": ["╷ ╷", "╰─┤", "  ╵"],
+  "5": ["╭──", "╰─╮", "──╯"],
+  "6": ["╭──", "├─╮", "╰─╯"],
+  "7": ["──╮", "  │", "  ╵"],
+  "8": ["╭─╮", "├─┤", "╰─╯"],
+  "9": ["╭─╮", "╰─┤", "──╯"],
+  ".": [" ", " ", "▪"],
+  ",": [" ", " ", ","],
+  "/": ["  ╱", " ╱ ", "╱  "],
+  "-": ["   ", "───", "   "],
+  "—": ["   ", "───", "   "],
+  " ": [" ", " ", " "],
+  k: ["│ ", "├╱", "│╲"],
+  M: ["│╲╱│", "│  │", "╵  ╵"],
+  B: ["┌─╮", "├─┤", "└─╯"],
+  "%": ["°╱", "╱ ", "╱°"],
+  s: ["   ", "╭─ ", "─╯ "],
+  m: ["   ", "╭┬╮", "╵╵╵"],
 };
 
-export function renderBigNumber(text: string): [string, string] {
-  const top: string[] = [];
-  const bot: string[] = [];
+export function renderBigNumber(text: string): [string, string, string] {
+  const r0: string[] = [];
+  const r1: string[] = [];
+  const r2: string[] = [];
   for (const ch of text) {
-    const pair = BIG_GLYPHS[ch];
-    if (pair) {
-      top.push(pair[0]);
-      bot.push(pair[1]);
+    const triple = BIG_GLYPHS[ch];
+    if (triple) {
+      r0.push(triple[0]);
+      r1.push(triple[1]);
+      r2.push(triple[2]);
     } else {
-      top.push(" ");
-      bot.push(ch);
+      r0.push(" ");
+      r1.push(ch);
+      r2.push(" ");
     }
   }
-  return [top.join(" "), bot.join(" ")];
+  return [r0.join(" "), r1.join(" "), r2.join(" ")];
 }
 
 export function padTrunc(value: string, width: number, align: "left" | "right" = "left"): string {

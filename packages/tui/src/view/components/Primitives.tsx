@@ -113,13 +113,16 @@ export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiI
   return (
     <box flexShrink={0} flexDirection="row" width="100%" marginY={0}>
       {items.map((item, idx) => {
-        const [topLine, botLine] = renderBigNumber(item.value);
+        const [topLine, midLine, botLine] = renderBigNumber(item.value);
         const color = item.fg ?? THEME.pillBg;
         return (
           <box
             key={item.label}
             flexGrow={1}
-            flexShrink={0}
+            flexShrink={1}
+            flexBasis={0}
+            minWidth={0}
+            overflow="hidden"
             flexDirection="column"
             alignItems="center"
             {...(idx < items.length - 1
@@ -136,6 +139,9 @@ export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiI
             </text>
             <text fg={color} wrapMode="none">
               {topLine}
+            </text>
+            <text fg={color} wrapMode="none">
+              {midLine}
             </text>
             <text fg={color} wrapMode="none">
               {botLine}
