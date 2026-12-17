@@ -1,7 +1,7 @@
 import type { Context } from "hono";
-import { resolveRouting } from "../../composition/routing";
 import { buildContext } from "../../core/context";
 import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
+import { getCopilotCatalog } from "../../db/copilot-catalog";
 import { ClientInputError, forwardError } from "../../lib/error";
 import { state } from "../../lib/state";
 import { getTokenCount } from "../../lib/tokenizer";
@@ -21,17 +21,14 @@ export async function handleCountTokens(c: Context) {
     }
     if (!payload || typeof payload.model !== "string" || !payload.model.trim())
       throw new ClientInputError("A model is required");
+    ctx.requestedModel = payload.model;
     logRequestStart(ctx, payload.model);
-    const route = resolveRouting(c, ctx, payload.model);
-    const model =
-      route.upstream.kind === "copilot"
-        ? resolveAgainstCatalog(
-            translateModelName(route.resolved_model, ctx.anthropicBeta),
-            route.upstream.models.map((entry) => entry.id),
-          )
-        : route.resolved_model;
-    route.resolved_model = model;
-    const metadata = route.upstream.models.find((entry) => entry.id === model);
+    const models = getCopilotCatalog(c.get("db")).models;
+    const model = resolveAgainstCatalog(
+      translateModelName(payload.model, ctx.anthropicBeta),
+      models.map((entry) => entry.id),
+    );
+    const metadata = models.find((entry) => entry.id === model);
     let input_tokens = 1;
     let estimationAvailable = false;
     if (metadata?.capabilities && typeof metadata.capabilities === "object") {
@@ -57,7 +54,7 @@ export async function handleCountTokens(c: Context) {
         input_tokens = Math.round((tokens.input + tokens.output) * adjustment);
         estimationAvailable = true;
       } catch {
-        /* Estimation is optional and never contributes quota usage. */
+        /* Estimation is optional. */
       }
     }
     logRequestSuccess(

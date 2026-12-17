@@ -2,14 +2,11 @@ import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
 import { createApp } from "../../packages/proxy/src/app";
 import { restoreCopilotCatalog } from "../../packages/proxy/src/composition/catalog";
-import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../packages/proxy/src/core/routing-types";
-import { replaceCatalog } from "../../packages/proxy/src/db/catalog";
+import { replaceCopilotCatalog } from "../../packages/proxy/src/db/copilot-catalog";
 import { createApiKey } from "../../packages/proxy/src/db/keys";
 import { startRequestSink } from "../../packages/proxy/src/db/request-sink";
 import { initDatabase } from "../../packages/proxy/src/db/requests";
-import { initRouting } from "../../packages/proxy/src/db/routing-migration";
-import { updateRoutingRule } from "../../packages/proxy/src/db/routing-rules";
-import { initSettings } from "../../packages/proxy/src/db/settings";
+import { initSchema } from "../../packages/proxy/src/db/schema";
 import { state } from "../../packages/proxy/src/lib/state";
 import { disableTerminalSink } from "../../packages/proxy/src/util/logger";
 import { runTypedModelCases, type TypedModelResult, typedModelCases } from "../typed-model-cases";
@@ -348,11 +345,10 @@ export async function runIsolatedEval(
   const upstream = createFixtureUpstream();
   const db = new Database(":memory:");
   initDatabase(db);
-  initRouting(db);
-  initSettings(db);
+  initSchema(db);
   const stopSink = startRequestSink(db);
 
-  replaceCatalog(db, COPILOT_UPSTREAM_ID, [
+  replaceCopilotCatalog(db, [
     { id: "gemini-4-neon", supported_endpoints: ["/chat/completions"] },
     { id: "grok-4.7", supported_endpoints: ["/responses"] },
     { id: "gpt-5.6-sol", supported_endpoints: ["/responses"] },
@@ -367,16 +363,9 @@ export async function runIsolatedEval(
       supported_endpoints: ["/v1/images/generations", "/v1/images/edits"],
     },
   ]);
-  updateRoutingRule(db, COPILOT_RULE_ID, {
-    name: "Copilot",
-    allow_conversion: true,
-    mode: "all_day",
-    periods: [],
-    default_chain: [{ upstream_id: COPILOT_UPSTREAM_ID, model: "gpt-5.6-sol" }],
-  });
   restoreCopilotCatalog(db);
 
-  const key = createApiKey(db, "isolated-eval", COPILOT_RULE_ID);
+  const key = createApiKey(db, "isolated-eval");
   Object.assign(state, {
     copilotToken: "synthetic-copilot-jwt",
     copilotApiBaseUrl: upstream.url.origin,

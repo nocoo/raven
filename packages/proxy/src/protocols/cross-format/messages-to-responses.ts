@@ -45,7 +45,6 @@ export function messagesToResponsesPayload(
   const source = options.copilotSanitize ? sanitizeCopilotMessages(payload) : payload;
   rejectUnsupportedMessages(source);
   const chat = translateToOpenAI(source, {
-    targetFormat: options.copilotSanitize ? "copilot" : "openai",
     anthropicBeta: options.anthropicBeta ?? null,
     sanitizeOrphanedToolResults: options.sanitizeOrphanedToolResults ?? false,
     reorderToolResults: options.reorderToolResults ?? false,

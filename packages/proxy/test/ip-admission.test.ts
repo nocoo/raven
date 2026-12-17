@@ -7,15 +7,14 @@ import { startRequestSink } from "../src/db/request-sink";
 import { state } from "../src/lib/state";
 import { parseRules } from "../src/lib/ip-access";
 import { checkManagementAccess } from "../src/middleware";
-import { COPILOT_RULE_ID } from "../src/core/routing-types";
-import { routingFixture } from "./db/routing-fixture";
+import { dbFixture } from "./helpers/proxy-harness";
 
-let fixture: ReturnType<typeof routingFixture>;
+let fixture: ReturnType<typeof dbFixture>;
 let saved: typeof state;
 let stop: () => void;
 beforeEach(() => {
   saved = { ...state };
-  fixture = routingFixture();
+  fixture = dbFixture();
   initDatabase(fixture.db);
   stop = startRequestSink(fixture.db);
   state.ipWhitelistEnabled = false;
@@ -38,19 +37,19 @@ const app = () =>
 const env = (ip: string | null) => ({ remoteAddress: ip });
 
 describe("IP admission", () => {
-  it("initializes existing keys unrestricted without changing secrets or bindings", () => {
-    const key = createApiKey(fixture.db, "old", COPILOT_RULE_ID);
+  it("initializes existing keys unrestricted without changing secrets", () => {
+    const key = createApiKey(fixture.db, "old");
     fixture.db.exec("DROP TABLE key_ip_policies");
     initIPPolicies(fixture.db);
     initIPPolicies(fixture.db);
     expect(readIPPolicy(fixture.db, key.id)).toEqual({ enabled: false, ranges: [] });
-    expect(validateApiKey(fixture.db, key.key)?.rule_id).toBe(COPILOT_RULE_ID);
+    expect(validateApiKey(fixture.db, key.key)?.id).toBe(key.id);
     writeIPPolicy(fixture.db, key.id, { enabled: true, ranges: ["::1"] });
     fixture.reopen();
     expect(readIPPolicy(fixture.db, key.id)).toEqual({ enabled: true, ranges: ["::1"] });
   });
   it("validates policy writes atomically", () => {
-    const key = createApiKey(fixture.db, "key", COPILOT_RULE_ID);
+    const key = createApiKey(fixture.db, "key");
     for (const policy of [
       { enabled: true, ranges: [] },
       { enabled: true, ranges: ["::/129"] },
@@ -62,7 +61,7 @@ describe("IP admission", () => {
     expect(readIPPolicy(fixture.db, key.id).enabled).toBe(false);
   });
   it("applies both global and key rules and persists denied IP without upstream calls", async () => {
-    const key = createApiKey(fixture.db, "restricted", COPILOT_RULE_ID);
+    const key = createApiKey(fixture.db, "restricted");
     writeIPPolicy(fixture.db, key.id, { enabled: true, ranges: ["2001:db8:1::/48"] });
     state.ipWhitelistEnabled = true;
     state.ipWhitelistRanges = parseRules(["2001:db8::/32"]);
@@ -80,9 +79,6 @@ describe("IP admission", () => {
     }
     const rows = queryBreakdown(fixture.db, { by: "client_ip" });
     expect(rows.reduce((sum, row) => sum + row.count, 0)).toBe(3);
-    expect(fixture.db.query("SELECT COUNT(*) AS count FROM quota_settlements").get()).toEqual({
-      count: 0,
-    });
     expect(fetch).not.toHaveBeenCalled();
     expect(
       (
@@ -105,7 +101,7 @@ describe("IP admission", () => {
     ).toBe(403);
   });
   it("supports disabling a key policy and the env key still follows global policy", async () => {
-    const key = createApiKey(fixture.db, "key", COPILOT_RULE_ID);
+    const key = createApiKey(fixture.db, "key");
     writeIPPolicy(fixture.db, key.id, { enabled: true, ranges: ["192.0.2.0/24"] });
     expect(
       (
@@ -153,7 +149,7 @@ describe("IP admission", () => {
           )
         ).status,
       ).toBe(403);
-    for (const token of ["fixture-api", createApiKey(fixture.db, "key", COPILOT_RULE_ID).key, ""])
+    for (const token of ["fixture-api", createApiKey(fixture.db, "key").key, ""])
       expect(
         (
           await app().request(
@@ -179,7 +175,7 @@ describe("IP admission", () => {
 
 describe("IP management API", () => {
   it("reads and atomically updates key and global policies through authenticated HTTP", async () => {
-    const key = createApiKey(fixture.db, "managed", COPILOT_RULE_ID);
+    const key = createApiKey(fixture.db, "managed");
     const request = (path: string, method = "GET", data?: unknown) =>
       app().request(
         path,
@@ -223,7 +219,7 @@ describe("IP management API", () => {
     expect(state.ipWhitelistEnabled).toBe(false);
   });
   it("logs normalized IP on admitted models and supports key/IP/time filtering", async () => {
-    const key = createApiKey(fixture.db, "stats", COPILOT_RULE_ID);
+    const key = createApiKey(fixture.db, "stats");
     await app().request(
       "/v1/models",
       { headers: { "x-api-key": key.key } },

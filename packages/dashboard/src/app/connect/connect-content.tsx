@@ -56,44 +56,23 @@ import { useCallback, useState } from "react";
 import { IPPolicyDialog } from "@/components/analytics/panels/ip-management";
 import { CopyButton } from "@/components/copy-button";
 import { LocalTime } from "@/components/local-time";
-import { RoutingSelect } from "@/components/routing/routing-ui";
 import { SectionIcon } from "@/components/section-icon";
-import { COPILOT_RULE_ID } from "@/lib/routing-model";
-import type { RoutingRule } from "@/lib/routing-types";
 import type { ApiKeyCreated, ApiKeyPublic, ConnectionInfo, ModelInfo } from "@/lib/types";
-import { KeyRuleBinding } from "./key-rule-binding";
 
-const COPILOT_VENDORS = new Set([
-  "openai",
-  "anthropic",
-  "google",
-  "mistralai",
-  "cohere",
-  "meta",
-  "xai",
-  "ai21",
-]);
-
-export function claudeCodeEnvConfig(baseUrl: string): string {
+export function claudeCodeEnvConfig(baseUrl: string, model = "claude-sonnet-4"): string {
   return `{
   "ANTHROPIC_AUTH_TOKEN": "rk-...",
   "ANTHROPIC_BASE_URL": "${baseUrl}",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL": "auto",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL": "auto",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL": "auto",
-  "ANTHROPIC_MODEL": "auto",
-  "ANTHROPIC_REASONING_MODEL": "auto"
+  "ANTHROPIC_MODEL": "${model}"
 }`;
 }
 
 export function ConnectContent({
   keys,
   connectionInfo,
-  rules,
 }: {
   keys: ApiKeyPublic[];
   connectionInfo: ConnectionInfo;
-  rules: RoutingRule[];
 }) {
   const models: ModelInfo[] =
     connectionInfo.model_list ?? connectionInfo.models.map((id) => ({ id, owned_by: "unknown" }));
@@ -114,7 +93,7 @@ export function ConnectContent({
       </TabsList>
 
       <TabsContent value="keys">
-        <ApiKeysSection keys={keys} rules={rules} />
+        <ApiKeysSection keys={keys} />
       </TabsContent>
 
       <TabsContent value="code">
@@ -124,33 +103,13 @@ export function ConnectContent({
             <CodeExamplesSection info={connectionInfo} />
           </div>
           <SetupGuidesSection baseUrl={connectionInfo.base_url} />
-          <Collapsible>
-            <CollapsibleTrigger className="text-xs text-basalt-muted-foreground">
-              Routing and protocol details
-            </CollapsibleTrigger>
-            <CollapsibleContent unstyled>
-              <div className="max-w-prose space-y-2 pt-3 text-xs text-basalt-muted-foreground">
-                <p>
-                  <code>auto</code> uses the key’s rule, current schedule and quota order. Explicit
-                  model IDs use the same upstream selection and pass through unchanged. Errors stop
-                  on that upstream.
-                </p>
-                <p>Use the upstream’s native API format unless the rule enables conversion.</p>
-                <p>
-                  Embeddings currently require Copilot. Explicit IDs need no catalog; auto needs
-                  cached embedding capability.
-                </p>
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
         </div>
       </TabsContent>
 
       <TabsContent value="models">
         <p className="mb-3 text-sm text-basalt-muted-foreground">
-          A global, cached catalog: auto plus exact IDs from every upstream. It is not filtered by
-          your key’s rule or current period and does not guarantee availability on the selected
-          upstream.
+          Cached GitHub Copilot model catalog exposed through Raven&apos;s OpenAI, Anthropic, and
+          Gemini endpoints.
         </p>
         <ModelsSection models={models} />
       </TabsContent>
@@ -199,9 +158,8 @@ function EndpointsSection({ info }: { info: ConnectionInfo }) {
 }
 
 function CodeExamplesSection({ info }: { info: ConnectionInfo }) {
-  const [selection, setSelection] = useState("auto");
-  const [explicitModel, setExplicitModel] = useState("gpt-5.6-sol");
-  const model = JSON.stringify(selection === "auto" ? "auto" : explicitModel);
+  const [explicitModel, setExplicitModel] = useState(info.models[0] ?? "claude-sonnet-4");
+  const model = JSON.stringify(explicitModel.trim() || "claude-sonnet-4");
   const examples = [
     {
       id: "curl",
@@ -231,27 +189,14 @@ function CodeExamplesSection({ info }: { info: ConnectionInfo }) {
         </h2>
       </LayerCard.Header>
       <LayerCard.Body>
-        <div className="grid max-w-xl gap-3 @min-[32rem]/page:grid-cols-2">
-          <RoutingSelect
-            label="Model selection"
-            value={selection}
-            onChange={setSelection}
-            options={[
-              { value: "auto", label: "auto · configured target model" },
-              { value: "explicit", label: "Explicit · preserve model ID" },
-            ]}
+        <div className="max-w-xs space-y-1.5">
+          <Label htmlFor="example-model">Model ID</Label>
+          <Input
+            id="example-model"
+            size="sm"
+            value={explicitModel}
+            onChange={(e) => setExplicitModel(e.target.value)}
           />
-          {selection === "explicit" && (
-            <div className="space-y-1.5">
-              <Label htmlFor="example-model">Explicit model ID</Label>
-              <Input
-                id="example-model"
-                size="sm"
-                value={explicitModel}
-                onChange={(e) => setExplicitModel(e.target.value)}
-              />
-            </div>
-          )}
         </div>
       </LayerCard.Body>
       <Tabs defaultValue="curl">
@@ -359,7 +304,7 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
         <LayerCard.Empty
           icon={<Cpu className="h-8 w-8" strokeWidth={1.5} />}
           title="No models available"
-          description="Connect to GitHub Copilot or add upstream providers"
+          description="Authenticate with GitHub Copilot and refresh the model catalog"
         />
       </LayerCard>
     );
@@ -372,77 +317,52 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
     grouped.set(key, list);
   }
   const sorted = [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  const copilotGroups = sorted.filter(([v]) => COPILOT_VENDORS.has(v.toLowerCase()));
-  const upstreamGroups = sorted.filter(([v]) => !COPILOT_VENDORS.has(v.toLowerCase()));
 
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4 text-sm text-basalt-muted-foreground">
         <span>{models.length} models available</span>
-        {copilotGroups.length > 0 && (
-          <Badge tone="neutral" className="text-xs">
-            {copilotGroups.reduce((s, [, m]) => s + m.length, 0)} Copilot
-          </Badge>
-        )}
-        {upstreamGroups.length > 0 && (
-          <Badge variant="outline" className="text-xs">
-            {upstreamGroups.reduce((s, [, m]) => s + m.length, 0)} Upstream
-          </Badge>
-        )}
       </div>
-      {[
-        ["Copilot Models", copilotGroups],
-        ["Upstream Providers", upstreamGroups],
-      ].map(([title, groups]) =>
-        (groups as [string, ModelInfo[]][]).length > 0 ? (
-          <SectionRule key={title as string} title={title as string}>
-            <div className="space-y-4">
-              {(groups as [string, ModelInfo[]][]).map(([vendor, list]) => (
-                <LayerCard key={vendor} padding="none" className="overflow-hidden">
-                  <LayerCard.Header className="items-center">
-                    <h3 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
-                      <SectionIcon icon={Cpu} tone="purple" />
-                      {vendor.charAt(0).toUpperCase() + vendor.slice(1)}
-                    </h3>
-                    <Badge tone="neutral" className="text-xs">
-                      {list.length}
-                    </Badge>
-                  </LayerCard.Header>
-                  <div className="overflow-x-auto">
-                    <Table>
-                      <TableBody>
-                        {list.map((m) => (
-                          <TableRow
-                            key={m.id}
-                            className="group cursor-pointer"
-                            onClick={() => void navigator.clipboard.writeText(m.id)}
-                            title="Click to copy"
-                          >
-                            <TableCell className="py-2">
-                              <code className="font-mono text-xs">{m.id}</code>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </LayerCard>
-              ))}
-            </div>
-          </SectionRule>
-        ) : null,
-      )}
+      <SectionRule title="Copilot Models">
+        <div className="space-y-4">
+          {sorted.map(([vendor, list]) => (
+            <LayerCard key={vendor} padding="none" className="overflow-hidden">
+              <LayerCard.Header className="items-center">
+                <h3 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+                  <SectionIcon icon={Cpu} tone="purple" />
+                  {vendor.charAt(0).toUpperCase() + vendor.slice(1)}
+                </h3>
+                <Badge tone="neutral" className="text-xs">
+                  {list.length}
+                </Badge>
+              </LayerCard.Header>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableBody>
+                    {list.map((m) => (
+                      <TableRow
+                        key={m.id}
+                        className="group cursor-pointer"
+                        onClick={() => void navigator.clipboard.writeText(m.id)}
+                        title="Click to copy"
+                      >
+                        <TableCell className="py-2">
+                          <code className="font-mono text-xs">{m.id}</code>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </LayerCard>
+          ))}
+        </div>
+      </SectionRule>
     </div>
   );
 }
 
-function ApiKeysSection({
-  keys: initialKeys,
-  rules,
-}: {
-  keys: ApiKeyPublic[];
-  rules: RoutingRule[];
-}) {
+function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
   const router = useRouter();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogInstance, setDialogInstance] = useState(0);
@@ -498,7 +418,6 @@ function ApiKeysSection({
               setDialogOpen(false);
               router.refresh();
             }}
-            rules={rules}
           />
         </Dialog>
       </LayerCard.Header>
@@ -529,7 +448,6 @@ function ApiKeysSection({
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Key</TableHead>
-                <TableHead>Routing rule</TableHead>
                 <TableHead className="hidden sm:table-cell">Created</TableHead>
                 <TableHead className="hidden md:table-cell">Last Used</TableHead>
                 <TableHead>Status</TableHead>
@@ -551,9 +469,6 @@ function ApiKeysSection({
                     <code className="text-xs text-basalt-muted-foreground">
                       {key.key_prefix}...
                     </code>
-                  </TableCell>
-                  <TableCell>
-                    <KeyRuleBinding apiKey={key} rules={rules} />
                   </TableCell>
                   <TableCell className="hidden sm:table-cell text-xs text-basalt-muted-foreground">
                     <LocalTime timestamp={key.created_at} precision="day" />
@@ -628,22 +543,21 @@ function ApiKeysSection({
   );
 }
 
-function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: RoutingRule[] }) {
+function CreateKeyDialog({ onCreated }: { onCreated: () => void }) {
   const [name, setName] = useState("");
-  const [ruleId, setRuleId] = useState(COPILOT_RULE_ID);
   const [loading, setLoading] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleCreate = async () => {
-    if (!name.trim() || !rules.some((r) => r.id === ruleId) || loading) return;
+    if (!name.trim() || loading) return;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), rule_id: ruleId }),
+        body: JSON.stringify({ name: name.trim() }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
@@ -690,9 +604,7 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
     <DialogContent>
       <DialogHeader>
         <DialogTitle>Create API Key</DialogTitle>
-        <DialogDescription>
-          Give your key a name and bind it to exactly one routing rule.
-        </DialogDescription>
+        <DialogDescription>Give your key a descriptive name.</DialogDescription>
       </DialogHeader>
       <div className="space-y-2">
         <Label htmlFor="key-name">Name</Label>
@@ -705,16 +617,6 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
           onKeyDown={(e) => e.key === "Enter" && handleCreate()}
           maxLength={64}
         />
-        <RoutingSelect
-          label="Routing rule"
-          value={ruleId}
-          onChange={setRuleId}
-          disabled={loading}
-          options={rules.map((r) => ({ value: r.id, label: r.name }))}
-        />
-        <p className="text-xs text-basalt-muted-foreground">
-          The environment client key always uses the protected Copilot rule.
-        </p>
         {error && (
           <p role="alert" className="text-xs text-basalt-destructive">
             {error}
@@ -725,10 +627,7 @@ function CreateKeyDialog({ onCreated, rules }: { onCreated: () => void; rules: R
         <DialogClose asChild>
           <Button variant="outline">Cancel</Button>
         </DialogClose>
-        <Button
-          onClick={handleCreate}
-          disabled={loading || !name.trim() || !rules.some((r) => r.id === ruleId)}
-        >
+        <Button onClick={handleCreate} disabled={loading || !name.trim()}>
           {loading ? "Creating..." : "Create"}
         </Button>
       </DialogFooter>

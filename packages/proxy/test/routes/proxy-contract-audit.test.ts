@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
-import { installTestRouting, routingHarness, responsesResponse } from "../helpers/routing";
+import { installTestDb, proxyHarness, responsesResponse } from "../helpers/proxy-harness";
 import { state } from "../../src/lib/state";
 import { handleGeneration } from "../../src/routes/generation";
 import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
@@ -34,12 +34,36 @@ function model(id: string, endpoints?: string[]) {
   };
 }
 
-function selectProvider(format: "anthropic" | "openai", allowConversion = true) {
-  const selected = harness.upstream({
-    format: format === "anthropic" ? "anthropic_messages" : "chat_completions",
-    base_url: "https://upstream.invalid",
+function responseJson(value: unknown) {
+  return Response.json(value);
+}
+
+function app() {
+  const instance = new Hono();
+  if (state.models) harness.copilot(state.models.data.map((entry) => ({ ...entry })));
+  installTestDb(instance, harness.db);
+  instance.post("/v1/messages", (c) => handleGeneration(c, "anthropic"));
+  instance.post("/v1/messages/count_tokens", handleCountTokens);
+  instance.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
+  instance.post("/v1/responses", (c) => handleGeneration(c, "responses"));
+  return instance;
+}
+
+function request(path: string, body: Record<string, unknown>, headers = {}) {
+  return app().request(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
   });
-  harness.bind(selected.id, "chosen-model", { allow_conversion: allowConversion });
+}
+
+function messages(modelName: string, stream = false) {
+  return {
+    model: modelName,
+    max_tokens: 1234,
+    stream,
+    messages: [{ role: "user", content: "hi" }],
+  };
 }
 
 function chatResponse() {
@@ -87,45 +111,13 @@ function anthropicResponse() {
   };
 }
 
-function responseJson(value: unknown) {
-  return Response.json(value);
-}
-
-function app() {
-  const instance = new Hono();
-  if (state.models) harness.copilot(state.models.data.map((entry) => ({ ...entry })));
-  installTestRouting(instance, harness.db);
-  instance.post("/v1/messages", (c) => handleGeneration(c, "anthropic"));
-  instance.post("/v1/messages/count_tokens", handleCountTokens);
-  instance.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
-  instance.post("/v1/responses", (c) => handleGeneration(c, "responses"));
-  return instance;
-}
-
-function request(path: string, body: Record<string, unknown>, headers = {}) {
-  return app().request(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  });
-}
-
-function messages(modelName: string, stream = false) {
-  return {
-    model: modelName,
-    max_tokens: 1234,
-    stream,
-    messages: [{ role: "user", content: "hi" }],
-  };
-}
-
-let harness: ReturnType<typeof routingHarness>;
+let harness: ReturnType<typeof proxyHarness>;
 let saved: typeof state;
 let fetchSpy: MockInstance<typeof globalThis.fetch>;
 
 beforeEach(() => {
   saved = { ...state };
-  harness = routingHarness();
+  harness = proxyHarness();
   Object.assign(state, {
     copilotToken: "fixture-only",
     models: null,
@@ -205,69 +197,53 @@ describe("Proxy route contracts at the HTTP boundary", () => {
     },
   );
 
-  test.each(["copilot", "custom"])(
-    "Anthropic → %s Chat → Anthropic preserves text, model and usage",
-    async (upstream) => {
-      if (upstream === "custom") selectProvider("openai");
-      fetchSpy.mockResolvedValueOnce(responseJson(chatResponse()));
-      const response = await request("/v1/messages", messages("audit-chat"));
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        type: "message",
-        model: "audit-chat",
-        content: [{ type: "text", text: "你好 🐦" }],
-        stop_reason: "end_turn",
-        usage: { input_tokens: 20, output_tokens: 7, cache_read_input_tokens: 11 },
-      });
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchSpy.mock.calls[0]!;
-      expect(String(url)).toBe(
-        upstream === "custom"
-          ? "https://upstream.invalid/v1/chat/completions"
-          : "https://api.githubcopilot.com/chat/completions",
-      );
-      expect(JSON.parse(String(init?.body))).toMatchObject({
-        model: "audit-chat",
-        max_tokens: 1234,
-        messages: [{ role: "user", content: "hi" }],
-      });
-    },
-  );
+  test("Anthropic → Copilot Chat → Anthropic preserves text, model and usage", async () => {
+    fetchSpy.mockResolvedValueOnce(responseJson(chatResponse()));
+    const response = await request("/v1/messages", messages("audit-chat"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      type: "message",
+      model: "audit-chat",
+      content: [{ type: "text", text: "你好 🐦" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 20, output_tokens: 7, cache_read_input_tokens: 11 },
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.githubcopilot.com/chat/completions");
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: "audit-chat",
+      max_tokens: 1234,
+      messages: [{ role: "user", content: "hi" }],
+    });
+  });
 
-  test.each(["copilot", "custom"])(
-    "%s native JSON preserves unknown fields, signatures and citations",
-    async (upstream) => {
-      const modelName = upstream === "copilot" ? "claude-sonnet-4" : "audit-native";
-      if (upstream === "custom") selectProvider("anthropic");
-      else state.models = { object: "list", data: [model(modelName, ["/v1/messages"])] };
-      const original = anthropicResponse();
-      fetchSpy.mockResolvedValueOnce(responseJson(original));
-      const response = await request("/v1/messages", messages(modelName));
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(original);
-      expect(String(fetchSpy.mock.calls[0]?.[0])).toMatch(/\/v1\/messages$/);
-    },
-  );
+  test("Copilot native JSON preserves unknown fields, signatures and citations", async () => {
+    const modelName = "claude-sonnet-4";
+    state.models = { object: "list", data: [model(modelName, ["/v1/messages"])] };
+    const original = anthropicResponse();
+    fetchSpy.mockResolvedValueOnce(responseJson(original));
+    const response = await request("/v1/messages", messages(modelName));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(original);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toMatch(/\/v1\/messages$/);
+  });
 
-  test.each(["copilot", "custom"])(
-    "%s native SSE preserves opaque content and unknown event types",
-    async (upstream) => {
-      const modelName = upstream === "copilot" ? "claude-sonnet-4" : "audit-native";
-      if (upstream === "custom") selectProvider("anthropic");
-      else state.models = { object: "list", data: [model(modelName, ["/v1/messages"])] };
-      const wire = [
-        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"opaque"}}\n\n',
-        'event: future_event\ndata: {"type":"future_event","opaque":[1,2]}\n\n',
-        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-      ].join("");
-      fetchSpy.mockResolvedValueOnce(
-        new Response(wire, { headers: { "content-type": "text/event-stream" } }),
-      );
-      const response = await request("/v1/messages", messages(modelName, true));
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe(wire);
-    },
-  );
+  test("Copilot native SSE preserves opaque content and unknown event types", async () => {
+    const modelName = "claude-sonnet-4";
+    state.models = { object: "list", data: [model(modelName, ["/v1/messages"])] };
+    const wire = [
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"opaque"}}\n\n',
+      'event: future_event\ndata: {"type":"future_event","opaque":[1,2]}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join("");
+    fetchSpy.mockResolvedValueOnce(
+      new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const response = await request("/v1/messages", messages(modelName, true));
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(wire);
+  });
 
   test("native Copilot retains prompt caching and meaningful signed thinking", async () => {
     state.models = { object: "list", data: [model("claude-sonnet-4", ["/v1/messages"])] };
@@ -355,21 +331,6 @@ describe("Proxy route contracts at the HTTP boundary", () => {
         ? "https://api.githubcopilot.com/v1/messages"
         : "https://api.githubcopilot.com/chat/completions",
     );
-  });
-
-  test("OpenAI → Anthropic requires enabled conversion", async () => {
-    selectProvider("anthropic", false);
-    const response = await request("/v1/chat/completions", messages("audit-native"));
-    expect(response.status).toBe(400);
-    expect((await response.json()).error.type).toBe("protocol_mismatch");
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  test("Responses → custom Chat requires enabled conversion", async () => {
-    selectProvider("openai", false);
-    const response = await request("/v1/responses", { model: "audit-chat", input: "hi" });
-    expect(response.status).toBe(400);
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test("Chat → Responses → Chat preserves function call IDs over two turns", async () => {

@@ -488,12 +488,10 @@ export function InvestigationPanel({
   summary,
   filters,
   clients,
-  upstreams,
 }: {
   summary: SummaryStats;
   filters: AnalyticsFilters;
   clients: BreakdownEntry[];
-  upstreams: BreakdownEntry[];
 }) {
   return (
     <MonitorPanel title="Investigate" description="Open matching requests.">
@@ -511,12 +509,6 @@ export function InvestigationPanel({
       </div>
       {[
         { label: "Clients", dimension: "client" as const, tone: "info" as const, entries: clients },
-        {
-          label: "Upstreams",
-          dimension: "upstream" as const,
-          tone: "neutral" as const,
-          entries: upstreams,
-        },
       ].map((group) => (
         <section key={group.label} aria-label={group.label} className="mt-3">
           <h3 className="mb-1.5 text-xs font-medium text-basalt-muted-foreground">{group.label}</h3>

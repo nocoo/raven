@@ -30,7 +30,7 @@ export function logProtocol(data: Record<string, unknown>, complete: boolean) {
     label: complete ? "Unknown path" : "Pending path",
     variant: "secondary" as const,
     title: complete
-      ? "No upstream protocol recorded; the request may have failed before routing."
+      ? "No upstream protocol recorded; the request may have failed before upstream dispatch."
       : "The protocol path is recorded when the request completes.",
   };
 }

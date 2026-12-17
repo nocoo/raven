@@ -272,7 +272,7 @@ describe("core/runner stream lifecycle & cancellation", () => {
       if (ev.type === "request_end") end.resolve(ev);
     });
     const strategy = {
-      name: "custom-openai",
+      name: "copilot-openai-direct",
       prepare: vi.fn(() => ({})),
       dispatch: vi.fn(async (_req: object, ctx: RequestContext) => ({
         kind: "stream" as const,
@@ -415,9 +415,8 @@ describe("core/runner stream lifecycle & cancellation", () => {
     let adapted = 0;
     let consumed = 0;
     const s1 = makePassthroughStrategy({
-      name: "custom-anthropic",
+      name: "copilot-native",
       protocol: "anthropic",
-      copilot: false,
       send: vi.fn().mockResolvedValue(
         (async function* () {
           try {
@@ -453,9 +452,8 @@ describe("core/runner stream lifecycle & cancellation", () => {
     // Anthropic error event -> logged as error, skips finalize
     captured = [];
     const s2 = makePassthroughStrategy({
-      name: "custom-anthropic",
+      name: "copilot-native",
       protocol: "anthropic",
-      copilot: false,
       send: vi.fn().mockResolvedValue(
         (async function* () {
           yield {

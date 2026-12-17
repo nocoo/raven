@@ -1,35 +1,11 @@
 import { extractErrorDetails } from "../lib/error";
 import { logEmitter } from "../util/logger";
-import type { RequestRoutingDetails } from "./api-types";
 import type { RequestContext } from "./context";
 
-export type { RequestRoutingDetails };
-
-export function routingLog(ctx: RequestContext): Record<string, unknown> {
-  const route = ctx.routing;
-  if (!route) return {};
+export function upstreamLog(ctx: RequestContext): Record<string, unknown> {
   return {
-    ...(ctx.upstreamProtocol ? { upstreamFormat: ctx.upstreamProtocol } : {}),
-    routing: {
-      requested_model: route.requested_model,
-      resolved_model: route.resolved_model,
-      rule_id: route.rule_id,
-      period_id: route.period_id,
-      upstream_id: route.upstream.id,
-      upstream_name: route.upstream.name,
-      quota_window_id: route.quota.window_id,
-      multiplier: route.quota.multiplier,
-      weighted_tokens: ctx.quotaUsage?.weighted_tokens ?? 0,
-      usage_complete: ctx.quotaUsage?.complete ?? true,
-      accounting_healthy: ctx.quotaUsage?.healthy ?? true,
-      admitted_at: route.quota.captured_at,
-      skipped: route.skipped,
-      diagnostic: ctx.diagnostic ?? false,
-    } satisfies RequestRoutingDetails,
-    model: route.requested_model,
-    ruleId: route.rule_id,
-    upstreamId: route.upstream.id,
-    upstream: route.upstream.name,
+    ...(ctx.upstreamProtocol ? { upstreamFormat: ctx.upstreamProtocol, upstream: "copilot" } : {}),
+    ...(ctx.requestedModel ? { model: ctx.requestedModel } : {}),
   };
 }
 
@@ -78,7 +54,7 @@ export function logRequestSuccess(
     msg,
     data: {
       ...requestIdentity(ctx),
-      ...routingLog(ctx),
+      ...upstreamLog(ctx),
       status: "success",
       statusCode: 200,
       latencyMs: Math.round(performance.now() - ctx.startTime),
@@ -104,7 +80,7 @@ export function logRequestError(
     data: {
       ...requestIdentity(ctx),
       ...extras,
-      ...routingLog(ctx),
+      ...upstreamLog(ctx),
       status: "error",
       statusCode,
       upstreamStatus,

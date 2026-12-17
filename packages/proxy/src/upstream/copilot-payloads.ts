@@ -7,12 +7,6 @@ const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
 const EFFORT_PRIORITY = ["max", "xhigh", "high", "medium", "low"] as const;
 type Effort = (typeof EFFORT_PRIORITY)[number];
 
-export function joinCustomApiUrl(base: string, path: string): string {
-  const trimmed = base.replace(/\/+$/, "");
-  const root = trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
-  return `${root}/${path.replace(/^\/+/, "")}`;
-}
-
 export function withStreamingUsage<
   T extends { stream?: boolean | null; stream_options?: { include_usage?: boolean } | null },
 >(payload: T, enabled = false): T {
@@ -46,22 +40,6 @@ function sanitizeOutputConfig(
   outputConfig: AnthropicMessagesPayload["output_config"],
 ): Exclude<AnthropicMessagesPayload["output_config"], undefined> {
   return isRecord(outputConfig) && outputConfig.effort ? { effort: outputConfig.effort } : null;
-}
-
-export function sanitizeAnthropicPayload(
-  payload: AnthropicMessagesPayload,
-): Record<string, unknown> {
-  const { context_management: _cm, ...rest } = payload as AnthropicMessagesPayload & {
-    context_management?: unknown;
-  };
-  const body: Record<string, unknown> = {
-    ...rest,
-    output_config: sanitizeOutputConfig(payload.output_config),
-  };
-  for (const key of ["tools", "tool_choice", "output_config"]) {
-    if (body[key] == null) delete body[key];
-  }
-  return body;
 }
 
 function pickClosestEffort(requested: Effort, supported: string[] | undefined): Effort {

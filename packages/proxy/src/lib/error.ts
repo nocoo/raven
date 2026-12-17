@@ -1,7 +1,17 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { RoutingError, type UpstreamOperationDetails } from "../core/routing-types";
 import { Socks5BridgeUnavailableError } from "./socks5-bridge";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly type: string = "validation_error",
+    public readonly status: 400 | 404 | 409 | 429 | 503 = 400,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 const UPSTREAM_PROTOCOL_ERRORS = new Set([
   "ResponsesProtocolError",
@@ -24,7 +34,6 @@ export class HTTPError extends Error {
     message: string,
     public status: number,
     public responseBody = "",
-    public readonly details?: UpstreamOperationDetails,
   ) {
     super(message);
   }
@@ -52,10 +61,10 @@ export class RequestCancelledError extends Error {
   }
 }
 
-type LocalTypedError = ClientInputError | RoutingError | RequestCancelledError;
+type LocalTypedError = ClientInputError | ApiError | RequestCancelledError;
 const isLocalTypedError = (err: unknown): err is LocalTypedError =>
   err instanceof ClientInputError ||
-  err instanceof RoutingError ||
+  err instanceof ApiError ||
   err instanceof RequestCancelledError;
 
 export function normalizeRequestError(error: unknown, signal?: AbortSignal): unknown {

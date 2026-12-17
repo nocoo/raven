@@ -146,7 +146,6 @@ export function monitorData(overrides: Partial<MonitorData> = {}): MonitorData {
       entry("unknown", { count: 1 }),
     ],
     clients: [entry("Claude Code")],
-    upstreams: [entry("copilot")],
     ips: [],
     ipActivity: { keys: [], points: [] },
     activity: { keys: ["key-1"], points: [{ bucket: 60_000, "key-1": 10 }] },

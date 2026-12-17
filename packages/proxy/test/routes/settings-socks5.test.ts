@@ -4,7 +4,7 @@ import net from "node:net";
 import { Hono } from "hono";
 import { SocksClient } from "socks";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { initProviders } from "../../src/db/providers";
+import { initSchema } from "../../src/db/schema";
 import { getSetting, initSettings, setSetting } from "../../src/db/settings";
 import * as socks5Bridge from "../../src/lib/socks5-bridge";
 import { cacheSocks5Settings, state } from "../../src/lib/state";
@@ -54,14 +54,6 @@ function sendTunnelRequest(proxy: string, request: string): Promise<string> {
   });
 }
 
-function insertProvider(id: string, name: string, useSocks5: number | null = null) {
-  const now = Date.now();
-  db.query(
-    `INSERT INTO providers (id, name, kind, base_url, format, api_key, enabled, supports_reasoning, manual_models, use_socks5, created_at, updated_at)
-     VALUES ($id, $name, 'custom', 'https://api.example.com', 'chat_completions', 'sk-test', 1, 0, '[]', $use_socks5, $now, $now)`,
-  ).run({ $id: id, $name: name, $use_socks5: useSocks5, $now: now });
-}
-
 async function withFakeSocksServer<T>(fn: (port: number) => Promise<T>): Promise<T> {
   const server = net.createServer((client) => {
     client.once("data", () => {
@@ -82,7 +74,7 @@ async function withFakeSocksServer<T>(fn: (port: number) => Promise<T>): Promise
 beforeEach(() => {
   db = new Database(":memory:");
   initSettings(db);
-  initProviders(db);
+  initSchema(db);
   outboundFetch = vi
     .spyOn(globalThis, "fetch")
     .mockRejectedValue(new Error("Unexpected outbound HTTP request"));
@@ -106,7 +98,7 @@ afterEach(async () => {
 });
 
 describe("GET & PUT /api/settings/socks5", () => {
-  test("GET returns defaults, masks password, and lists provider policies", async () => {
+  test("GET returns defaults and masks password", async () => {
     expect(await (await makeApp().request("/api/settings/socks5")).json()).toMatchObject({
       enabled: false,
       host: null,
@@ -115,20 +107,13 @@ describe("GET & PUT /api/settings/socks5", () => {
       hasPassword: false,
       copilotPolicy: "default",
       bridgeStatus: "stopped",
-      providerPolicies: [],
     });
 
     state.socks5Password = "secret";
-    insertProvider("p1", "OpenRouter", null);
-    insertProvider("p2", "Ollama", 0);
     const body = await (await makeApp().request("/api/settings/socks5")).json();
     expect(body.hasPassword).toBe(true);
     expect(JSON.stringify(body)).not.toContain("secret");
-    expect(body.providerPolicies).toMatchObject([
-      { name: "OpenRouter", use_socks5: null },
-      { name: "Ollama", use_socks5: 0 },
-    ]);
-    expect(body.providerPolicies[0]).not.toHaveProperty("supports_models_endpoint");
+    expect(body).not.toHaveProperty("providerPolicies");
   });
 
   test.each([
@@ -166,29 +151,6 @@ describe("GET & PUT /api/settings/socks5", () => {
     await req("/api/settings/socks5", "PUT", { password: null, username: null });
     expect(getSetting(db, "socks5_password")).toBeNull();
     expect(getSetting(db, "socks5_username")).toBeNull();
-
-    // Provider policies (set, skip empty id, clear null)
-    insertProvider("p1", "P1", null);
-    insertProvider("p2", "P2", null);
-    await req("/api/settings/socks5", "PUT", {
-      providerPolicies: [
-        { id: "", use_socks5: 1 },
-        { id: "p1", use_socks5: 1 },
-        { id: "p2", use_socks5: 0 },
-      ],
-    });
-    expect(
-      db.query("SELECT id, use_socks5 FROM providers WHERE kind = 'custom' ORDER BY id").all(),
-    ).toEqual([
-      { id: "p1", use_socks5: 1 },
-      { id: "p2", use_socks5: 0 },
-    ]);
-    await req("/api/settings/socks5", "PUT", {
-      providerPolicies: [{ id: "p1", use_socks5: null }],
-    });
-    expect(db.query("SELECT use_socks5 FROM providers WHERE id = 'p1'").get()).toEqual({
-      use_socks5: null,
-    });
 
     // Enable starts bridge, disable stops bridge
     const started = await req("/api/settings/socks5", "PUT", {

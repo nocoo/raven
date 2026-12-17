@@ -21,7 +21,6 @@ export interface MonitorData {
   keys: BreakdownEntry[];
   protocols: BreakdownEntry[];
   clients: BreakdownEntry[];
-  upstreams: BreakdownEntry[];
   activity: GroupedTimeseries;
   ips: BreakdownEntry[];
   ipActivity: GroupedTimeseries;
@@ -53,7 +52,6 @@ export async function loadMonitorData(
     keys,
     protocols,
     clients,
-    upstreams,
     activity,
     distribution,
     ips,
@@ -66,7 +64,6 @@ export async function loadMonitorData(
     breakdown("key_id", dimension === "key_id" ? "key_id" : undefined),
     breakdown("protocol_mode"),
     breakdown("client_name"),
-    breakdown("upstream"),
     dimension
       ? safeFetch<GroupedTimeseries>(
           path("timeseries-group", { by: dimension, interval, limit: "6" }),
@@ -108,7 +105,6 @@ export async function loadMonitorData(
       keys: value(keys, [], "API keys"),
       protocols: value(protocols, [], "Protocol paths"),
       clients: value(clients, [], "Clients"),
-      upstreams: value(upstreams, [], "Upstreams"),
       activity: value(activity, { keys: [], points: [] }, "Activity"),
       ips: value(ips, [], "IP distribution"),
       ipActivity: value(ipActivity, { keys: [], points: [] }, "IP activity"),

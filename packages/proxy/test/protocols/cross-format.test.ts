@@ -48,11 +48,8 @@ function makeStrategy(opts: {
     });
   if (opts.source === "responses" && opts.target === "responses") {
     return makePassthroughStrategy({
-      name: "protocol-converted",
+      name: "copilot-responses",
       protocol: "responses",
-      copilot: false,
-      requireTerminalOnEof: true,
-      routingPath: "responses-passthrough",
       send,
     }) as unknown as AnyStrategy;
   }
@@ -524,9 +521,7 @@ describe("cross-format translation & strategies", () => {
     const pSt = pass.initStreamState(pUp, ctx);
     pass.adaptChunk(sse("response.failed", { type: "response.failed" }), pSt, ctx);
     expect(pass.streamOutcome?.(pSt)).toBe("error");
-    expect(() => pass.finalizeStream?.(pass.initStreamState(pUp, ctx), ctx)).toThrow(
-      /terminal response event/,
-    );
+    expect(pass.finalizeStream?.(pass.initStreamState(pUp, ctx), ctx)).toEqual([]);
     expect(
       pass.adaptStreamError(new Error("resp broke"), pass.initStreamState(pUp, ctx), ctx)[0]?.event,
     ).toBe("error");

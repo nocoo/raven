@@ -21,12 +21,6 @@ import { CheckCircle, Loader2, Network, Route, XCircle } from "@nocoo/basalt/ico
 import { useState } from "react";
 import { SettingNote, SettingsCard, useSettingAction } from "./settings-ui";
 
-interface ProviderPolicy {
-  id: string;
-  name: string;
-  use_socks5: number | null;
-}
-
 export interface Socks5Data {
   enabled: boolean;
   host: string | null;
@@ -36,7 +30,6 @@ export interface Socks5Data {
   copilotPolicy: "default" | "on" | "off";
   bridgeStatus: "running" | "stopped";
   bridgePort: number | null;
-  providerPolicies: ProviderPolicy[];
 }
 
 function PolicySelect({
@@ -78,7 +71,6 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
     password: "",
     passwordState: "pristine" as "pristine" | "edited" | "cleared",
     copilotPolicy: data.copilotPolicy,
-    providerPolicies: data.providerPolicies,
   });
   const [testing, setTesting] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -123,10 +115,6 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
 
   const onSave = async () => {
     setSaveSuccess(false);
-    const changedPolicies = form.providerPolicies.filter((p) => {
-      const orig = data.providerPolicies.find((op) => op.id === p.id);
-      return orig && orig.use_socks5 !== p.use_socks5;
-    });
     const payload: Record<string, unknown> = {
       enabled: form.enabled,
       host: form.host.trim() || undefined,
@@ -135,9 +123,6 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
       copilotPolicy: form.copilotPolicy,
       ...(form.passwordState === "edited" ? { password: form.password } : {}),
       ...(form.passwordState === "cleared" ? { password: null } : {}),
-      ...(changedPolicies.length > 0
-        ? { providerPolicies: changedPolicies.map(({ id, use_socks5 }) => ({ id, use_socks5 })) }
-        : {}),
     };
     const ok = await run(() =>
       fetch("/api/settings/socks5", {
@@ -322,19 +307,13 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
           </div>
         </SettingsCard>
 
-        <SettingsCard title="Upstream routing" icon={Route} tone="purple">
+        <SettingsCard title="Copilot proxy policy" icon={Route} tone="purple">
           <SettingNote>
-            Copilot and GitHub use the proxy. Custom providers connect directly by default.
+            GitHub Copilot and OAuth requests route through the SOCKS5 bridge when enabled.
           </SettingNote>
-          <Collapsible
-            defaultOpen={
-              data.enabled ||
-              data.copilotPolicy !== "default" ||
-              data.providerPolicies.some((p) => p.use_socks5 !== null)
-            }
-          >
+          <Collapsible defaultOpen={data.enabled || data.copilotPolicy !== "default"}>
             <CollapsibleTrigger className="w-full justify-between text-xs">
-              Upstream policies
+              Upstream policy
             </CollapsibleTrigger>
             <CollapsibleContent unstyled>
               <div className="space-y-3 pt-3">
@@ -348,31 +327,6 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                     ["off", "Force Off"],
                   ]}
                 />
-                {form.providerPolicies.length > 0 && (
-                  <div className="border-t border-basalt-border/30 pt-2 space-y-2">
-                    {form.providerPolicies.map((p) => (
-                      <PolicySelect
-                        key={p.id}
-                        label={p.name}
-                        value={String(p.use_socks5 ?? "null")}
-                        onChange={(v) =>
-                          patch({
-                            providerPolicies: form.providerPolicies.map((item) =>
-                              item.id === p.id
-                                ? { ...item, use_socks5: v === "null" ? null : Number(v) }
-                                : item,
-                            ),
-                          })
-                        }
-                        options={[
-                          ["null", "Default (Off)"],
-                          ["1", "Force On"],
-                          ["0", "Force Off"],
-                        ]}
-                      />
-                    ))}
-                  </div>
-                )}
               </div>
             </CollapsibleContent>
           </Collapsible>

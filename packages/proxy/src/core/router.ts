@@ -1,14 +1,15 @@
 import { resolveAgainstCatalog, translateModelName } from "../protocols/anthropic/preprocess";
-import type { StrategyName } from "./strategy";
-import {
-  formatProtocol,
-  nativeCapabilities,
-  nativeProtocolEvidence,
-  type NativeProtocolEvidence,
-  type ProtocolProvider,
-} from "./protocol-capabilities";
 import type { ImageEndpoint } from "../protocols/native-json";
-export { declaredProtocols, formatProtocol } from "./protocol-capabilities";
+import type { CatalogModel } from "./api-types";
+import {
+  declaredProtocols,
+  nativeCapabilities,
+  type NativeProtocolEvidence,
+  nativeProtocolEvidence,
+} from "./protocol-capabilities";
+import type { StrategyName } from "./strategy";
+
+export { declaredProtocols };
 
 export type { StrategyName };
 export type UpstreamProtocol =
@@ -24,7 +25,6 @@ export type StrategyDecision =
   | {
       kind: "ok";
       name: StrategyName;
-      providerId: string;
       upstreamProtocol: UpstreamProtocol;
       clientProtocol: ClientProtocol;
       model: string;
@@ -35,9 +35,7 @@ export type StrategyDecision =
 export interface RouterInput {
   protocol: ClientProtocol;
   model: string;
-  requestedModel: string;
-  provider: ProtocolProvider;
-  allowConversion: boolean;
+  models: readonly CatalogModel[];
   stream?: boolean;
   anthropicBeta?: string | null;
   imageEndpoint?: ImageEndpoint;
@@ -47,85 +45,60 @@ export function pickStrategy(
   input: RouterInput,
   evidence: readonly NativeProtocolEvidence[] = nativeProtocolEvidence,
 ): StrategyDecision {
-  const { provider, protocol, allowConversion } = input;
-  const copilot = provider.kind === "copilot";
+  const { protocol, models } = input;
   const model =
-    copilot && protocol === "anthropic"
+    protocol === "anthropic"
       ? resolveAgainstCatalog(
           translateModelName(input.model, input.anthropicBeta ?? null),
-          provider.models.map((entry) => entry.id),
+          models.map((entry) => entry.id),
         )
       : input.model;
-  let target: UpstreamProtocol;
-  if (copilot) {
-    const declared = nativeCapabilities(provider, model, input.stream === true, evidence).map(
-      (entry) => entry.protocol,
-    );
-    if (protocol === "systemone" && !declared.includes("systemone")) {
-      return {
-        kind: "reject",
-        status: 503,
-        errorType: "copilot_capabilities_unavailable",
-        message:
-          "The selected Copilot model does not declare /v1/systemone. Refresh its model catalog in Upstreams.",
-      };
-    }
-    if (protocol === "decisions" && !declared.includes("decisions")) {
-      return {
-        kind: "reject",
-        status: 503,
-        errorType: "copilot_capabilities_unavailable",
-        message:
-          "The selected Copilot model does not declare /v1/decisions. Refresh its model catalog in Upstreams.",
-      };
-    }
-    const imageEndpoint = input.imageEndpoint ?? "/v1/images/generations";
-    const endpoints = provider.models.find((entry) => entry.id === model)?.supported_endpoints;
-    if (
-      protocol === "images" &&
-      (!Array.isArray(endpoints) || !endpoints.includes(imageEndpoint))
-    ) {
-      return {
-        kind: "reject",
-        status: 503,
-        errorType: "copilot_capabilities_unavailable",
-        message: `The selected Copilot model does not declare ${imageEndpoint}. Refresh its model catalog in Upstreams.`,
-      };
-    }
-    const fallbackProtocol = declared[0];
-    if (fallbackProtocol) {
-      target =
-        protocol === "gemini" && declared.includes("openai")
-          ? "openai"
-          : protocol !== "gemini" && declared.includes(protocol)
-            ? protocol
-            : fallbackProtocol;
-    } else {
-      if (input.requestedModel === "auto") {
-        return {
-          kind: "reject",
-          status: 503,
-          errorType: "copilot_capabilities_unavailable",
-          message:
-            "Copilot model capabilities are unavailable. Refresh its model catalog in Upstreams.",
-        };
-      }
-      target =
-        protocol === "gemini" || (allowConversion && protocol === "anthropic")
-          ? "openai"
-          : protocol;
-    }
-  } else {
-    if (!provider.format) {
-      return {
-        kind: "reject",
-        status: 503,
-        errorType: "routing_configuration_error",
-        message: "The selected upstream has no protocol format",
-      };
-    }
-    target = formatProtocol(provider.format);
+
+  const declared = nativeCapabilities(models, model, input.stream === true, evidence).map(
+    (entry) => entry.protocol,
+  );
+  if (protocol === "systemone" && !declared.includes("systemone")) {
+    return {
+      kind: "reject",
+      status: 503,
+      errorType: "copilot_capabilities_unavailable",
+      message:
+        "The selected Copilot model does not declare /v1/systemone. Refresh the Copilot model catalog.",
+    };
   }
+  if (protocol === "decisions" && !declared.includes("decisions")) {
+    return {
+      kind: "reject",
+      status: 503,
+      errorType: "copilot_capabilities_unavailable",
+      message:
+        "The selected Copilot model does not declare /v1/decisions. Refresh the Copilot model catalog.",
+    };
+  }
+  const imageEndpoint = input.imageEndpoint ?? "/v1/images/generations";
+  const endpoints = models.find((entry) => entry.id === model)?.supported_endpoints;
+  if (protocol === "images" && (!Array.isArray(endpoints) || !endpoints.includes(imageEndpoint))) {
+    return {
+      kind: "reject",
+      status: 503,
+      errorType: "copilot_capabilities_unavailable",
+      message: `The selected Copilot model does not declare ${imageEndpoint}. Refresh the Copilot model catalog.`,
+    };
+  }
+
+  const fallbackProtocol = declared[0];
+  let target: UpstreamProtocol;
+  if (fallbackProtocol) {
+    target =
+      protocol === "gemini" && declared.includes("openai")
+        ? "openai"
+        : protocol !== "gemini" && declared.includes(protocol)
+          ? protocol
+          : fallbackProtocol;
+  } else {
+    target = protocol === "gemini" || protocol === "anthropic" ? "openai" : protocol;
+  }
+
   const nativeJsonProtocols: readonly ClientProtocol[] = ["systemone", "decisions", "images"];
   if (nativeJsonProtocols.includes(protocol) || nativeJsonProtocols.includes(target)) {
     if (protocol !== target || input.stream) {
@@ -139,14 +112,7 @@ export function pickStrategy(
       };
     }
   }
-  if (!allowConversion && protocol !== target) {
-    return {
-      kind: "reject",
-      status: 400,
-      errorType: "protocol_mismatch",
-      message: `The selected upstream uses ${target}; this rule does not allow conversion from ${protocol}.`,
-    };
-  }
+
   if (protocol === "gemini") {
     if (target !== "openai")
       return {
@@ -158,36 +124,28 @@ export function pickStrategy(
     return {
       kind: "ok",
       name: "gemini-chat",
-      providerId: provider.id,
       upstreamProtocol: target,
       clientProtocol: protocol,
       model,
     };
   }
+
   let name: StrategyName = "protocol-converted";
-  if (copilot) {
-    if (protocol === "systemone" && target === "systemone") name = "copilot-systemone";
-    else if (protocol === "decisions" && target === "decisions") name = "copilot-decisions";
-    else if (protocol === "images" && target === "images") name = "copilot-images";
-    else if (protocol === "anthropic" && target === "anthropic") name = "copilot-native";
-    else if (protocol === "anthropic" && target === "openai") name = "copilot-translated";
-    else if (protocol === "openai" && target === "openai") name = "copilot-openai-direct";
-    else if (protocol === "responses" && target === "responses") name = "copilot-responses";
-    else if (protocol === "openai" && target === "responses") name = "copilot-chat-via-responses";
-  } else {
-    if (protocol === "anthropic" && target === "anthropic") name = "custom-anthropic";
-    else if ((protocol === "openai" || protocol === "anthropic") && target === "openai")
-      name = "custom-openai";
-  }
+  if (protocol === "systemone" && target === "systemone") name = "copilot-systemone";
+  else if (protocol === "decisions" && target === "decisions") name = "copilot-decisions";
+  else if (protocol === "images" && target === "images") name = "copilot-images";
+  else if (protocol === "anthropic" && target === "anthropic") name = "copilot-native";
+  else if (protocol === "anthropic" && target === "openai") name = "copilot-translated";
+  else if (protocol === "openai" && target === "openai") name = "copilot-openai-direct";
+  else if (protocol === "responses" && target === "responses") name = "copilot-responses";
+  else if (protocol === "openai" && target === "responses") name = "copilot-chat-via-responses";
+
   return {
     kind: "ok",
     name,
-    providerId: provider.id,
     upstreamProtocol: target,
     clientProtocol: protocol,
     model,
-    ...(protocol === "images"
-      ? { imageEndpoint: input.imageEndpoint ?? "/v1/images/generations" }
-      : {}),
+    ...(protocol === "images" ? { imageEndpoint } : {}),
   };
 }

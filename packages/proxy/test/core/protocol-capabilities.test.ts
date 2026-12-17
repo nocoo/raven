@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
+import type { CatalogModel } from "../../src/core/api-types";
 import {
   nativeCapabilities,
   type NativeProtocolEvidence,
   nativeProtocolEvidence,
 } from "../../src/core/protocol-capabilities";
 import { pickStrategy } from "../../src/core/router";
-import { upstreamRecord } from "../helpers/routing";
 
 const evidence: NativeProtocolEvidence[] = [
   {
@@ -18,56 +18,42 @@ const evidence: NativeProtocolEvidence[] = [
     case_id: "fixture.responses.text.json",
   },
 ];
-const provider = upstreamRecord({
-  kind: "copilot",
-  format: null,
-  models: [{ id: "fixture", supported_endpoints: ["/chat/completions"] }],
-});
+const models: CatalogModel[] = [{ id: "fixture", supported_endpoints: ["/chat/completions"] }];
 
 describe("empirical native capabilities", () => {
-  test("scopes evidence by model/stream/provider, deduplicates, and integrates with pickStrategy", () => {
-    expect(nativeCapabilities(provider, "fixture", false, evidence)).toEqual([
+  test("scopes evidence by model/stream, deduplicates, and integrates with pickStrategy", () => {
+    expect(nativeCapabilities(models, "fixture", false, evidence)).toEqual([
       { protocol: "responses", evidence: evidence[0] },
       { protocol: "openai", evidence: undefined },
     ]);
-    expect(nativeCapabilities(provider, "fixture", true, evidence)).toEqual([
+    expect(nativeCapabilities(models, "fixture", true, evidence)).toEqual([
       { protocol: "openai", evidence: undefined },
     ]);
-    expect(nativeCapabilities(provider, "other", false, evidence)).toEqual([]);
-    expect(
-      nativeCapabilities(upstreamRecord({ format: "responses" }), "fixture", false, evidence),
-    ).toEqual([{ protocol: "responses", evidence: undefined }]);
-    expect(
-      nativeCapabilities(upstreamRecord({ format: null }), "fixture", false, evidence),
-    ).toEqual([]);
+    expect(nativeCapabilities(models, "other", false, evidence)).toEqual([]);
 
-    const declared = upstreamRecord({
-      kind: "copilot",
-      models: [{ id: "fixture", supported_endpoints: ["/responses"] }],
-    });
-    expect(nativeCapabilities(declared, "fixture", false, evidence)).toHaveLength(1);
     expect(
-      nativeCapabilities({ ...provider, models: [] }, "fixture", false, evidence)[0]?.evidence,
-    ).toBe(evidence[0]);
-    expect(nativeCapabilities(provider, "fixture", true)).toEqual([
+      nativeCapabilities(
+        [{ id: "fixture", supported_endpoints: ["/responses"] }],
+        "fixture",
+        false,
+        evidence,
+      ),
+    ).toHaveLength(1);
+    expect(nativeCapabilities([], "fixture", false, evidence)[0]?.evidence).toBe(evidence[0]);
+    expect(nativeCapabilities(models, "fixture", true)).toEqual([
       { protocol: "openai", evidence: undefined },
     ]);
 
     const input = {
-      provider,
+      models,
       model: "fixture",
-      requestedModel: "auto",
       protocol: "responses" as const,
-      allowConversion: true,
     };
     expect(pickStrategy(input, evidence)).toMatchObject({ kind: "ok", name: "copilot-responses" });
     expect(pickStrategy({ ...input, stream: true }, evidence)).toMatchObject({
       kind: "ok",
       upstreamProtocol: "openai",
     });
-    expect(
-      pickStrategy({ ...input, stream: true, allowConversion: false }, evidence),
-    ).toMatchObject({ kind: "reject", status: 400 });
     expect(pickStrategy({ ...input, protocol: "openai" }, evidence)).toMatchObject({
       kind: "ok",
       upstreamProtocol: "openai",
@@ -108,24 +94,13 @@ describe("empirical native capabilities", () => {
       ["gpt-5.6-sol", ["/responses"]],
       ["claude-opus-5.5", ["/chat/completions", "/v1/messages"]],
     ] as const) {
-      const copilot = upstreamRecord({
-        kind: "copilot",
-        format: null,
-        models: [{ id: model, supported_endpoints: [...endpoints] }],
-      });
+      const catalog: CatalogModel[] = [{ id: model, supported_endpoints: [...endpoints] }];
       for (const stream of [false, true]) {
-        const caps = nativeCapabilities(copilot, model, stream);
+        const caps = nativeCapabilities(catalog, model, stream);
         expect(caps).toHaveLength(endpoints.length);
         expect(caps.every((c) => c.evidence)).toBe(true);
         for (const protocol of ["openai", "responses", "anthropic"] as const) {
-          const inp = {
-            provider: copilot,
-            model,
-            requestedModel: model,
-            stream,
-            protocol,
-            allowConversion: true,
-          };
+          const inp = { models: catalog, model, stream, protocol };
           expect(pickStrategy(inp)).toEqual(pickStrategy(inp, []));
         }
       }

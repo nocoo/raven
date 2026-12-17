@@ -14,13 +14,13 @@ import {
   pruneRequestHistory,
   setSetting,
 } from "../../src/db/settings.ts";
-import { NOW, routingFixture } from "./routing-fixture.ts";
+import { dbFixture, NOW } from "../helpers/proxy-harness";
 
 const DAY = 86_400_000;
-let fixture: ReturnType<typeof routingFixture>;
+let fixture: ReturnType<typeof dbFixture>;
 
 beforeEach(() => {
-  fixture = routingFixture();
+  fixture = dbFixture();
   initSettings(fixture.db);
   initDatabase(fixture.db);
 });
@@ -105,9 +105,7 @@ describe("request history retention", () => {
     setSetting(db, RETENTION_SETTING, "7");
     setSetting(db, "fixture-setting", "kept");
     db.exec(
-      "INSERT INTO api_keys (id, name, key_hash, key_prefix, rule_id, created_at) VALUES ('k', 'F', 'h', 'p', 'builtin:copilot', 1);" +
-        "INSERT INTO quota_windows (id, upstream_id, starts_at, ends_at) VALUES ('w', 'builtin:copilot', 1, 2);" +
-        "INSERT INTO quota_settlements (request_id, attempt_ordinal, upstream_id, window_id, captured_at, usage_present, usage_complete, multiplier, weighted_debit) VALUES ('expired', 0, 'builtin:copilot', 'w', 1, 1, 1, 1, 0);",
+      "INSERT INTO api_keys (id, name, key_hash, key_prefix, created_at) VALUES ('k', 'F', 'h', 'p', 1);",
     );
 
     db.exec(
@@ -118,8 +116,7 @@ describe("request history retention", () => {
     expect(getSetting(db, "migration:history-retention:90d")).toBeNull();
     db.exec("DROP TRIGGER fail_marker");
 
-    const tables = ["providers", "routing_rules", "api_keys", "quota_windows", "quota_settlements"];
-    const before = tables.map((t) => db.query(`SELECT * FROM ${t}`).all());
+    const beforeKeys = db.query("SELECT * FROM api_keys").all();
     expect(migrateHistoryRetention(db, NOW)).toBe(1);
     expect(reqIds()).toEqual(["boundary", "older"]);
 
@@ -129,7 +126,7 @@ describe("request history retention", () => {
 
     pruneRequestHistory(fixture.db, 7, NOW);
     expect(reqIds()).toEqual([]);
-    expect(tables.map((t) => fixture.db.query(`SELECT * FROM ${t}`).all())).toEqual(before);
+    expect(fixture.db.query("SELECT * FROM api_keys").all()).toEqual(beforeKeys);
     expect(getSetting(fixture.db, "fixture-setting")).toBe("kept");
   });
 });

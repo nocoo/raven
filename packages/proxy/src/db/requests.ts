@@ -10,7 +10,6 @@ import type {
   SummaryResult,
   TimeseriesBucket,
 } from "../core/api-types";
-import type { RequestRoutingDetails } from "../core/request-log";
 
 export type {
   BreakdownEntry,
@@ -58,12 +57,10 @@ export interface BreakdownParams {
 export const KEY_ID_EXPR = `COALESCE(NULLIF(api_key_id, ''), 'legacy:' || account_name)`;
 
 export const PROTOCOL_MODE_EXPR = `CASE
-  WHEN strategy IN ('copilot-translated', 'copilot-chat-via-responses') THEN 'translated'
+  WHEN strategy IN ('copilot-translated', 'copilot-chat-via-responses', 'gemini-chat') THEN 'translated'
   WHEN strategy = 'protocol-converted' AND client_format = upstream_format THEN 'native'
   WHEN strategy = 'protocol-converted' AND client_format != upstream_format THEN 'translated'
-  WHEN strategy IN ('copilot-native', 'copilot-openai-direct', 'copilot-responses', 'copilot-systemone', 'copilot-decisions', 'copilot-images', 'custom-anthropic') THEN 'native'
-  WHEN strategy = 'custom-openai' AND client_format = 'anthropic' AND translated_model != '' THEN 'translated'
-  WHEN strategy = 'custom-openai' AND client_format = 'openai' AND translated_model = '' THEN 'native'
+  WHEN strategy IN ('copilot-native', 'copilot-openai-direct', 'copilot-responses', 'copilot-systemone', 'copilot-decisions', 'copilot-images') THEN 'native'
   WHEN strategy = '' AND routing_path IN ('native', 'translated') THEN routing_path
   ELSE 'unknown'
 END`;
@@ -173,7 +170,6 @@ const REQUEST_COLS: (keyof RequestRecord)[] = [
   "cache_read_tokens",
   "cache_write_tokens",
   "server_tools_used",
-  "routing_details",
   "client_ip",
   "peer_ip",
   "ip_source",
@@ -643,16 +639,9 @@ export function queryRequests(db: Database, params: QueryParams = {}): QueryResu
     .query(
       `SELECT *, ${KEY_ID_EXPR} as key_id, ${PROTOCOL_MODE_EXPR} as protocol_mode FROM requests ${where} ${orderBy} ${limitClause}`,
     )
-    .all(...bindings) as RequestRow[];
+    .all(...bindings) as (RequestRow & { routing_details?: unknown })[];
   const hasMore = rows.length > limit;
-  const data = (hasMore ? rows.slice(0, limit) : rows).map(({ routing_details, ...row }) => {
-    if (!routing_details) return row;
-    try {
-      return { ...row, routing: JSON.parse(routing_details) as RequestRoutingDetails };
-    } catch {
-      return row;
-    }
-  });
+  const data = (hasMore ? rows.slice(0, limit) : rows).map(({ routing_details: _, ...row }) => row);
 
   return {
     data,

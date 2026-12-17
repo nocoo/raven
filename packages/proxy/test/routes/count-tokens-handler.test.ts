@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { state } from "../../src/lib/state";
 import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
 import type { Model, ModelsResponse } from "../../src/services/github";
-import { installTestRouting, routingHarness } from "../helpers/routing";
+import { installTestDb, proxyHarness } from "../helpers/proxy-harness";
 
 const makeModel = (overrides: Partial<Model> = {}): Model => ({
   id: "claude-sonnet-4",
@@ -31,12 +31,12 @@ const makeModel = (overrides: Partial<Model> = {}): Model => ({
 });
 
 const savedModels = state.models;
-let harness: ReturnType<typeof routingHarness>;
+let harness: ReturnType<typeof proxyHarness>;
 const fetcher = vi.fn<typeof fetch>();
 
 const post = (body: unknown, headers?: Record<string, string>) => {
   const app = new Hono();
-  installTestRouting(app, harness.db);
+  installTestDb(app, harness.db);
   app.post("/count_tokens", handleCountTokens);
   return app.request(
     new Request("http://localhost/count_tokens", {
@@ -48,7 +48,7 @@ const post = (body: unknown, headers?: Record<string, string>) => {
 };
 
 beforeEach(() => {
-  harness = routingHarness();
+  harness = proxyHarness();
   fetcher.mockReset().mockRejectedValue(new Error("No network during token estimation"));
   vi.stubGlobal("fetch", fetcher);
   const base = makeModel();

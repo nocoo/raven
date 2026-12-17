@@ -4,18 +4,18 @@ import { state } from "../../../src/lib/state";
 import { handleGeneration } from "../../../src/routes/generation";
 import type { LogEvent } from "../../../src/util/logger";
 import { logEmitter } from "../../../src/util/logger";
-import { installTestRouting, jsonResponse, routingHarness } from "../../helpers/routing";
+import { installTestDb, jsonResponse, proxyHarness } from "../../helpers/proxy-harness";
 
 const handleResponses = (c: Parameters<typeof handleGeneration>[0]) =>
   handleGeneration(c, "responses");
 
-let harness: ReturnType<typeof routingHarness>;
+let harness: ReturnType<typeof proxyHarness>;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 let saved: typeof state;
 
 const makeApp = () => {
   const app = new Hono();
-  installTestRouting(app, harness.db);
+  installTestDb(app, harness.db);
   app.post("/v1/responses", handleResponses);
   return app;
 };
@@ -50,7 +50,7 @@ const respBody = (overrides: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  harness = routingHarness();
+  harness = proxyHarness();
   saved = { ...state };
   Object.assign(state, {
     copilotToken: "test-token",
@@ -188,13 +188,6 @@ describe("handleResponses", () => {
       expect(rlMsg).toContain("Rate limit exceeded");
       expect(rlMsg).not.toContain('{"message"');
       expect(fetchSpy).not.toHaveBeenCalled();
-
-      // Custom provider with conversion off -> 400 protocol_mismatch
-      state.rateLimitSeconds = null;
-      harness.bind(harness.upstream().id, "chosen", { allow_conversion: false });
-      const reject = await makeApp().request(req({ model: "gpt-5.2", input: "hi" }));
-      expect(reject.status).toBe(400);
-      expect((await reject.json()).error.type).toBe("protocol_mismatch");
     } finally {
       logEmitter.off("log", listener);
     }

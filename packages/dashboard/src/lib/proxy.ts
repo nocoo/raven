@@ -1,5 +1,5 @@
 import { managementConfig } from "./management-config";
-import { apiErrorDetail, type ApiErrorDetail } from "./routing-client";
+import { apiErrorDetail, type ApiErrorDetail } from "./api-client";
 
 /**
  * Proxy connection configuration.

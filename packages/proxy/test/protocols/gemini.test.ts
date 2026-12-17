@@ -12,7 +12,7 @@ import {
   geminiUsage,
   GeminiUpstreamError,
 } from "../../src/protocols/gemini/response";
-import { chatResponse } from "../helpers/routing";
+import { chatResponse } from "../helpers/proxy-harness";
 
 const contents = [{ role: "user", parts: [{ text: "Hello" }] }];
 const convert = (body: unknown) => geminiToChat(parseGeminiRequest(body, "raw-model", false));

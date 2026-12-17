@@ -1,7 +1,6 @@
 import type { Context } from "hono";
 import { deriveClientIdentity } from "../util/client-identity";
 import { generateRequestId } from "../util/id";
-import type { RoutingSelection } from "./routing-types";
 
 export type RequestFormat =
   | "openai"
@@ -17,10 +16,7 @@ export interface RequestContext {
   peerIP?: string | null;
   ipSource?: string | null;
   signal?: AbortSignal;
-  admittedAt?: number;
-  routing?: RoutingSelection;
-  quotaUsage?: { weighted_tokens: number; complete: boolean; healthy: boolean };
-  diagnostic?: boolean;
+  requestedModel?: string;
   upstreamProtocol?: Exclude<RequestFormat, "gemini">;
   requestId: string;
   startTime: number;

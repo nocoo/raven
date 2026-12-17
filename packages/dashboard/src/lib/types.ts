@@ -8,7 +8,6 @@ export type {
   PercentilesResult as Percentiles,
   ProtocolMode,
   RequestRecord,
-  RequestRoutingDetails as RequestRouting,
   RequestRow as ExtendedRequestRecord,
   SummaryResult as SummaryStats,
   TimeseriesBucket as ExtendedTimeseriesBucket,
@@ -143,8 +142,6 @@ export interface SettingsData {
   ip_whitelist: IPWhitelistInfo;
   cors: CorsInfo;
 }
-
-export type { CreateProviderInput, ProviderPublic, UpdateProviderInput } from "./routing-types";
 
 export interface SentinelReasonBuckets {
   llm401: number;

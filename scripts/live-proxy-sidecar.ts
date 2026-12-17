@@ -55,7 +55,7 @@ const { values } = parseArgs({
 let phase = "本地准备";
 if (!values.execute) {
   console.log(
-    "仅计划：--execute 加载现有配置、Key 和路由，获取一次 Copilot 凭证，并启动禁止重放的临时本地 Proxy。",
+    "仅计划：--execute 加载现有配置和 Key，获取一次 Copilot 凭证，并启动禁止重放的临时本地 Proxy。",
   );
 } else {
   try {

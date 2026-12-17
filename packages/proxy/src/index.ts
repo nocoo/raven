@@ -6,8 +6,7 @@ import { restoreCopilotCatalog, startCopilotCatalogRefresh } from "./composition
 import { loadConfig } from "./config";
 import { startRequestSink } from "./db/request-sink";
 import { initDatabase } from "./db/requests";
-import { initRouting } from "./db/routing-migration";
-import { initSettings } from "./db/settings";
+import { initSchema } from "./db/schema";
 import { DIR_MODE, ensurePaths } from "./lib/paths";
 import { startBridge, stopBridge } from "./lib/socks5-bridge";
 import {
@@ -34,8 +33,7 @@ mkdirSync(dbDir || "data", { recursive: true, mode: DIR_MODE });
 const db = new Database(config.dbPath);
 logger.info(`Database opened: ${config.dbPath}`);
 initDatabase(db);
-initRouting(db);
-initSettings(db);
+initSchema(db);
 const stopHistoryRetention = startHistoryRetention(db);
 startRequestSink(db);
 logger.info("Database ready (WAL mode)");

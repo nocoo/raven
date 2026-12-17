@@ -195,7 +195,7 @@ describe("GET /api/requests and key_id/protocol_mode surface", () => {
         db,
         makeRecord({
           timestamp: 1000 + i,
-          strategy: i === 0 ? "custom-openai" : "copilot-native",
+          strategy: i === 0 ? "copilot-openai-direct" : "copilot-native",
           ttft_ms: (i + 1) * 100,
         }),
       );
@@ -208,7 +208,7 @@ describe("GET /api/requests and key_id/protocol_mode surface", () => {
     const ids1 = new Set(p1.data.map((r: { id: string }) => r.id));
     expect(p2.data.every((r: { id: string }) => !ids1.has(r.id))).toBe(true);
     expect(
-      (await (await a.request("/api/requests?strategy=custom-openai")).json()).data,
+      (await (await a.request("/api/requests?strategy=copilot-openai-direct")).json()).data,
     ).toHaveLength(1);
     expect((await (await a.request("/api/requests?from=1001&to=1003")).json()).data).toHaveLength(
       3,
@@ -246,7 +246,7 @@ describe("GET /api/requests and key_id/protocol_mode surface", () => {
         id: "k2",
         account_name: "cc",
         api_key_id: "K2",
-        strategy: "custom-openai",
+        strategy: "copilot-openai-direct",
         client_format: "openai",
         model: "gpt-5-mini",
         timestamp: 4000,

@@ -4,9 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type { NativeProtocolEvidence } from "../../packages/proxy/src/core/protocol-capabilities";
-import type { RequestRoutingDetails } from "../../packages/proxy/src/core/request-log";
-import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../packages/proxy/src/core/routing-types";
-import { getRoutingRule } from "../../packages/proxy/src/db/routing-rules";
+import { getCopilotCatalog } from "../../packages/proxy/src/db/copilot-catalog";
 import { events } from "../../packages/proxy/src/util/sse";
 import type { LiveCase } from "./live-proxy-cases";
 import {
@@ -56,33 +54,13 @@ export function openLiveDatabase(path: string): Database {
 export function livePreflight(db: Database, key: string, cases: readonly LiveCase[]) {
   const hash = createHash("sha256").update(key).digest("hex");
   const identity = db
-    .query<{ id: string; name: string; rule_id: string }, [string]>(
-      "SELECT id, name, rule_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
+    .query<{ id: string; name: string }, [string]>(
+      "SELECT id, name FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
     )
     .get(hash);
   assert.ok(identity, "The raw key does not match an active database key");
-  assert.equal(
-    identity.rule_id,
-    COPILOT_RULE_ID,
-    "Live cases require a key bound to the default Copilot rule",
-  );
-  const rule = getRoutingRule(db, identity.rule_id);
-  assert.ok(
-    rule?.allow_conversion && rule.mode === "all_day",
-    "Default rule must allow conversion and use all-day routing",
-  );
-  assert.deepEqual(
-    rule.default_chain,
-    [{ upstream_id: COPILOT_UPSTREAM_ID, model: "gpt-5.6-sol" }],
-    "Default chain differs from this acceptance contract",
-  );
-  const upstream = db
-    .query<{ models: string; last_refreshed_at: number | null }, [string]>(
-      "SELECT models, last_refreshed_at FROM providers WHERE id = ?",
-    )
-    .get(COPILOT_UPSTREAM_ID);
-  assert.ok(upstream, "Copilot upstream is missing");
-  const catalog = (JSON.parse(upstream.models) as unknown[]).map(wireObject);
+  const catalogSnapshot = getCopilotCatalog(db);
+  const catalog = catalogSnapshot.models.map(wireObject);
   for (const item of cases) {
     const model = catalog.find((entry) => entry.id === item.resolvedModel);
     assert.ok(model, `Model missing from the existing Copilot cache: ${item.resolvedModel}`);
@@ -99,28 +77,12 @@ export function livePreflight(db: Database, key: string, cases: readonly LiveCas
   }
   return {
     key: identity,
-    rule,
     catalog: catalog.map((model) => ({
       id: model.id,
       supported_endpoints: model.supported_endpoints,
     })),
-    catalog_refreshed_at: upstream.last_refreshed_at,
+    catalog_refreshed_at: catalogSnapshot.last_refreshed_at,
   };
-}
-
-export interface LiveSettlement {
-  attempt_ordinal: number;
-  upstream_id: string;
-  window_id: string | null;
-  captured_at: number;
-  usage_present: number;
-  usage_complete: number;
-  input_tokens: number | null;
-  cache_read_tokens: number | null;
-  cache_write_tokens: number | null;
-  output_tokens: number | null;
-  multiplier: number;
-  weighted_debit: number;
 }
 
 interface LiveRequest {
@@ -130,6 +92,7 @@ interface LiveRequest {
   resolved_model: string | null;
   api_key_id: string;
   client_format: string;
+  upstream: string;
   upstream_format: string;
   strategy: string;
   stream: number;
@@ -137,99 +100,56 @@ interface LiveRequest {
   status_code: number;
   upstream_status: number | null;
   error_message: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
 }
 
 export interface LiveTelemetry {
   request: LiveRequest;
-  routing: RequestRoutingDetails | null;
-  attempts: LiveSettlement[];
 }
 
 export function readLiveTelemetry(db: Database, clientName: string): LiveTelemetry | null {
   const rows = db
-    .query<LiveRequest & { routing_details: string | null }, [string]>(`SELECT
-    id, path, model, resolved_model, api_key_id, client_format, upstream_format,
-    strategy, stream, status, status_code, upstream_status, error_message, routing_details
+    .query<LiveRequest, [string]>(`SELECT
+    id, path, model, resolved_model, api_key_id, client_format, upstream, upstream_format,
+    strategy, stream, status, status_code, upstream_status, error_message,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
     FROM requests WHERE client_name = ?`)
     .all(clientName);
   assert.ok(rows.length <= 1, "Multiple requests matched one live case correlation ID");
   if (!rows[0]) return null;
-  const { routing_details, ...request } = rows[0];
-  const attempts = db
-    .query<LiveSettlement, [string]>(`SELECT attempt_ordinal, upstream_id,
-    window_id, captured_at, usage_present, usage_complete, input_tokens, cache_read_tokens,
-    cache_write_tokens, output_tokens, multiplier, weighted_debit
-    FROM quota_settlements WHERE request_id = ? ORDER BY attempt_ordinal`)
-    .all(request.id);
-  return {
-    request,
-    routing: routing_details ? (JSON.parse(routing_details) as RequestRoutingDetails) : null,
-    attempts,
-  };
+  return { request: rows[0] };
 }
 
 export function assertLiveTelemetry(item: LiveCase, telemetry: LiveTelemetry, keyId: string): void {
-  const { request, routing, attempts } = telemetry;
+  const { request } = telemetry;
   assert.equal(request.api_key_id, keyId);
   assert.equal(request.path, item.path.split("?")[0]);
   assert.equal(request.model, item.model);
+  assert.equal(request.resolved_model, item.resolvedModel);
   assert.equal(request.client_format, item.clientFormat);
+  assert.equal(request.upstream, "copilot");
   assert.equal(request.upstream_format, item.upstreamFormat);
   assert.equal(request.strategy, item.strategy);
   assert.equal(request.stream, Number(item.stream));
   assert.equal(request.status, "success");
   assert.equal(request.status_code, 200);
-  assert.ok(routing, "Missing persisted routing details");
-  assert.equal(routing.rule_id, COPILOT_RULE_ID);
-  assert.equal(routing.period_id, null);
-  assert.equal(routing.upstream_id, COPILOT_UPSTREAM_ID);
-  assert.equal(routing.requested_model, item.model);
-  assert.equal(routing.resolved_model, item.resolvedModel);
-  assert.equal(routing.diagnostic, false);
-  assert.equal(routing.accounting_healthy, true);
-  assert.deepEqual(routing.skipped, []);
-  assert.ok(attempts.length > 0, "No actual upstream attempt was accounted for");
-  if (requiresLiveUsage(item) || routing.quota_window_id !== null)
-    assert.ok(
-      attempts.some((attempt) => attempt.usage_present === 1),
-      "No upstream usage was observed",
-    );
-  let debit = 0;
-  for (const [index, attempt] of attempts.entries()) {
-    assert.equal(attempt.attempt_ordinal, index, "Attempt ordinals are not consecutive");
-    assert.equal(attempt.upstream_id, routing.upstream_id);
-    assert.equal(attempt.window_id, routing.quota_window_id);
-    assert.equal(attempt.captured_at, routing.admitted_at);
-    assert.equal(attempt.multiplier, routing.multiplier);
-    const buckets = [
-      attempt.input_tokens,
-      attempt.cache_read_tokens,
-      attempt.cache_write_tokens,
-      attempt.output_tokens,
-    ];
-    assert.ok(
-      buckets.every((value) => value === null || (Number.isFinite(value) && value >= 0)),
-      "Invalid settlement token bucket",
-    );
-    const expected =
-      buckets.reduce<number>((sum, value) => sum + (value ?? 0), 0) * attempt.multiplier;
-    assert.ok(
-      Math.abs(attempt.weighted_debit - expected) < 0.000001,
-      "Settlement debit does not match weighted usage",
-    );
-    debit += attempt.weighted_debit;
-  }
+  const buckets = [
+    request.input_tokens,
+    request.cache_read_tokens,
+    request.cache_write_tokens,
+    request.output_tokens,
+  ];
   assert.ok(
-    Math.abs(routing.weighted_tokens - debit) < 0.000001,
-    "Routing debit does not match the attempt ledger",
+    buckets.every((value) => value === null || (Number.isFinite(value) && value >= 0)),
+    "Invalid request token bucket",
   );
-  if (attempts.some((attempt) => attempt.usage_present === 1))
-    assert.ok(debit > 0, "No tokens were accounted for a successful generation");
-  else assert.equal(routing.usage_complete, false, "Absent usage must be marked incomplete");
-  assert.equal(
-    routing.usage_complete,
-    attempts.every((attempt) => attempt.usage_complete === 1),
-  );
+  if (requiresLiveUsage(item)) {
+    const total = buckets.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+    assert.ok(total > 0, "No upstream usage was observed");
+  }
 }
 
 export interface LiveResult {
@@ -338,11 +258,6 @@ export async function runLiveCases(input: {
       assert.ok(result.telemetry, "No persisted request matched this live case");
       if (!result.errors.length) {
         assertLiveTelemetry(item, result.telemetry, input.keyId);
-        assert.equal(
-          result.telemetry.attempts.length,
-          1,
-          "Multiple upstream attempts observed; stop without sending another case",
-        );
       }
     } catch (error) {
       result.errors.push(error instanceof Error ? error.message : String(error));
@@ -366,13 +281,12 @@ export function liveNativeEvidence(
       !item ||
       result.status !== "passed" ||
       item.kind !== "text" ||
-      item.model === "auto" ||
       item.clientFormat !== item.upstreamFormat
     )
       return [];
     assert.ok(
-      result.started_at && result.telemetry?.attempts.length === 1,
-      "Native evidence needs a dated, single-attempt result",
+      result.started_at && result.telemetry,
+      "Native evidence needs a dated, persisted result",
     );
     assert.equal(result.telemetry.request.client_format, item.clientFormat);
     assert.equal(result.telemetry.request.upstream_format, item.clientFormat);

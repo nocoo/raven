@@ -1,25 +1,13 @@
-export interface RequestRoutingDetails {
-  requested_model: string;
-  resolved_model: string;
-  rule_id: string;
-  period_id: string | null;
-  upstream_id: string;
-  upstream_name: string;
-  quota_window_id: string | null;
-  multiplier: number;
-  weighted_tokens: number;
-  usage_complete: boolean;
-  accounting_healthy: boolean;
-  admitted_at: number;
-  skipped: { upstream_id: string; reason: string }[];
-  diagnostic: boolean;
+export interface CatalogModel {
+  id: string;
+  supported_endpoints?: string[];
+  [key: string]: unknown;
 }
 
 export interface RequestRecord {
   client_ip?: string | null;
   peer_ip?: string | null;
   ip_source?: string | null;
-  routing_details?: string | null;
   id: string;
   timestamp: number;
   path: string;
@@ -57,7 +45,6 @@ export interface RequestRecord {
 export type ProtocolMode = "native" | "translated" | "unknown";
 
 export interface RequestRow extends RequestRecord {
-  routing?: RequestRoutingDetails;
   key_id: string;
   protocol_mode: ProtocolMode;
 }
@@ -155,7 +142,6 @@ export interface ApiKeyPublic {
   id: string;
   name: string;
   key_prefix: string;
-  rule_id: string;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;

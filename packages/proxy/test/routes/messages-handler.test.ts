@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { CreateProviderInput } from "../../src/core/routing-types";
 import * as tavilyModule from "../../src/lib/server-tools/tavily";
 import { state } from "../../src/lib/state";
 import type { AnthropicResponse } from "../../src/protocols/anthropic/types";
@@ -9,7 +8,7 @@ import * as transport from "../../src/upstream/transport";
 import type { LogEvent } from "../../src/util/logger";
 import { logEmitter } from "../../src/util/logger";
 import type { ServerSentEvent } from "../../src/util/sse";
-import { installTestRouting, jsonResponse, routingHarness } from "../helpers/routing";
+import { installTestDb, jsonResponse, proxyHarness } from "../helpers/proxy-harness";
 
 const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
   handleGeneration(c, "anthropic");
@@ -52,13 +51,13 @@ const NATIVE_MODEL = {
   supported_endpoints: ["/v1/messages", "/chat/completions"],
 };
 
-let harness: ReturnType<typeof routingHarness>;
+let harness: ReturnType<typeof proxyHarness>;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 let saved: typeof state;
 
 const makeApp = () => {
   const app = new Hono();
-  installTestRouting(app, harness.db);
+  installTestDb(app, harness.db);
   app.post("/v1/messages", handleCompletion);
   return app;
 };
@@ -68,10 +67,6 @@ const req = (body: Record<string, unknown>) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-const selectUpstream = (
-  overrides: Pick<CreateProviderInput, "name" | "base_url" | "format" | "api_key"> &
-    Partial<CreateProviderInput>,
-) => harness.bind(harness.upstream({ is_enabled: true, ...overrides }).id);
 
 function streamResponse(chunks: string[], error?: Error): Response {
   const enc = new TextEncoder();
@@ -153,7 +148,7 @@ async function captureLogs<T>(
 }
 
 beforeEach(() => {
-  harness = routingHarness();
+  harness = proxyHarness();
   saved = { ...state };
   Object.assign(state, {
     stWebSearchEnabled: false,
@@ -433,170 +428,6 @@ describe("messages handler (translated & streaming)", () => {
       );
       expect(events.some((e) => e.msg.includes("tool_choice rewritten"))).toBe(expectRewrite);
     }
-  });
-});
-
-describe("messages handler (custom providers & router reject)", () => {
-  test("routes to custom OpenAI & Anthropic providers, logs thinking drop, streaming usage, and errors", async () => {
-    for (const [supportsReasoning, expectDrop] of [
-      [false, true],
-      [true, false],
-    ] as const) {
-      selectUpstream({
-        name: `openai-${supportsReasoning}`,
-        base_url: "https://api.example.com/v1",
-        format: "chat_completions",
-        api_key: "sk-test",
-        supports_reasoning: supportsReasoning,
-      });
-      fetchSpy.mockResolvedValueOnce(jsonResponse(openAIRes({ model: "my-model" })));
-      const { result, events } = await captureLogs(() =>
-        makeApp().request(
-          req({
-            model: "my-model",
-            max_tokens: 4096,
-            messages: [{ role: "user", content: "hi" }],
-            thinking: { type: "enabled", budget_tokens: 5000 },
-          }),
-        ),
-      );
-      expect(result.status).toBe(200);
-      expect(events.some((e) => e.msg.includes("does not declare supports_reasoning"))).toBe(
-        expectDrop,
-      );
-    }
-
-    // Custom OpenAI streaming + fetch failure
-    state.optToolCallDebug = true;
-    fetchSpy.mockResolvedValueOnce(
-      streamResponse([
-        chunkLine(
-          {
-            role: "assistant",
-            tool_calls: [
-              {
-                index: 0,
-                id: "call_p",
-                type: "function",
-                function: { name: "calc", arguments: '{"x":1}' },
-              },
-            ],
-          },
-          {
-            model: "gpt-up",
-            finishReason: "tool_calls",
-            usage: {
-              prompt_tokens: 12,
-              completion_tokens: 4,
-              total_tokens: 16,
-              prompt_tokens_details: { cached_tokens: 2 },
-            },
-          },
-        ),
-        "data: [DONE]\n\n",
-      ]),
-    );
-    const oaiStream = await captureLogs(async () => {
-      const r = await makeApp().request(
-        req({
-          model: "gpt-v1",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "1+1" }],
-          tools: [{ name: "calc", input_schema: { type: "object" } }],
-        }),
-      );
-      const t = await r.text();
-      await new Promise((r2) => setTimeout(r2, 20));
-      return t;
-    });
-    expect(oaiStream.result).toContain("event: message_start");
-    expect(oaiStream.events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      resolvedModel: "gpt-up",
-      inputTokens: 10,
-      outputTokens: 4,
-      toolCallCount: 1,
-    });
-
-    fetchSpy.mockRejectedValueOnce(new Error("provider unreachable"));
-    expect(
-      (
-        await makeApp().request(
-          req({ model: "gpt-v1", max_tokens: 4096, messages: [{ role: "user", content: "hi" }] }),
-        )
-      ).status,
-    ).toBe(500);
-
-    // Custom Anthropic passthrough + streaming + mid-stream error
-    selectUpstream({
-      name: "ant",
-      base_url: "https://api.anthropic.com",
-      format: "anthropic_messages",
-      api_key: "sk-ant",
-    });
-    fetchSpy.mockResolvedValueOnce(jsonResponse(anthropicRes("From Anthropic")));
-    expect(
-      (
-        await makeApp().request(
-          req({ model: "claude-3", max_tokens: 4096, messages: [{ role: "user", content: "hi" }] }),
-        )
-      ).status,
-    ).toBe(200);
-
-    fetchSpy.mockResolvedValueOnce(
-      streamResponse([
-        'data: {"type":"message_start","message":{"id":"m1"}}\n\n',
-        'data: {"type":"message_delta","usage":{"input_tokens":7,"output_tokens":3}}\n\n',
-        "data: [DONE]\n\n",
-      ]),
-    );
-    const antStream = await captureLogs(async () => {
-      const r = await makeApp().request(
-        req({
-          model: "claude-3",
-          max_tokens: 4096,
-          stream: true,
-          messages: [{ role: "user", content: "hi" }],
-        }),
-      );
-      return r.text();
-    });
-    expect(antStream.events.find((e) => e.type === "request_end")?.data).toMatchObject({
-      inputTokens: 7,
-      outputTokens: 3,
-    });
-
-    fetchSpy.mockResolvedValueOnce(
-      streamResponse(
-        ['data: {"type":"message_start","message":{"id":"m1"}}\n\n'],
-        new Error("reset"),
-      ),
-    );
-    const antErr = await makeApp().request(
-      req({
-        model: "claude-3",
-        max_tokens: 4096,
-        stream: true,
-        messages: [{ role: "user", content: "hi" }],
-      }),
-    );
-    expect(await antErr.text()).toContain("event: error");
-
-    // Conversion-disabled rule rejects cleanly with 400 + 1 request_end
-    harness.bind(harness.upstream().id, "chosen", { allow_conversion: false });
-    const rejected = await captureLogs(() =>
-      harness.request("/v1/messages", {
-        model: "auto",
-        max_tokens: 32,
-        messages: [{ role: "user", content: "hi" }],
-      }),
-    );
-    expect(rejected.result.status).toBe(400);
-    expect(await rejected.result.json()).toMatchObject({
-      type: "error",
-      error: { type: "protocol_mismatch" },
-    });
-    expect(rejected.events.filter((e) => e.type === "request_end")).toHaveLength(1);
   });
 });
 

@@ -10,8 +10,6 @@ export type StrategyName =
   | "copilot-decisions"
   | "copilot-images"
   | "copilot-chat-via-responses"
-  | "custom-openai"
-  | "custom-anthropic"
   | "protocol-converted"
   | "gemini-chat";
 

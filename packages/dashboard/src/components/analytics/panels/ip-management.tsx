@@ -27,7 +27,7 @@ import {
   type IPLocation,
   type IPPolicy,
 } from "@/lib/ip-management";
-import { errorMessage } from "@/lib/routing-client";
+import { errorMessage } from "@/lib/api-client";
 import { LocalTime } from "@/components/local-time";
 
 export function IPPolicyDialog({

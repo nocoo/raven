@@ -38,7 +38,7 @@ describe("monitor data scope", () => {
     const urls = fetchResult.mock.calls.map(
       ([path]) => new URL(path as string, "https://raven.test"),
     );
-    expect(urls).toHaveLength(8);
+    expect(urls).toHaveLength(7);
     for (const url of urls) {
       expect(url.searchParams.get("from")).toBe("1913600000");
       expect(url.searchParams.get("to")).toBe("2000000000");
@@ -123,7 +123,7 @@ describe("monitor data scope", () => {
     const urls = fetchResult.mock.calls.map(
       ([path]) => new URL(path as string, "https://raven.test"),
     );
-    expect(urls).toHaveLength(12);
+    expect(urls).toHaveLength(11);
     expect(new Set(urls.map((url) => url.searchParams.get("from"))).size).toBe(1);
     expect(urls.every((url) => url.searchParams.get("protocol_mode") === "native")).toBe(true);
   });
@@ -161,7 +161,7 @@ describe("monitor data scope", () => {
     const result = await loadMonitorData({ range: "custom" }, "key_id");
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(result.error);
-    expect(result.data.warnings).toHaveLength(10);
+    expect(result.data.warnings).toHaveLength(9);
     expect(result.data.warnings).toContain("API keys: Unavailable");
     expect(result.data.models).toEqual([]);
     expect(result.data.percentiles).toBeNull();

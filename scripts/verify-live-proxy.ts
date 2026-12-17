@@ -104,11 +104,9 @@ try {
         const catalog = (await response.json()) as { data: { id: string }[] };
         const ids = catalog.data.map((model) => model.id);
         assert.equal(ids.length, new Set(ids).size, "/v1/models contains duplicate model IDs");
-        for (const model of new Set(["auto", ...cases.map((item) => item.resolvedModel)]))
+        for (const model of new Set(cases.map((item) => item.resolvedModel)))
           assert.ok(ids.includes(model), `Served model cache lacks ${model}`);
-        console.log(
-          `预检通过：key=${preflight.key.name}，rule=${preflight.rule.name}；未刷新模型目录。`,
-        );
+        console.log(`预检通过：key=${preflight.key.name}；未刷新模型目录。`);
         if (values.execute) {
           const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
           const guarded = !values["allow-direct"];
@@ -150,7 +148,7 @@ try {
               ...(!cases.some((item) => item.upstreamFormat === "anthropic")
                 ? ["No Anthropic-native model in this selected matrix"]
                 : []),
-              "No custom upstream; no quota exhaustion, schedule switching, server tools, image/audio or load cases",
+              "No custom upstream or routing rules; no server tools, image/audio or load cases",
             ],
             results: [] as readonly LiveResult[],
             native_evidence: [] as ReturnType<typeof liveNativeEvidence>,
@@ -183,7 +181,7 @@ try {
               if (finished && lastPrinted !== finished.case_id) {
                 lastPrinted = finished.case_id;
                 console.log(
-                  `${finished.status === "passed" ? "通过" : "失败"} ${finished.case_id}：${finished.duration_ms}ms，上游尝试 ${finished.telemetry?.attempts.length ?? 0} 次`,
+                  `${finished.status === "passed" ? "通过" : "失败"} ${finished.case_id}：${finished.duration_ms}ms`,
                 );
                 if (finished.errors.length)
                   console.error(finished.errors.join("\n").replaceAll(key, "[REDACTED]"));

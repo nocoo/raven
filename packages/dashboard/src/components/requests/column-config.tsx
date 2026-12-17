@@ -29,7 +29,6 @@ export const ALL_COLUMNS: ColumnDef[] = [
   { key: "path", label: "Path", defaultVisible: false },
   { key: "client_format", label: "Format", defaultVisible: false },
   { key: "strategy", label: "Strategy", defaultVisible: false },
-  { key: "upstream", label: "Upstream", defaultVisible: false },
   { key: "client_name", label: "Client", defaultVisible: false },
   { key: "session_id", label: "Session", defaultVisible: false },
   { key: "status_code", label: "Status Code", defaultVisible: false },

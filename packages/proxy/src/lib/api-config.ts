@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { UpstreamRecord } from "../core/routing-types";
 import type { State } from "./state";
 
 export const VSCODE_VERSION_FALLBACK = "1.117.0";
@@ -105,28 +104,3 @@ export const githubHeaders = (state: State) => ({
   authorization: `token ${state.githubToken}`,
   ...editorMetaHeaders(state),
 });
-
-export type AuthStyle = "bearer" | "x-api-key";
-
-export function buildAuthHeaders(apiKey: string, style: AuthStyle): Record<string, string> {
-  return style === "bearer"
-    ? { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" }
-    : {
-        "x-api-key": apiKey,
-        "Content-Type": "application/json",
-        "anthropic-version": "2023-06-01",
-      };
-}
-
-export function buildProviderAuthHeaders(
-  provider: Pick<UpstreamRecord, "format" | "api_key" | "auth_style">,
-): Record<string, string> {
-  if (provider.auth_style) return buildAuthHeaders(provider.api_key, provider.auth_style);
-  if (provider.format === "anthropic_messages") {
-    return {
-      ...buildAuthHeaders(provider.api_key, "x-api-key"),
-      Authorization: `Bearer ${provider.api_key}`,
-    };
-  }
-  return buildAuthHeaders(provider.api_key, "bearer");
-}

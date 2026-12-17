@@ -3,7 +3,7 @@ import { type SSEMessage, streamSSE } from "hono/streaming";
 import { extractErrorDetails, normalizeRequestError, RequestCancelledError } from "../lib/error";
 import { logEmitter } from "../util/logger";
 import type { RequestContext } from "./context";
-import { logRequestError, requestIdentity, routingLog } from "./request-log";
+import { logRequestError, requestIdentity, upstreamLog } from "./request-log";
 import type { DispatchResult, Strategy } from "./strategy";
 
 export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
@@ -235,7 +235,7 @@ function emitEnd(
       strategy,
       ...(error !== undefined ? { error } : {}),
       ...extras,
-      ...routingLog(ctx),
+      ...upstreamLog(ctx),
     },
   });
 }

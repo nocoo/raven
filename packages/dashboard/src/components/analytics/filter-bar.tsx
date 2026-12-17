@@ -32,7 +32,6 @@ const INVESTIGATION_FIELDS = [
   ["client_ip", "monitor-ip", "Source IP", "Source IP", "Exact IPv4 / IPv6 address", "w-64"],
   ["client", "monitor-client", "Client", "Client name", "Exact client name", "w-44"],
   ["session", "monitor-session", "Session", "Session ID", "Exact session ID", "w-64"],
-  ["upstream", "monitor-upstream", "Upstream", "Upstream name", "Exact upstream name", "w-44"],
 ] as const;
 
 function FilterSelect({
@@ -77,7 +76,6 @@ function FilterSelect({
 export function FilterBar({
   models = [],
   strategies = [],
-  upstreams = [],
   keys = [],
   investigation = false,
   compact = false,
@@ -86,7 +84,6 @@ export function FilterBar({
 }: {
   models?: string[];
   strategies?: string[];
-  upstreams?: string[];
   keys?: { id: string; label: string }[];
   investigation?: boolean;
   compact?: boolean;
@@ -219,15 +216,6 @@ export function FilterBar({
                 ariaLabel="Filter by strategy"
                 placeholder="All strategies"
                 options={strOpts(strategies)}
-              />
-            )}
-            {upstreams.length > 0 && (
-              <FilterSelect
-                value={filters.upstream ?? "__all__"}
-                onChange={(v) => setDim("upstream", v)}
-                ariaLabel="Filter by upstream"
-                placeholder="All upstreams"
-                options={strOpts(upstreams)}
               />
             )}
             <FilterSelect

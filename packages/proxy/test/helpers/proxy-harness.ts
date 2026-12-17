@@ -1,55 +1,48 @@
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Hono } from "hono";
 import { createApp } from "../../src/app";
-import {
-  COPILOT_RULE_ID,
-  COPILOT_UPSTREAM_ID,
-  type CreateProviderInput,
-  type RoutingRuleInput,
-  type UpstreamRecord,
-} from "../../src/core/routing-types";
+import type { CatalogModel } from "../../src/core/api-types";
+import { replaceCopilotCatalog } from "../../src/db/copilot-catalog";
 import { initDatabase } from "../../src/db/requests";
-import { createProvider, getProviderRecord } from "../../src/db/providers";
-import { updateRoutingRule } from "../../src/db/routing-rules";
-import { replaceCatalog } from "../../src/db/catalog";
-import { routingFixture, ruleInput } from "../db/routing-fixture";
+import { initSchema } from "../../src/db/schema";
 
-export function upstreamRecord(overrides: Partial<UpstreamRecord> = {}): UpstreamRecord {
+export const NOW = Date.UTC(2026, 8, 22, 12, 0, 0);
+
+export function dbFixture() {
+  const dir = mkdtempSync(join(tmpdir(), "raven-db-"));
+  const path = join(dir, "raven.db");
+  let db = new Database(path);
+  initSchema(db);
   return {
-    id: "fixture-upstream",
-    name: "Fixture upstream",
-    kind: "custom",
-    format: "chat_completions",
-    base_url: "https://upstream.invalid/v1",
-    api_key: "fixture-secret",
-    is_enabled: true,
-    supports_reasoning: false,
-    auth_style: null,
-    use_socks5: null,
-    manual_models: [],
-    models: [],
-    last_refreshed_at: null,
-    last_refresh_error: null,
-    quota: null,
-    created_at: 1,
-    updated_at: 1,
-    ...overrides,
+    get db() {
+      return db;
+    },
+    path,
+    reopen() {
+      db.close();
+      db = new Database(path);
+      initSchema(db);
+      return db;
+    },
+    close() {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
   };
 }
 
-export function installTestRouting(
-  app: Hono,
-  db: ReturnType<typeof routingFixture>["db"],
-  ruleId = COPILOT_RULE_ID,
-) {
+export function installTestDb(app: Hono, db: Database) {
   app.use("*", async (c, next) => {
-    c.set("routingDb", db);
-    c.set("ruleId", ruleId);
+    c.set("db", db);
     await next();
   });
 }
 
-export function routingHarness() {
-  const fixture = routingFixture();
+export function proxyHarness() {
+  const fixture = dbFixture();
   const db = fixture.db;
   initDatabase(db);
   const app = createApp({
@@ -73,34 +66,17 @@ export function routingHarness() {
       { remoteAddress: "127.0.0.1" },
     );
   return {
-    ...fixture,
-    db,
+    get db() {
+      return fixture.db;
+    },
+    path: fixture.path,
+    reopen: fixture.reopen,
+    close: fixture.close,
     app,
     request,
-    bind(upstreamId: string, model = "chosen-model", overrides: Partial<RoutingRuleInput> = {}) {
-      return updateRoutingRule(
-        db,
-        COPILOT_RULE_ID,
-        ruleInput({
-          allow_conversion: true,
-          default_chain: [{ upstream_id: upstreamId, model }],
-          ...overrides,
-        }),
-      )!;
-    },
-    upstream(input: Partial<CreateProviderInput> = {}) {
-      const provider = createProvider(db, {
-        name: "Fixture upstream",
-        format: "chat_completions",
-        base_url: "https://upstream.invalid/v1",
-        api_key: "fixture-secret",
-        ...input,
-      });
-      return getProviderRecord(db, provider.id)!;
-    },
-    copilot(models: { id: string; supported_endpoints?: string[]; [key: string]: unknown }[]) {
-      replaceCatalog(db, COPILOT_UPSTREAM_ID, models);
-      return getProviderRecord(db, COPILOT_UPSTREAM_ID)!;
+    copilot(models: CatalogModel[], now = NOW) {
+      replaceCopilotCatalog(fixture.db, models, now);
+      return models;
     },
   };
 }

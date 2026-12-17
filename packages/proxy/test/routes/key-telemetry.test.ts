@@ -1,17 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import {
-  createApiKey,
-  deleteApiKey,
-  revokeApiKey,
-  updateApiKeyRule,
-  type ApiKeyCreated,
-} from "../../src/db/keys";
-import { createProvider } from "../../src/db/providers";
-import { createRoutingRule } from "../../src/db/routing-rules";
-import { replaceCatalog } from "../../src/db/catalog";
-import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../src/core/routing-types";
+import { createApiKey, deleteApiKey, revokeApiKey, type ApiKeyCreated } from "../../src/db/keys";
+import { replaceCopilotCatalog } from "../../src/db/copilot-catalog";
 import {
   initDatabase,
   KEY_ID_EXPR,
@@ -24,7 +15,7 @@ import { state } from "../../src/lib/state";
 import { apiKeyAuth } from "../../src/middleware";
 import { handleGeneration } from "../../src/routes/generation";
 import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
-import { NOW, providerInput, routingFixture, ruleInput } from "../db/routing-fixture";
+import { dbFixture, NOW } from "../helpers/proxy-harness";
 
 function model(id: string, endpoints: string[]) {
   return {
@@ -84,12 +75,11 @@ const responsesResponse = {
 };
 
 let db: Database;
-let fixture: ReturnType<typeof routingFixture>;
+let fixture: ReturnType<typeof dbFixture>;
 let stopSink: () => void;
 let app: Hono;
 let key: ApiKeyCreated;
 let saved: typeof state;
-let bindings: Record<"copilot" | "openai" | "anthropic", { rule_id: string; upstream_id: string }>;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -124,34 +114,11 @@ beforeEach(() => {
       });
     throw new Error(`Unexpected fixture request: ${url}`);
   });
-  fixture = routingFixture();
+  fixture = dbFixture();
   db = fixture.db;
   initDatabase(db);
-  replaceCatalog(db, COPILOT_UPSTREAM_ID, models);
-  bindings = {
-    copilot: { rule_id: COPILOT_RULE_ID, upstream_id: COPILOT_UPSTREAM_ID },
-    openai: { rule_id: "", upstream_id: "" },
-    anthropic: { rule_id: "", upstream_id: "" },
-  };
-  for (const [name, format] of [
-    ["openai", "chat_completions"],
-    ["anthropic", "anthropic_messages"],
-  ] as const) {
-    const upstream = createProvider(
-      db,
-      providerInput({ name, format, base_url: `https://${name}.invalid`, api_key: "fixture-only" }),
-    );
-    const rule = createRoutingRule(
-      db,
-      ruleInput({
-        name: `${name} rule`,
-        allow_conversion: name === "openai",
-        default_chain: [{ upstream_id: upstream.id, model: `custom-${name}` }],
-      }),
-    );
-    bindings[name] = { rule_id: rule.id, upstream_id: upstream.id };
-  }
-  key = createApiKey(db, "Editor", COPILOT_RULE_ID);
+  replaceCopilotCatalog(db, models);
+  key = createApiKey(db, "Editor");
   stopSink = startRequestSink(db);
   app = new Hono();
   app.use("*", apiKeyAuth({ db, envApiKey: "fixture-env" }));
@@ -192,43 +159,26 @@ async function send(
 
 describe("authenticated requests retain key identity through the real handlers and database sink", () => {
   test.each([
-    ["/v1/messages", "claude-monitor", "copilot", "copilot-native", "native"],
-    ["/v1/messages", "gpt-direct", "copilot", "copilot-translated", "translated"],
-    ["/v1/chat/completions", "gpt-direct", "copilot", "copilot-openai-direct", "native"],
-    ["/v1/responses", "gpt-responses", "copilot", "copilot-responses", "native"],
-    [
-      "/v1/chat/completions",
-      "gpt-responses",
-      "copilot",
-      "copilot-chat-via-responses",
-      "translated",
-    ],
-    ["/v1/chat/completions", "custom-openai", "openai", "custom-openai", "native"],
-    ["/v1/messages", "custom-openai", "openai", "custom-openai", "translated"],
-    ["/v1/messages", "custom-anthropic", "anthropic", "custom-anthropic", "native"],
-  ] as const)(
-    "%s %s bound to %s is persisted as %s / %s",
-    async (path, modelName, target, strategy, mode) => {
-      updateApiKeyRule(db, key.id, bindings[target].rule_id);
-      expect(await send(path, modelName)).toBe(200);
-      const rows = queryRequests(db, {}).data;
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({
-        api_key_id: key.id,
-        key_id: key.id,
-        account_name: "Editor",
-        strategy,
-        protocol_mode: mode,
-        routing: {
-          ...bindings[target],
-          requested_model: modelName,
-          resolved_model: modelName,
-          admitted_at: NOW,
-        },
-      });
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-    },
-  );
+    ["/v1/messages", "claude-monitor", "copilot-native", "native"],
+    ["/v1/messages", "gpt-direct", "copilot-translated", "translated"],
+    ["/v1/chat/completions", "gpt-direct", "copilot-openai-direct", "native"],
+    ["/v1/responses", "gpt-responses", "copilot-responses", "native"],
+    ["/v1/chat/completions", "gpt-responses", "copilot-chat-via-responses", "translated"],
+  ] as const)("%s %s is persisted as %s / %s", async (path, modelName, strategy, mode) => {
+    expect(await send(path, modelName)).toBe(200);
+    const rows = queryRequests(db, {}).data;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      api_key_id: key.id,
+      key_id: key.id,
+      account_name: "Editor",
+      strategy,
+      protocol_mode: mode,
+      model: modelName,
+      resolved_model: modelName,
+    });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
 
   test.each([
     ["claude-monitor", "native"],
@@ -247,11 +197,7 @@ describe("authenticated requests retain key identity through the real handlers a
       server_tools_used: 1,
       strategy: mode === "native" ? "copilot-native" : "copilot-translated",
       upstream_format: mode === "native" ? "anthropic" : "openai",
-      routing: {
-        rule_id: COPILOT_RULE_ID,
-        upstream_id: COPILOT_UPSTREAM_ID,
-        requested_model: modelName,
-      },
+      model: modelName,
     });
   });
 
@@ -274,30 +220,14 @@ describe("authenticated requests retain key identity through the real handlers a
     },
   );
 
-  test("router rejection records the caller but does not invent a native route", async () => {
-    updateApiKeyRule(db, key.id, bindings.anthropic.rule_id);
-    expect(await send("/v1/chat/completions", "custom-anthropic")).toBe(400);
-    expect(queryRequests(db, {}).data[0]).toMatchObject({
-      key_id: key.id,
-      protocol_mode: "unknown",
-      status: "error",
-      routing: {
-        ...bindings.anthropic,
-        requested_model: "custom-anthropic",
-        resolved_model: "custom-anthropic",
-      },
-    });
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-  });
-
   test("same-name keys remain distinct after revocation, deletion and name reuse", async () => {
-    const second = createApiKey(db, "Editor", COPILOT_RULE_ID);
+    const second = createApiKey(db, "Editor");
     expect(await send("/v1/chat/completions", "gpt-direct")).toBe(200);
     expect(await send("/v1/chat/completions", "gpt-direct", { token: second.key })).toBe(200);
     revokeApiKey(db, key.id);
     expect(await send("/v1/chat/completions", "gpt-direct")).toBe(401);
     deleteApiKey(db, key.id);
-    const replacement = createApiKey(db, "Editor", COPILOT_RULE_ID);
+    const replacement = createApiKey(db, "Editor");
     expect(await send("/v1/chat/completions", "gpt-direct", { token: replacement.key })).toBe(200);
     expect(
       queryBreakdown(db, { by: "key_id" })
@@ -312,49 +242,8 @@ describe("authenticated requests retain key identity through the real handlers a
     expect(queryRequests(db, {}).data[0]).toMatchObject({
       key_id: "env:default",
       account_name: "env:default",
-      routing: { rule_id: COPILOT_RULE_ID, upstream_id: COPILOT_UPSTREAM_ID },
+      upstream: "copilot",
     });
-  });
-
-  test("auto and an explicit Copilot catalog ID both retain the key's custom target in telemetry", async () => {
-    updateApiKeyRule(db, key.id, bindings.openai.rule_id);
-    expect(await send("/v1/chat/completions", "auto")).toBe(200);
-    expect(await send("/v1/chat/completions", "gpt-direct")).toBe(200);
-    const rows = queryRequests(db, {}).data;
-    expect(rows).toHaveLength(2);
-    expect(rows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          key_id: key.id,
-          model: "auto",
-          resolved_model: "gpt-direct",
-          routing: expect.objectContaining({
-            ...bindings.openai,
-            requested_model: "auto",
-            resolved_model: "custom-openai",
-          }),
-        }),
-        expect.objectContaining({
-          key_id: key.id,
-          model: "gpt-direct",
-          resolved_model: "gpt-direct",
-          routing: expect.objectContaining({
-            ...bindings.openai,
-            requested_model: "gpt-direct",
-            resolved_model: "gpt-direct",
-          }),
-        }),
-      ]),
-    );
-    expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url))).toEqual([
-      "https://openai.invalid/v1/chat/completions",
-      "https://openai.invalid/v1/chat/completions",
-    ]);
-    expect(
-      vi
-        .mocked(globalThis.fetch)
-        .mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model),
-    ).toEqual(["custom-openai", "gpt-direct"]);
   });
 
   test("key and time drilldowns use an index instead of scanning the request table", () => {

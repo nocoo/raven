@@ -1,10 +1,38 @@
 import type { Database } from "bun:sqlite";
-import { RoutingError, type CatalogModel } from "../core/routing-types.ts";
-import { getProviderRecord, listProviderRecords } from "./providers.ts";
+import type { CatalogModel } from "../core/api-types";
+import { ApiError } from "../lib/error";
+import { deleteSetting, getSetting, setSetting } from "./settings";
 
-export function replaceCatalog<T extends { id: string }>(
+const CATALOG_KEY = "copilot_catalog";
+const REFRESHED_AT_KEY = "copilot_catalog_refreshed_at";
+const ERROR_KEY = "copilot_catalog_error";
+
+export interface CopilotCatalogSnapshot {
+  models: CatalogModel[];
+  last_refreshed_at: number | null;
+  last_refresh_error: string | null;
+}
+
+export function getCopilotCatalog(db: Database): CopilotCatalogSnapshot {
+  const rawModels = getSetting(db, CATALOG_KEY);
+  const rawRefreshed = getSetting(db, REFRESHED_AT_KEY);
+  const last_refresh_error = getSetting(db, ERROR_KEY);
+  let models: CatalogModel[] = [];
+  if (rawModels) {
+    try {
+      const parsed: unknown = JSON.parse(rawModels);
+      if (Array.isArray(parsed)) models = parsed as CatalogModel[];
+    } catch {
+      models = [];
+    }
+  }
+  const parsedTime = rawRefreshed ? Number.parseInt(rawRefreshed, 10) : Number.NaN;
+  const last_refreshed_at = Number.isSafeInteger(parsedTime) ? parsedTime : null;
+  return { models, last_refreshed_at, last_refresh_error };
+}
+
+export function replaceCopilotCatalog<T extends { id: string }>(
   db: Database,
-  upstreamId: string,
   models: readonly T[],
   now = Date.now(),
 ): void {
@@ -12,37 +40,23 @@ export function replaceCatalog<T extends { id: string }>(
     !Array.isArray(models) ||
     models.some((model) => !model || typeof model.id !== "string" || !model.id.trim())
   ) {
-    throw new RoutingError("Catalog must contain models with nonempty raw IDs");
+    throw new ApiError("Catalog must contain models with nonempty raw IDs");
   }
   const unique = [...new Map(models.map((model) => [model.id, model])).values()];
-  const result = db
-    .query(
-      "UPDATE providers SET models = ?, last_refreshed_at = ?, last_refresh_error = NULL WHERE id = ?",
-    )
-    .run(JSON.stringify(unique), now, upstreamId);
-  if (result.changes === 0) throw new RoutingError("Upstream not found", "not_found", 404);
+  db.transaction(() => {
+    setSetting(db, CATALOG_KEY, JSON.stringify(unique));
+    setSetting(db, REFRESHED_AT_KEY, String(now));
+    deleteSetting(db, ERROR_KEY);
+  }).immediate();
 }
 
-export function recordCatalogError(db: Database, upstreamId: string, error: unknown): void {
+export function recordCopilotCatalogError(db: Database, error: unknown): void {
   const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const status = /\b(?:HTTP|status)\s*[:=]?\s*([45]\d{2})\b/i.exec(text)?.[1];
   const message = status
     ? `Model catalog refresh failed (HTTP ${status})`
     : "Model catalog refresh failed";
-  if (
-    db.query("UPDATE providers SET last_refresh_error = ? WHERE id = ?").run(message, upstreamId)
-      .changes === 0
-  ) {
-    throw new RoutingError("Upstream not found", "not_found", 404);
-  }
-}
-
-export function getCatalog(db: Database, upstreamId: string): CatalogModel[] {
-  const upstream = getProviderRecord(db, upstreamId);
-  if (!upstream) throw new RoutingError("Upstream not found", "not_found", 404);
-  const models = new Map(upstream.models.map((model) => [model.id, model]));
-  for (const id of upstream.manual_models) if (!models.has(id)) models.set(id, { id });
-  return [...models.values()];
+  setSetting(db, ERROR_KEY, message);
 }
 
 function copilotMetadata(model: CatalogModel): Record<string, unknown> {
@@ -76,21 +90,12 @@ function copilotMetadata(model: CatalogModel): Record<string, unknown> {
   return metadata;
 }
 
-export function projectCatalog(db: Database): CatalogModel[] {
-  const models = new Map<string, CatalogModel>([
-    ["auto", { id: "auto", object: "model", owned_by: "raven" }],
-  ]);
-  for (const upstream of listProviderRecords(db)) {
-    for (const model of upstream.models)
-      if (!models.has(model.id))
-        models.set(model.id, {
-          ...model,
-          ...(upstream.kind === "copilot" ? copilotMetadata(model) : {}),
-          object: model.object ?? "model",
-          owned_by: model.owned_by ?? model.vendor ?? upstream.name,
-        });
-    for (const id of upstream.manual_models)
-      if (!models.has(id)) models.set(id, { id, object: "model", owned_by: upstream.name });
-  }
-  return [...models.values()];
+export function projectCopilotModels(db: Database): CatalogModel[] {
+  const { models } = getCopilotCatalog(db);
+  return models.map((model) => ({
+    ...model,
+    ...copilotMetadata(model),
+    object: model.object ?? "model",
+    owned_by: model.owned_by ?? model.vendor ?? "GitHub Copilot",
+  }));
 }

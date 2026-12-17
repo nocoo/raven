@@ -45,7 +45,6 @@ export function startRequestSink(db: Database): () => void {
       cache_read_tokens: numOrNull("cacheReadTokens"),
       cache_write_tokens: numOrNull("cacheWriteTokens"),
       server_tools_used: d.serverToolsUsed ? 1 : 0,
-      routing_details: d.routing ? JSON.stringify(d.routing) : null,
     };
     try {
       insertRequest(db, record);

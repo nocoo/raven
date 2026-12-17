@@ -18,8 +18,7 @@ import { CopyButton } from "@/components/copy-button";
 import { SectionIcon } from "@/components/section-icon";
 import { StatCard } from "@/components/stats/stat-card";
 import { formatCompact } from "@/lib/chart-config";
-import { routingRequest } from "@/lib/routing-client";
-import { COPILOT_UPSTREAM_ID } from "@/lib/routing-model";
+import { apiRequest } from "@/lib/api-client";
 import type { CopilotModel } from "@/lib/types";
 
 const modelType = (m: CopilotModel) => m.capabilities?.type ?? "Unknown";
@@ -60,10 +59,7 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
     setIsRefreshing(true);
     setRefreshError(null);
     try {
-      await routingRequest(
-        `/api/upstreams/${encodeURIComponent(COPILOT_UPSTREAM_ID)}/models/refresh`,
-        { method: "POST" },
-      );
+      await apiRequest("/api/copilot/models/refresh", { method: "POST" });
       startTransition(() => router.refresh());
     } catch (err) {
       setRefreshError(err instanceof Error ? err.message : "Refresh failed");

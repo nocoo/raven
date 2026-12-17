@@ -33,12 +33,7 @@ export function AnalyticsCharts({ data }: { data: MonitorData }) {
           action={<MonitorLink href={monitorHref("/keys", data.filters)}>API Keys</MonitorLink>}
         />
         <TokenChart data={data} />
-        <InvestigationPanel
-          summary={data.summary}
-          filters={data.filters}
-          clients={data.clients}
-          upstreams={data.upstreams}
-        />
+        <InvestigationPanel summary={data.summary} filters={data.filters} clients={data.clients} />
       </div>
     </>
   );

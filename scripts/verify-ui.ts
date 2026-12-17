@@ -3,137 +3,105 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkManagementAccess } from "../packages/proxy/src/middleware";
-import { createApp } from "../packages/proxy/src/app";
-import { initDatabase } from "../packages/proxy/src/db/requests";
-import { initRouting } from "../packages/proxy/src/db/routing-migration";
-import { replaceCatalog } from "../packages/proxy/src/db/catalog";
-import { startRequestSink } from "../packages/proxy/src/db/request-sink";
-import { COPILOT_UPSTREAM_ID } from "../packages/proxy/src/core/routing-types";
-import { restoreCopilotCatalog } from "../packages/proxy/src/composition/catalog";
-import { state } from "../packages/proxy/src/lib/state";
-import { wsHandler, type WsData } from "../packages/proxy/src/ws/logs";
-import { LEVEL_ORDER, type LogLevel } from "../packages/proxy/src/util/logger";
-import { chatResponse, responsesResponse } from "../packages/proxy/test/helpers/routing";
 import {
-  runRoutingBrowser,
   type CatalogFixtureResponse,
-} from "../packages/dashboard/e2e/routing-isolated";
+  runDashboardBrowser,
+} from "../packages/dashboard/e2e/dashboard-isolated";
+import { createApp } from "../packages/proxy/src/app";
+import { restoreCopilotCatalog } from "../packages/proxy/src/composition/catalog";
+import { replaceCopilotCatalog } from "../packages/proxy/src/db/copilot-catalog";
+import { startRequestSink } from "../packages/proxy/src/db/request-sink";
+import { initDatabase } from "../packages/proxy/src/db/requests";
+import { initSchema } from "../packages/proxy/src/db/schema";
+import { state } from "../packages/proxy/src/lib/state";
+import { checkManagementAccess } from "../packages/proxy/src/middleware";
+import { LEVEL_ORDER, type LogLevel } from "../packages/proxy/src/util/logger";
+import { wsHandler, type WsData } from "../packages/proxy/src/ws/logs";
+import { chatResponse, responsesResponse } from "../packages/proxy/test/helpers/proxy-harness";
 
 const root = resolve(import.meta.dir, "..");
-const artifacts = mkdtempSync(join(tmpdir(), "raven-routing-ui-"));
+const artifacts = mkdtempSync(join(tmpdir(), "raven-ui-"));
 chmodSync(artifacts, 0o700);
 const stateDir = join(artifacts, "state");
 mkdirSync(stateDir, { mode: 0o700 });
 const dbPath = join(stateDir, "raven.db");
 assert.equal(resolve(dbPath).startsWith(`${stateDir}/`), true);
+
 const db = new Database(dbPath);
 initDatabase(db);
-initRouting(db);
+initSchema(db);
 chmodSync(dbPath, 0o600);
 Object.assign(state, {
   githubToken: "fixture-github",
-  copilotToken: "fixture-copilot",
+  copilotToken: "fixture-copilot-token",
   socks5Enabled: false,
+  ipWhitelistEnabled: false,
+  rateLimitSeconds: null,
 });
-replaceCatalog(db, COPILOT_UPSTREAM_ID, [
-  { id: "gpt-5.6-sol", supported_endpoints: ["/responses"] },
+
+replaceCopilotCatalog(db, [
+  { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", vendor: "openai", supported_endpoints: ["/responses"] },
 ]);
 restoreCopilotCatalog(db);
+
 const stopSink = startRequestSink(db);
 const hits: { path: string; model?: string; stream?: boolean }[] = [];
 const blocked: string[] = [];
 const fixtureErrors: string[] = [];
 let catalogResponse: CatalogFixtureResponse | null = null;
+
 const receiver = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (!["/v1/models", "/v1/chat/completions", "/v1/responses"].includes(path))
+    if (!["/models", "/chat/completions", "/responses"].includes(path)) {
       return new Response("Fixture route not found", { status: 404 });
-    assert.equal(request.headers.get("authorization"), "Bearer fixture-provider");
-    if (path === "/v1/models" && request.method === "GET") {
+    }
+    assert.equal(request.headers.get("authorization"), "Bearer fixture-copilot-token");
+
+    if (path === "/models" && request.method === "GET") {
       hits.push({ path });
       const response = catalogResponse;
       catalogResponse = null;
-      if (response === "wrong-shape")
-        return Response.json(
-          { models: {}, api_key: "fixture-provider" },
-          { headers: { "x-request-id": "fixture-catalog-shape" } },
-        );
-      if (response === "non-json")
-        return new Response(
-          "<html><body>Fixture gateway unavailable; api_key=fixture-provider</body></html>",
-          {
-            status: 502,
-            headers: { "content-type": "text/html", "x-request-id": "fixture-catalog-gateway" },
-          },
-        );
-      if (response === "slug-catalog")
-        return Response.json({
-          models: [{ slug: "fixture-fast", context_window: 1048576 }, { slug: "fixture-smart" }],
+      if (response === "error") {
+        return new Response("Fixture gateway unavailable", {
+          status: 502,
+          headers: { "content-type": "text/plain" },
         });
-      return Response.json({ data: [{ id: "fixture-fast" }, { id: "fixture-smart" }] });
-    }
-    if (path === "/v1/chat/completions" && request.method === "POST") {
-      const body = (await request.json()) as {
-        model: string;
-        stream?: boolean;
-        max_completion_tokens?: number;
-        messages?: { content: string }[];
-      };
-      hits.push({ path, model: body.model, stream: body.stream ?? false });
-      if (body.messages?.[0]?.content === "ping. Reply with exactly pong.") {
-        assert.equal(body.stream, false);
-        assert.equal(body.max_completion_tokens, 32);
       }
-      if (body.model === "fixture-fail")
-        return Response.json(
+      return Response.json({
+        data: [
           {
-            error: { message: "Fixture quota refusal", api_key: "fixture-provider" },
-            usage: { prompt_tokens: 2, completion_tokens: 0 },
+            id: "gpt-5.6-sol",
+            name: "GPT-5.6 Sol",
+            vendor: "openai",
+            model_picker_enabled: true,
+            supported_endpoints: ["/responses"],
           },
-          { status: 429, headers: { "x-request-id": "fixture-generation-refusal" } },
-        );
-      return Response.json(
-        chatResponse(
-          body.model,
-          body.model === "fixture-unexpected" ? "Fixture reply: hello from the provider." : "pong",
-        ),
-        { headers: { "x-request-id": "fixture-generation-chat" } },
-      );
+          {
+            id: "claude-sonnet-4",
+            name: "Claude Sonnet 4",
+            vendor: "anthropic",
+            model_picker_enabled: true,
+            supported_endpoints: ["/chat/completions"],
+          },
+        ],
+      });
     }
-    if (path === "/v1/responses" && request.method === "POST") {
-      const body = (await request.json()) as {
-        model: string;
-        stream?: boolean;
-        input: string;
-        max_output_tokens: number;
-      };
+
+    if (path === "/chat/completions" && request.method === "POST") {
+      const body = (await request.json()) as { model: string; stream?: boolean };
       hits.push({ path, model: body.model, stream: body.stream ?? false });
-      assert.equal(body.model, "fixture-reasoning-only");
-      assert.equal(body.input, "ping. Reply with exactly pong.");
-      assert.equal(body.stream, false);
-      assert.equal(body.max_output_tokens, 32);
-      return Response.json(
-        {
-          ...responsesResponse(body.model),
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [
-            {
-              id: "reasoning-fixture",
-              type: "reasoning",
-              summary: [
-                { type: "summary_text", text: "Fixture reasoning without a visible answer." },
-              ],
-            },
-          ],
-        },
-        { headers: { "x-request-id": "fixture-generation-reasoning" } },
-      );
+      return Response.json(chatResponse(body.model, "pong"));
     }
+
+    if (path === "/responses" && request.method === "POST") {
+      const body = (await request.json()) as { model: string; stream?: boolean };
+      hits.push({ path, model: body.model, stream: body.stream ?? false });
+      return Response.json(responsesResponse(body.model));
+    }
+
     return new Response("Fixture route not found", { status: 404 });
   },
   error(error) {
@@ -141,8 +109,11 @@ const receiver = Bun.serve({
     return new Response("Fixture assertion failed", { status: 500 });
   },
 });
+
 const receiverUrl = receiver.url.origin;
+state.copilotApiBaseUrl = receiverUrl;
 process.env.RAVEN_IP_LOOKUP_API_KEY = "fixture-echo";
+
 const app = createApp({
   db,
   apiKey: "fixture-client",
@@ -166,14 +137,16 @@ const proxy = Bun.serve<WsData>({
         server.upgrade(request, {
           data: { minLevel, filterRequestId: url.searchParams.get("requestId") },
         })
-      )
+      ) {
         return;
+      }
       return new Response("WebSocket upgrade failed", { status: 400 });
     }
     return app.fetch(request, { remoteAddress: server.requestIP(request)?.address ?? null });
   },
   websocket: wsHandler,
 });
+
 const nativeFetch = globalThis.fetch;
 const allowed = new Set([receiverUrl, proxy.url.origin]);
 globalThis.fetch = Object.assign(
@@ -255,6 +228,7 @@ const next = Bun.spawn(
     stderr: nextLog,
   },
 );
+
 const cleanup = () => {
   next.kill();
   proxy.stop(true);
@@ -265,7 +239,8 @@ const cleanup = () => {
   assert.equal(stateDir, join(artifacts, "state"));
   rmSync(stateDir, { recursive: true, force: true });
 };
-let result: Awaited<ReturnType<typeof runRoutingBrowser>>;
+
+let result: Awaited<ReturnType<typeof runDashboardBrowser>>;
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -280,6 +255,7 @@ try {
     await Bun.sleep(200);
   }
   assert.equal(ready, true, "Isolated Next server did not start");
+
   const version = (await Bun.file(join(root, "package.json")).json()).version;
   for (const [origin, component] of [
     [dashboardUrl, "dashboard"],
@@ -298,13 +274,13 @@ try {
     assert.equal(health.version, version);
     assert.equal(health.component, component);
   }
-  result = await runRoutingBrowser({
+
+  result = await runDashboardBrowser({
     dashboardUrl,
-    receiverUrl,
     proxyUrl: proxy.url.origin,
     artifacts,
     inspect: () => ({
-      catalogCalls: hits.filter((hit) => hit.path === "/v1/models").length,
+      catalogCalls: hits.filter((hit) => hit.path === "/models").length,
       generationCalls: hits.filter((hit) => hit.model).length,
     }),
     nextCatalogResponse: (kind) => {
@@ -312,16 +288,18 @@ try {
       catalogResponse = kind;
     },
   });
+
   assert.equal(catalogResponse, null, "Every configured fixture response must be consumed");
   assert.deepEqual(blocked, []);
   assert.deepEqual(fixtureErrors, []);
 } catch (error) {
-  console.error(`隔离 Routing 浏览器验收失败；证据 ${artifacts}`);
+  console.error(`隔离 UI 浏览器验收失败；证据 ${artifacts}`);
   throw error;
 } finally {
   cleanup();
   await next.exited;
 }
+
 assert.equal(existsSync(stateDir), false);
 await Bun.write(
   join(artifacts, "report.json"),
@@ -331,4 +309,4 @@ await Bun.write(
     2,
   ),
 );
-console.info(`隔离 Routing 浏览器验收通过：${result.checks.length} 项；证据 ${artifacts}`);
+console.info(`隔离 UI 浏览器验收通过：${result.checks.length} 项；证据 ${artifacts}`);

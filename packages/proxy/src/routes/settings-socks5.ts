@@ -31,9 +31,6 @@ const putSchema = z.object({
   copilotPolicy: z
     .enum(["default", "on", "off"], { message: 'copilotPolicy must be "default", "on", or "off"' })
     .optional(),
-  providerPolicies: z
-    .array(z.object({ id: z.string(), use_socks5: z.number().nullable() }))
-    .optional(),
 });
 
 const testSchema = z.object({
@@ -47,12 +44,7 @@ const testSchema = z.object({
 const validationError = (c: Context, message: string) =>
   c.json({ error: { type: "validation_error", message } }, 400);
 
-function buildResponse(db: Database) {
-  const providerPolicies = db
-    .query(
-      "SELECT id, name, use_socks5 FROM providers WHERE kind = 'custom' ORDER BY created_at ASC, id",
-    )
-    .all() as { id: string; name: string; use_socks5: number | null }[];
+function buildResponse() {
   const bridgePort = getBridgePort();
   return {
     enabled: state.socks5Enabled,
@@ -63,13 +55,12 @@ function buildResponse(db: Database) {
     copilotPolicy: state.socks5CopilotPolicy,
     bridgeStatus: bridgePort !== null ? ("running" as const) : ("stopped" as const),
     bridgePort,
-    providerPolicies,
   };
 }
 
 export function createSocks5SettingsRoute(db: Database): Hono {
   const route = new Hono();
-  route.get("/settings/socks5", (c) => c.json(buildResponse(db)));
+  route.get("/settings/socks5", (c) => c.json(buildResponse()));
 
   route.put("/settings/socks5", async (c) => {
     const parsed = putSchema.safeParse(await c.req.json());
@@ -124,18 +115,9 @@ export function createSocks5SettingsRoute(db: Database): Hono {
     else if (body.password !== undefined) setSetting(db, "socks5_password", body.password);
     setSetting(db, "socks5_copilot", newCopilotPolicy);
 
-    for (const pp of body.providerPolicies ?? []) {
-      if (!pp.id) continue;
-      db.query("UPDATE providers SET use_socks5 = ?, updated_at = ? WHERE id = ?").run(
-        pp.use_socks5 === null ? null : pp.use_socks5 === 1 ? 1 : 0,
-        Date.now(),
-        pp.id,
-      );
-    }
-
     cacheSocks5Settings(db);
     state.socks5BridgePort = getBridgePort();
-    return c.json(buildResponse(db));
+    return c.json(buildResponse());
   });
 
   route.post("/settings/socks5/test", async (c) => {

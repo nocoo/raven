@@ -24,11 +24,9 @@ import {
   Cable,
   CircleUser,
   Cpu,
-  Globe,
   KeyRound,
   LayoutDashboard,
   List,
-  Route,
   Settings,
   Shield,
   Wrench,
@@ -74,13 +72,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/copilot/models", label: "Models", icon: Cpu },
       { href: "/copilot/account", label: "Account", icon: CircleUser },
-    ],
-  },
-  {
-    label: "Routing",
-    items: [
-      { href: "/routing/upstreams", label: "Upstreams", icon: Globe },
-      { href: "/routing/rules", label: "Routing Rules", icon: Route },
     ],
   },
   {

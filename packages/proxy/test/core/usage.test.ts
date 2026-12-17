@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  createUsageCollector,
-  type NormalizedUsage,
-  normalizeUsage,
-  type UsageProtocol,
-} from "../../src/core/usage";
+import { type NormalizedUsage, normalizeUsage } from "../../src/core/usage";
 
 const total = (u: NormalizedUsage) =>
   (u.input_tokens ?? 0) +
@@ -12,7 +7,7 @@ const total = (u: NormalizedUsage) =>
   (u.cache_write_tokens ?? 0) +
   (u.output_tokens ?? 0);
 
-describe("quota usage normalization", () => {
+describe("usage normalization", () => {
   test.each([
     [
       "openai",
@@ -122,6 +117,16 @@ describe("quota usage normalization", () => {
       output_tokens: 0,
       complete: true,
     });
+    expect(normalizeUsage("systemone", { input_tokens: 4, output_tokens: 2 })).toMatchObject({
+      input_tokens: 4,
+      output_tokens: 2,
+      complete: true,
+    });
+    expect(normalizeUsage("decisions", { prompt_tokens: 4, completion_tokens: 2 })).toMatchObject({
+      input_tokens: 4,
+      output_tokens: 2,
+      complete: true,
+    });
 
     for (const [p, raw] of [
       ["openai", { prompt_tokens_details: { cached_tokens: 800 }, completion_tokens: 100 }],
@@ -137,81 +142,5 @@ describe("quota usage normalization", () => {
       });
       expect(total(u)).toBe(900);
     }
-  });
-});
-
-describe("per-attempt usage collector", () => {
-  test("collects OpenAI byte-by-byte CRLF, Anthropic start+delta, Responses terminals, and JSON bodies", () => {
-    const oai = createUsageCollector("openai", true);
-    for (const ch of ': hb\r\ndata: {"usage":{"prompt_tokens":20,"completion_tokens":2}}\r\n\r\ndata:{"usage":{"prompt_tokens":20,"completion_tokens":9}}\ndata: \n\ndata: [DONE]') {
-      oai.push(ch);
-    }
-    expect(total(oai.finish(true))).toBe(29);
-
-    const ant = createUsageCollector("anthropic", true);
-    ant.push(
-      'data: {"message":{"usage":{"input_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}\r\r',
-    );
-    ant.push('data: {"usage":{"output_tokens":6}}\n\ndata: {"type":"message_stop"}\n\n');
-    expect(ant.finish(true)).toMatchObject({ input_tokens: 10, output_tokens: 6, complete: true });
-
-    for (const type of ["response.completed", "response.incomplete", "response.failed"]) {
-      const c1 = createUsageCollector("responses", true);
-      c1.push(
-        `event: ${type}\ndata: ${JSON.stringify({ type, response: { usage: { input_tokens: 15, output_tokens: 3 } } })}\n\n`,
-      );
-      expect(c1.finish(true)).toMatchObject({ input_tokens: 15, output_tokens: 3, complete: true });
-
-      const c2 = createUsageCollector("responses", true);
-      c2.push(
-        `event: ${type}\ndata: {"response":{"usage":{"input_tokens":15,"output_tokens":3}}}\n\n`,
-      );
-      expect(c2.finish(false)).toMatchObject({
-        input_tokens: 15,
-        output_tokens: 3,
-        complete: true,
-      });
-    }
-
-    const reset = createUsageCollector("responses", true);
-    reset.push(
-      'event: response.completed\n\ndata: {"response":{"usage":{"input_tokens":15,"output_tokens":3}}}\n\n',
-    );
-    expect(reset.finish(true).complete).toBe(false);
-
-    for (const completed of [false, true]) {
-      const inc = createUsageCollector("openai", true);
-      inc.push('data: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\n');
-      expect(inc.finish(completed)).toMatchObject({
-        input_tokens: 1,
-        output_tokens: 2,
-        complete: false,
-      });
-    }
-
-    for (const protocol of ["openai", "responses", "anthropic", "embeddings"] as UsageProtocol[]) {
-      const jc = createUsageCollector(protocol, false);
-      const raw = JSON.stringify({
-        usage: {
-          prompt_tokens: 1,
-          input_tokens: 1,
-          completion_tokens: 2,
-          output_tokens: 2,
-          cache_read_input_tokens: 0,
-          cache_creation_input_tokens: 0,
-        },
-      });
-      jc.push(raw.slice(0, 7));
-      jc.push(raw.slice(7));
-      expect(jc.finish(true).complete).toBe(true);
-    }
-
-    const malformed = createUsageCollector("openai", true);
-    malformed.push('data: broken\n\ndata: null\n\ndata: {"choices":[]}\n\ndata: [DONE]\n\n');
-    expect(malformed.finish(true)).toMatchObject({ usage_present: false, complete: false });
-
-    const empty = createUsageCollector("openai", false);
-    empty.push('{"usage":{}}');
-    expect(empty.finish(false)).toMatchObject({ usage_present: true, complete: false });
   });
 });

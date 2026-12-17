@@ -101,8 +101,6 @@ export interface TranslatedStrategyDeps {
   sanitizeOrphanedToolResults?: boolean;
   reorderToolResults?: boolean;
   toolCallDebug?: boolean;
-  providerName?: string;
-  providerFormat?: string | null;
 }
 
 interface TranslatedStreamState {
@@ -475,8 +473,6 @@ export function makeTranslatedStrategy(
         model,
         ...(mode === "messages-to-chat" ? { translatedModel: wireModelOf(result.req) } : {}),
         ...(routingPath ? { routingPath } : {}),
-        ...(deps.providerName ? { upstream: deps.providerName } : {}),
-        ...(deps.providerFormat ? { upstreamFormat: deps.providerFormat } : {}),
       };
       if (result.kind === "error") return base;
 

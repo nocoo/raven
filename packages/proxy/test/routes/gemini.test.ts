@@ -1,29 +1,25 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../../src/app";
-import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../../src/core/routing-types";
 import { writeIPPolicy } from "../../src/db/ip-policy";
 import { createApiKey, revokeApiKey } from "../../src/db/keys";
-import { getQuotaStatus, saveQuotaPolicy } from "../../src/db/quota";
 import { startRequestSink } from "../../src/db/request-sink";
-import { createRoutingRule } from "../../src/db/routing-rules";
 import { parseRules } from "../../src/lib/ip-access";
 import { state } from "../../src/lib/state";
 import type { LogEvent } from "../../src/util/logger";
 import { logEmitter } from "../../src/util/logger";
-import { quotaPolicy, ruleInput } from "../db/routing-fixture";
 import {
   chatResponse,
   generationEvents,
   jsonResponse,
-  routingHarness,
+  proxyHarness,
   sseResponse,
-} from "../helpers/routing";
+} from "../helpers/proxy-harness";
 
 const model = "gemini-raw-model";
 const path = `/v1beta/models/${model}:generateContent`;
 const streamPath = `/v1beta/models/${model}:streamGenerateContent?alt=sse`;
 const body = { contents: [{ role: "user", parts: [{ text: "Hello" }] }] };
-let h: ReturnType<typeof routingHarness>;
+let h: ReturnType<typeof proxyHarness>;
 let saved: typeof state;
 let network: ReturnType<typeof vi.spyOn>;
 let events: LogEvent[];
@@ -32,7 +28,7 @@ const listener = (event: LogEvent) => events.push(event);
 const ends = () => events.filter((e) => e.type === "request_end");
 
 beforeEach(() => {
-  h = routingHarness();
+  h = proxyHarness();
   saved = { ...state };
   Object.assign(state, {
     copilotToken: "fixture-copilot-token",
@@ -52,7 +48,6 @@ beforeEach(() => {
       },
     },
   ]);
-  h.bind(COPILOT_UPSTREAM_ID, model);
   events = [];
   logEmitter.on("log", listener);
   stop = startRequestSink(h.db);
@@ -69,7 +64,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("generation: x-goog-api-key auth, output limits per upstream kind, custom auto routing & quota", async () => {
+test("generation: x-goog-api-key auth and Copilot max_completion_tokens mapping", async () => {
   network.mockResolvedValueOnce(jsonResponse(chatResponse(model)));
   const res = await h.app.request(path, {
     method: "POST",
@@ -97,37 +92,19 @@ test("generation: x-goog-api-key auth, output limits per upstream kind, custom a
     },
   );
 
-  // Copilot uses max_completion_tokens, custom uses max_tokens
-  for (const kind of ["copilot", "custom"] as const) {
-    h.bind(kind === "copilot" ? COPILOT_UPSTREAM_ID : h.upstream().id, model);
-    network.mockImplementationOnce(async (_u: unknown, init2: RequestInit) => {
-      const sent = JSON.parse(String(init2.body));
-      expect(sent[kind === "copilot" ? "max_completion_tokens" : "max_tokens"]).toBe(40);
-      expect(sent[kind === "copilot" ? "max_tokens" : "max_completion_tokens"]).toBeUndefined();
-      return jsonResponse(chatResponse(model));
-    });
-    expect(
-      (await h.request(path, { ...body, generationConfig: { maxOutputTokens: 40 } })).status,
-    ).toBe(200);
-  }
-
-  // Key-bound custom auto routing & quota debit
-  const provider = h.upstream();
-  const rule = createRoutingRule(
-    h.db,
-    ruleInput({ allow_conversion: true, default_chain: [{ upstream_id: provider.id, model }] }),
-  );
-  const key = createApiKey(h.db, "Gemini", rule.id);
-  saveQuotaPolicy(h.db, provider.id, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
-  network.mockResolvedValueOnce(jsonResponse(chatResponse(model)));
+  // Copilot maps maxOutputTokens -> max_completion_tokens
+  network.mockImplementationOnce(async (_u: unknown, init2: RequestInit) => {
+    const sent = JSON.parse(String(init2.body));
+    expect(sent.max_completion_tokens).toBe(40);
+    expect(sent.max_tokens).toBeUndefined();
+    return jsonResponse(chatResponse(model));
+  });
   expect(
-    (await h.request("/v1beta/models/auto:generateContent", body, "POST", key.key)).status,
+    (await h.request(path, { ...body, generationConfig: { maxOutputTokens: 40 } })).status,
   ).toBe(200);
-  expect(getQuotaStatus(h.db, provider.id).used_tokens).toBe(12);
 });
 
 test("streaming SSE, thought usage accounting, and truncated/inline/malformed stream errors", async () => {
-  saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
   const usage = {
     prompt_tokens: 10,
     completion_tokens: 24,
@@ -156,7 +133,6 @@ test("streaming SSE, thought usage accounting, and truncated/inline/malformed st
     }
     expect(ends()[0]?.data).toMatchObject({ status: "success", inputTokens: 10, outputTokens: 24 });
   }
-  expect(getQuotaStatus(h.db, COPILOT_UPSTREAM_ID).used_tokens).toBe(68);
 
   const first = generationEvents("openai", model)[0]!;
   for (const chunks of [
@@ -173,7 +149,7 @@ test("streaming SSE, thought usage accounting, and truncated/inline/malformed st
   }
 });
 
-test("models list/get and countTokens honor catalog, routing, validation, and zero quota debit", async () => {
+test("models list/get and countTokens honor catalog and validation", async () => {
   h.copilot([
     {
       id: model,
@@ -193,7 +169,8 @@ test("models list/get and countTokens honor catalog, routing, validation, and ze
     models: { baseModelId: string }[];
   };
   const ids = list.models.map((m) => m.baseModelId);
-  expect(ids).toEqual(expect.arrayContaining([model, "legacy", "auto"]));
+  expect(ids).toEqual(expect.arrayContaining([model, "legacy"]));
+  expect(ids).not.toContain("auto");
   expect(ids).not.toContain("image");
   expect(ids).not.toContain("responses-only");
   expect(await (await h.request(`/v1beta/models/${model}`)).json()).toMatchObject({
@@ -203,11 +180,9 @@ test("models list/get and countTokens honor catalog, routing, validation, and ze
   });
   expect((await h.request("/v1beta/models/absent")).status).toBe(404);
 
-  saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
   const ct = await h.request(`/v1beta/models/${model}:countTokens`, body);
   expect(ct.headers.get("x-raven-token-count")).toBe("estimate");
   expect(((await ct.json()) as { totalTokens: number }).totalTokens).toBeGreaterThan(0);
-  expect(getQuotaStatus(h.db, COPILOT_UPSTREAM_ID).used_tokens).toBe(0);
 
   for (const name of [model, `models/${model}`]) {
     expect(
@@ -235,12 +210,10 @@ test("models list/get and countTokens honor catalog, routing, validation, and ze
   ).toBe(400);
   h.copilot([{ id: model }]);
   expect((await h.request(`/v1beta/models/${model}:countTokens`, body)).status).toBe(503);
-  h.bind(COPILOT_UPSTREAM_ID, model, { allow_conversion: false });
-  expect((await h.request(`/v1beta/models/${model}:countTokens`, body)).status).toBe(400);
   expect(network).not.toHaveBeenCalled();
 });
 
-test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and upstream/cancel errors", async () => {
+test("auth, IP policy, rate-limit guards, input validation, and upstream/cancel errors", async () => {
   for (const key of ["", "wrong", "fixture-internal"]) {
     const res = await h.app.request(path, {
       method: "POST",
@@ -261,7 +234,7 @@ test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and
       ).status,
     ).toBe(401);
   }
-  const rev = createApiKey(h.db, "Rev", COPILOT_RULE_ID);
+  const rev = createApiKey(h.db, "Rev");
   revokeApiKey(h.db, rev.id);
   expect((await h.request(path, body, "POST", rev.key)).status).toBe(401);
   expect(
@@ -269,7 +242,7 @@ test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and
       .status,
   ).toBe(401);
 
-  const ipKey = createApiKey(h.db, "IP", COPILOT_RULE_ID);
+  const ipKey = createApiKey(h.db, "IP");
   writeIPPolicy(h.db, ipKey.id, { enabled: true, ranges: ["192.0.2.1"] });
   expect((await h.request(path, body, "POST", ipKey.key)).status).toBe(403);
   state.ipWhitelistEnabled = true;
@@ -277,12 +250,7 @@ test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and
   expect((await h.request(path, body)).status).toBe(403);
   state.ipWhitelistEnabled = false;
 
-  // Conversion off, wrong target format, rate limit, quota, invalid bodies/paths
-  h.bind(COPILOT_UPSTREAM_ID, model, { allow_conversion: false });
-  expect((await h.request(path, body)).status).toBe(400);
-  h.bind(h.upstream({ format: "responses" }).id, model);
-  expect((await h.request(path, body)).status).toBe(400);
-  h.bind(COPILOT_UPSTREAM_ID, model);
+  // Non-Chat Completions Copilot model rejects Gemini, Chat Completions passes
   h.copilot([{ id: model, supported_endpoints: ["/responses"] }]);
   expect((await h.request(path, body)).status).toBe(400);
   h.copilot([{ id: model, supported_endpoints: ["/chat/completions"] }]);
@@ -292,10 +260,6 @@ test("auth, IP policy, conversion/quota/rate-limit guards, input validation, and
   state.lastRequestTimestamp = Date.now();
   expect((await h.request(path, body)).status).toBe(429);
   state.rateLimitSeconds = null;
-  saveQuotaPolicy(h.db, COPILOT_UPSTREAM_ID, quotaPolicy({ next_reset_at: Date.now() + 3600000 }));
-  h.db.query("UPDATE quota_windows SET charged = 100").run();
-  expect((await h.request(path, body)).status).toBe(429);
-  h.db.query("UPDATE quota_windows SET charged = 0").run();
 
   expect((await h.request(path, { ...body, generationConfig: { topK: 64 } })).status).toBe(400);
   expect(

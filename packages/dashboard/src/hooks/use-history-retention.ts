@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { errorMessage, jsonRequest, routingRequest } from "@/lib/routing-client";
+import { apiRequest, errorMessage, jsonRequest } from "@/lib/api-client";
 import {
   parseRetentionDays,
   RETENTION_SETTING,
@@ -20,7 +20,7 @@ export function useHistoryRetention(initial: RetentionDays) {
     setError(null);
     try {
       parseRetentionDays(value);
-      const result = await routingRequest<{ history_retention_days: RetentionDays }>(
+      const result = await apiRequest<{ history_retention_days: RetentionDays }>(
         "/api/settings",
         jsonRequest("PUT", { key: RETENTION_SETTING, value }),
       );

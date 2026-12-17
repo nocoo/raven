@@ -2,41 +2,17 @@ import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import { refreshCatalog } from "../composition/catalog";
-import { runUpstreamDiagnostic } from "../composition/diagnostic";
-import { RoutingError } from "../core/routing-types";
-import { projectCatalog } from "../db/catalog";
+import { refreshCopilotCatalog } from "../composition/catalog";
+import { getCopilotCatalog, projectCopilotModels } from "../db/copilot-catalog";
 import {
   readGlobalIPPolicy,
   readIPPolicy,
   writeGlobalIPPolicy,
   writeIPPolicy,
 } from "../db/ip-policy";
-import {
-  createApiKey,
-  deleteApiKey,
-  listApiKeys,
-  revokeApiKey,
-  updateApiKeyRule,
-} from "../db/keys";
-import {
-  createProvider,
-  deleteProvider,
-  getProvider,
-  listProviders,
-  updateProvider,
-} from "../db/providers";
-import {
-  createRoutingRule,
-  deleteRoutingRule,
-  getRoutingRule,
-  listRoutingRules,
-  updateRoutingRule,
-} from "../db/routing-rules";
-import { createKeySchema, parseInput, updateKeySchema } from "../db/routing-validation";
-import { forwardError, HTTPError } from "../lib/error";
+import { createApiKey, deleteApiKey, listApiKeys, parseKeyName, revokeApiKey } from "../db/keys";
+import { ApiError, forwardError, HTTPError } from "../lib/error";
 import { isPublicIP, normalizeIP } from "../lib/ip-access";
 import { cacheIPWhitelist, state } from "../lib/state";
 import { getSentinelStatus } from "../lib/token-sentinel";
@@ -71,7 +47,7 @@ const ipResponseSchema = z.object({
 });
 
 function requireFound<T>(val: T | null | false | undefined, label: string): T {
-  if (!val) throw new RoutingError(`${label} not found`, "not_found", 404);
+  if (!val) throw new ApiError(`${label} not found`, "not_found", 404);
   return val;
 }
 
@@ -91,39 +67,24 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   let cachedUser: unknown = null;
 
   route.onError((error, c) => {
-    if (error instanceof RoutingError) {
+    if (error instanceof ApiError) {
       return c.json(
         {
           error: {
             type: error.type,
             message: error.message,
-            references: error.references,
-            details: error.details,
           },
         },
         error.status,
       );
     }
     if (error instanceof HTTPError) {
-      if (error.details) {
-        return c.json(
-          { error: { type: "diagnostic_failed", message: error.message, details: error.details } },
-          error.status as ContentfulStatusCode,
-        );
-      }
       return forwardError(c, error);
     }
     if (error instanceof SyntaxError) {
       return c.json({ error: { type: "validation_error", message: "Invalid JSON body" } }, 400);
     }
-    const p = c.req.path;
-    const label = p.includes("/keys")
-      ? "Key"
-      : p.includes("/routing-rules")
-        ? "Routing rule"
-        : p.includes("/upstreams")
-          ? "Upstream"
-          : "Management";
+    const label = c.req.path.includes("/keys") ? "Key" : "Management";
     return c.json({ error: { type: "internal_error", message: `${label} operation failed` } }, 500);
   });
 
@@ -155,7 +116,7 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   route.get("/sentinel-status", (c) => c.json(getSentinelStatus()));
 
   route.get("/connection-info", (c) => {
-    const models = projectCatalog(db);
+    const models = projectCopilotModels(db);
     return c.json({
       base_url: baseUrl || `http://localhost:${port}`,
       endpoints: {
@@ -171,7 +132,13 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   });
 
   // --- Copilot info ---
-  route.get("/copilot/models", (c) => c.json(state.models ?? { object: "list", data: [] }));
+  route.get("/copilot/models", (c) =>
+    c.json(state.models ?? { object: "list", data: getCopilotCatalog(db).models }),
+  );
+  route.post("/copilot/models/refresh", async (c) => {
+    await refreshCopilotCatalog(db);
+    return c.json(state.models ?? { object: "list", data: getCopilotCatalog(db).models });
+  });
   route.get("/copilot/user", async (c) => {
     try {
       if (c.req.query("refresh") === "true" || cachedUser === null)
@@ -195,63 +162,17 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   );
   route.get("/keys", (c) => c.json(listApiKeys(db)));
   route.post("/keys", async (c) => {
-    const input = parseInput(createKeySchema, await c.req.json());
-    return c.json(createApiKey(db, input.name, input.rule_id), 201);
-  });
-  route.patch("/keys/:id", async (c) => {
-    const input = parseInput(updateKeySchema, await c.req.json());
-    return c.json(requireFound(updateApiKeyRule(db, c.req.param("id"), input.rule_id), "Key"));
+    const name = parseKeyName(await c.req.json());
+    return c.json(createApiKey(db, name), 201);
   });
   route.post("/keys/:id/revoke", (c) => {
     if (!revokeApiKey(db, c.req.param("id")))
-      throw new RoutingError("Key not found or already revoked", "not_found", 404);
+      throw new ApiError("Key not found or already revoked", "not_found", 404);
     return c.json({ ok: true });
   });
   route.delete("/keys/:id", (c) => {
     requireFound(deleteApiKey(db, c.req.param("id")), "Key");
     return c.json({ success: true });
-  });
-
-  // --- Routing rules ---
-  route.get("/routing-rules", (c) => c.json(listRoutingRules(db)));
-  route.post("/routing-rules", async (c) => c.json(createRoutingRule(db, await c.req.json()), 201));
-  route.get("/routing-rules/:id", (c) =>
-    c.json(requireFound(getRoutingRule(db, c.req.param("id")), "Routing rule")),
-  );
-  route.put("/routing-rules/:id", async (c) =>
-    c.json(
-      requireFound(updateRoutingRule(db, c.req.param("id"), await c.req.json()), "Routing rule"),
-    ),
-  );
-  route.delete("/routing-rules/:id", (c) => {
-    requireFound(deleteRoutingRule(db, c.req.param("id")), "Routing rule");
-    return c.json({ success: true });
-  });
-
-  // --- Upstreams ---
-  route.get("/upstreams", (c) => c.json(listProviders(db)));
-  route.post("/upstreams", async (c) => c.json(createProvider(db, await c.req.json()), 201));
-  route.get("/upstreams/:id", (c) =>
-    c.json(requireFound(getProvider(db, c.req.param("id")), "Upstream")),
-  );
-  route.put("/upstreams/:id", async (c) =>
-    c.json(requireFound(updateProvider(db, c.req.param("id"), await c.req.json()), "Upstream")),
-  );
-  route.delete("/upstreams/:id", (c) => {
-    requireFound(deleteProvider(db, c.req.param("id")), "Upstream");
-    return c.json({ success: true });
-  });
-  route.post("/upstreams/:id/models/refresh", async (c) => {
-    const id = c.req.param("id");
-    await refreshCatalog(db, id);
-    return c.json(getProvider(db, id));
-  });
-  route.post("/upstreams/:id/test", async (c) => {
-    const body: unknown = await c.req.json();
-    if (!body || typeof body !== "object" || !("model" in body) || typeof body.model !== "string") {
-      throw new RoutingError("A model is required");
-    }
-    return c.json(await runUpstreamDiagnostic(c, db, c.req.param("id"), body.model));
   });
 
   // --- On-demand Echo IP lookup (Dashboard-only) ---

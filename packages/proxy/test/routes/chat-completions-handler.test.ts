@@ -4,19 +4,19 @@ import { state } from "../../src/lib/state";
 import { handleGeneration } from "../../src/routes/generation";
 import type { LogEvent } from "../../src/util/logger";
 import { logEmitter } from "../../src/util/logger";
-import { installTestRouting, jsonResponse, routingHarness } from "../helpers/routing";
+import { installTestDb, jsonResponse, proxyHarness } from "../helpers/proxy-harness";
 
 const handleCompletion = (c: Parameters<typeof handleGeneration>[0]) =>
   handleGeneration(c, "openai");
 
-let harness: ReturnType<typeof routingHarness>;
+let harness: ReturnType<typeof proxyHarness>;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 let saved: typeof state;
 
 const makeApp = () => {
   const app = new Hono();
   if (state.models) harness.copilot(state.models.data.map((e) => ({ ...e })));
-  installTestRouting(app, harness.db);
+  installTestDb(app, harness.db);
   app.post("/v1/chat/completions", handleCompletion);
   return app;
 };
@@ -69,7 +69,7 @@ async function captureLogs<T>(
 }
 
 beforeEach(() => {
-  harness = routingHarness();
+  harness = proxyHarness();
   saved = { ...state };
   Object.assign(state, {
     copilotToken: "test-token",

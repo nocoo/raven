@@ -87,10 +87,7 @@ export function sanitizeToolDefinitions(tools: AnthropicTool[]): void {
 
 const COPILOT_STRICT_MAX_COMPLETION_TOKENS_REGEX = /^gpt-5\.4(?:[-.]|$)/i;
 
-export type TranslateTargetFormat = "openai-reasoning" | "openai" | "copilot";
-
 export interface TranslateToOpenAIOptions {
-  targetFormat?: TranslateTargetFormat;
   anthropicBeta?: string | null;
   sanitizeOrphanedToolResults?: boolean;
   reorderToolResults?: boolean;
@@ -100,18 +97,8 @@ export function translateToOpenAI(
   payload: AnthropicMessagesPayload,
   options?: TranslateToOpenAIOptions,
 ): ChatCompletionsPayload {
-  let reasoning_effort: ChatCompletionsPayload["reasoning_effort"];
-  if (options?.targetFormat === "openai-reasoning" && payload.thinking?.type === "enabled") {
-    const budget = payload.thinking.budget_tokens ?? 0;
-    reasoning_effort =
-      budget >= 10000 ? "high" : budget >= 5000 ? "medium" : budget >= 2000 ? "low" : "minimal";
-  }
-
   const translatedModel = translateModelName(payload.model, options?.anthropicBeta ?? null);
-  const useMaxCompletionTokens =
-    options?.targetFormat === "openai-reasoning" ||
-    (options?.targetFormat === "copilot" &&
-      COPILOT_STRICT_MAX_COMPLETION_TOKENS_REGEX.test(translatedModel));
+  const useMaxCompletionTokens = COPILOT_STRICT_MAX_COMPLETION_TOKENS_REGEX.test(translatedModel);
 
   const messages: Message[] = [];
   if (payload.system) {
@@ -155,7 +142,6 @@ export function translateToOpenAI(
     user: payload.metadata?.user_id || undefined,
     tools,
     tool_choice: translateToolChoice(payload.tool_choice) || undefined,
-    reasoning_effort,
   } as ChatCompletionsPayload;
 }
 

@@ -1,27 +1,25 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  refreshCatalog,
+  refreshCopilotCatalog,
   restoreCopilotCatalog,
   startCopilotCatalogRefresh,
 } from "../../src/composition/catalog";
-import { COPILOT_UPSTREAM_ID } from "../../src/core/routing-types";
-import * as catalogStore from "../../src/db/catalog";
-import { replaceCatalog } from "../../src/db/catalog";
-import { getProviderRecord } from "../../src/db/providers";
-import * as bridge from "../../src/lib/socks5-bridge";
+import * as catalogStore from "../../src/db/copilot-catalog";
+import { getCopilotCatalog, replaceCopilotCatalog } from "../../src/db/copilot-catalog";
 import { state } from "../../src/lib/state";
-import { jsonResponse, routingHarness } from "../helpers/routing";
+import { jsonResponse, proxyHarness } from "../helpers/proxy-harness";
 
-let h: ReturnType<typeof routingHarness>;
+let h: ReturnType<typeof proxyHarness>;
 let saved: typeof state;
 let network: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  h = routingHarness();
+  h = proxyHarness();
   saved = { ...state };
   state.copilotToken = "fixture-copilot-token";
   network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network call"));
 });
+
 afterEach(() => {
   h.close();
   Object.assign(state, saved);
@@ -32,19 +30,7 @@ afterEach(() => {
 test("restores Copilot snapshots, deduplicates concurrent refreshes, and recovers from errors", async () => {
   restoreCopilotCatalog(h.db);
   expect(state.models).toBeNull();
-  network.mockResolvedValueOnce(
-    jsonResponse({ data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"] }] }),
-  );
-  await refreshCatalog(h.db, COPILOT_UPSTREAM_ID, 123);
-  expect(state.models?.data[0]?.id).toBe("gpt-5.6-sol");
 
-  // Concurrent refresh deduplication & manual_models preservation
-  const up = h.upstream({
-    base_url: "https://fixture.invalid///",
-    format: "anthropic_messages",
-    manual_models: ["manual"],
-  });
-  replaceCatalog(h.db, up.id, [{ id: "old" }], 1);
   let resolveReq!: (r: Response) => void;
   network.mockImplementationOnce(
     () =>
@@ -52,41 +38,41 @@ test("restores Copilot snapshots, deduplicates concurrent refreshes, and recover
         resolveReq = r;
       }),
   );
-  const p1 = refreshCatalog(h.db, up.id, 2);
-  const p2 = refreshCatalog(h.db, up.id, 3);
+  const p1 = refreshCopilotCatalog(h.db, 123);
+  const p2 = refreshCopilotCatalog(h.db, 456);
   expect(p1).toBe(p2);
   resolveReq(
     jsonResponse({
       data: [
-        { id: "new", owner: "a" },
-        { id: "new", owner: "b" },
+        { id: "gpt-5.6-sol", supported_endpoints: ["/responses"], owner: "a" },
+        { id: "gpt-5.6-sol", supported_endpoints: ["/responses"], owner: "b" },
       ],
     }),
   );
   await p1;
-  expect(getProviderRecord(h.db, up.id)).toMatchObject({
-    models: [{ id: "new", owner: "a" }],
-    manual_models: ["manual"],
-    last_refreshed_at: 2,
+  expect(state.models?.data[0]?.id).toBe("gpt-5.6-sol");
+  expect(getCopilotCatalog(h.db)).toMatchObject({
+    models: [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"], owner: "a" }],
+    last_refreshed_at: 123,
     last_refresh_error: null,
   });
 
-  // Network failure -> later recovery with auth headers; missing upstream -> 404
-  await expect(refreshCatalog(h.db, up.id)).rejects.toMatchObject({ status: 503 });
+  await expect(refreshCopilotCatalog(h.db)).rejects.toMatchObject({ status: 503 });
   network.mockResolvedValueOnce(jsonResponse({ data: [] }));
-  await refreshCatalog(h.db, up.id);
-  expect(network.mock.calls.at(-1)?.[0]).toBe("https://fixture.invalid/v1/models");
-  expect(network.mock.calls.at(-1)?.[1]).toMatchObject({
-    headers: { "x-api-key": "fixture-secret", Authorization: "Bearer fixture-secret" },
+  await refreshCopilotCatalog(h.db, 999);
+  expect(getCopilotCatalog(h.db)).toMatchObject({
+    models: [],
+    last_refreshed_at: 999,
+    last_refresh_error: null,
   });
-  await expect(refreshCatalog(h.db, "missing")).rejects.toMatchObject({ status: 404 });
+
+  replaceCopilotCatalog(h.db, [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"] }], 1000);
   restoreCopilotCatalog(h.reopen());
   expect(state.models?.data[0]?.id).toBe("gpt-5.6-sol");
 });
 
-test("preserves last good snapshot on bad payloads, persistence failures, and proxy-routed non-Error rejections", async () => {
-  const up = h.upstream();
-  replaceCatalog(h.db, up.id, [{ id: "old" }], 1);
+test("preserves last good snapshot on bad payloads and persistence failures", async () => {
+  replaceCopilotCatalog(h.db, [{ id: "old" }], 1);
   for (const [status, body] of [
     [401, { secret: "never-persist-fixture-secret" }],
     [200, { data: "invalid" }],
@@ -95,40 +81,25 @@ test("preserves last good snapshot on bad payloads, persistence failures, and pr
     [200, null],
   ] as const) {
     network.mockResolvedValueOnce(jsonResponse(body, status));
-    await expect(refreshCatalog(h.db, up.id)).rejects.toMatchObject({
+    await expect(refreshCopilotCatalog(h.db)).rejects.toMatchObject({
       type: "catalog_refresh_failed",
     });
-    expect(getProviderRecord(h.db, up.id)).toMatchObject({
+    expect(getCopilotCatalog(h.db)).toMatchObject({
       models: [{ id: "old" }],
       last_refreshed_at: 1,
     });
-    expect(getProviderRecord(h.db, up.id)?.last_refresh_error).not.toContain("never-persist");
+    expect(getCopilotCatalog(h.db).last_refresh_error).not.toContain("never-persist");
   }
 
-  vi.spyOn(catalogStore, "replaceCatalog").mockImplementationOnce(() => {
+  vi.spyOn(catalogStore, "replaceCopilotCatalog").mockImplementationOnce(() => {
     throw new Error("db detail");
   });
   network.mockResolvedValueOnce(jsonResponse({ data: [{ id: "new" }] }));
-  await expect(refreshCatalog(h.db, up.id)).rejects.toMatchObject({
+  await expect(refreshCopilotCatalog(h.db)).rejects.toMatchObject({
     type: "catalog_refresh_failed",
-    message: "Model refresh failed. Check the saved endpoint and credentials.",
+    message: "Copilot model catalog refresh failed",
   });
-  expect(getProviderRecord(h.db, up.id)?.models).toEqual([{ id: "old" }]);
-
-  vi.spyOn(bridge, "getProxyUrl").mockReturnValueOnce("http://127.0.0.1:65432");
-  network.mockRejectedValueOnce(`net fail ${up.api_key}`);
-  await expect(refreshCatalog(h.db, up.id)).rejects.toMatchObject({
-    message: "Model discovery failed: net fail [REDACTED]",
-    details: {
-      operation: "model_discovery",
-      method: "GET",
-      url: "https://upstream.invalid/v1/models",
-    },
-  });
-  expect(network).toHaveBeenLastCalledWith(
-    "https://upstream.invalid/v1/models",
-    expect.objectContaining({ proxy: "http://127.0.0.1:65432" }),
-  );
+  expect(getCopilotCatalog(h.db).models).toEqual([{ id: "old" }]);
 });
 
 test("Copilot refresh timer runs asynchronously, never overlaps in-progress runs, and stops cleanly", async () => {

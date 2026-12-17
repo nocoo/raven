@@ -1,17 +1,15 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
-import { COPILOT_RULE_ID, COPILOT_UPSTREAM_ID } from "../src/core/routing-types.ts";
-import { replaceCatalog } from "../src/db/catalog.ts";
+import { getCopilotCatalog, replaceCopilotCatalog } from "../src/db/copilot-catalog.ts";
 import { createApiKey } from "../src/db/keys.ts";
-import { getProvider } from "../src/db/providers.ts";
 import { initDatabase } from "../src/db/requests.ts";
 import { state } from "../src/lib/state.ts";
-import { NOW, routingFixture, ruleInput } from "./db/routing-fixture.ts";
+import { dbFixture, NOW } from "./helpers/proxy-harness.ts";
 
 describe("createApp", () => {
   let db: Database;
-  let fixture: ReturnType<typeof routingFixture>;
+  let fixture: ReturnType<typeof dbFixture>;
   let fetchSpy: ReturnType<typeof vi.spyOn>;
   let saved: typeof state;
 
@@ -20,7 +18,7 @@ describe("createApp", () => {
     fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValue(new Error("Unexpected upstream call"));
-    fixture = routingFixture();
+    fixture = dbFixture();
     db = fixture.db;
     initDatabase(db);
     Object.assign(state, {
@@ -58,14 +56,11 @@ describe("createApp", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({
       object: "list",
-      first_id: "auto",
-      last_id: "auto",
       has_more: false,
-      data: [{ id: "auto", object: "model", owned_by: "raven" }],
+      data: [],
     });
 
-    // Bound DB key authenticates alias route before JSON parse error
-    const dbKey = createApiKey(db, "test-key", COPILOT_RULE_ID);
+    const dbKey = createApiKey(db, "test-key");
     const badJson = await noKeys.request("/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${dbKey.key}` },
@@ -75,7 +70,7 @@ describe("createApp", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test("mounts management stats, connection-info, stale catalog projection, and routing-rule/key lifecycle", async () => {
+  test("mounts management stats, connection-info, stale catalog projection, and key lifecycle", async () => {
     const app = makeApp({ apiKey: "client", internalKey: "internal", port: 7024 });
     const h = { Authorization: "Bearer internal", "content-type": "application/json" };
     const local = { remoteAddress: "::1" };
@@ -93,96 +88,58 @@ describe("createApp", () => {
     ).json();
     expect(emptyConn).toMatchObject({
       endpoints: { chat_completions: "/v1/chat/completions", messages: "/v1/messages" },
-      models: ["auto"],
-      model_list: [{ id: "auto", owned_by: "raven" }],
+      models: [],
+      model_list: [],
     });
 
-    // Stale catalog projection matches across /v1/models and /api/connection-info without discovery
     const snap = [
       { id: "raw/fixture-model", vendor: "fixture-vendor", supported_endpoints: ["/responses"] },
     ];
-    replaceCatalog(db, COPILOT_UPSTREAM_ID, snap, NOW - 7200000);
+    replaceCopilotCatalog(db, snap, NOW - 7200000);
     expect(
       await (
         await app.request("/v1/models", { headers: { Authorization: "Bearer client" } })
       ).json(),
     ).toEqual({
       object: "list",
-      first_id: "auto",
+      first_id: "raw/fixture-model",
       last_id: "raw/fixture-model",
       has_more: false,
-      data: [
-        { id: "auto", object: "model", owned_by: "raven" },
-        { ...snap[0], object: "model", owned_by: "fixture-vendor" },
-      ],
+      data: [{ ...snap[0], object: "model", owned_by: "fixture-vendor" }],
     });
     expect(
       await (await app.request("/api/connection-info", { headers: h }, local)).json(),
     ).toMatchObject({
-      models: ["auto", "raw/fixture-model"],
-      model_list: [
-        { id: "auto", owned_by: "raven" },
-        { id: "raw/fixture-model", owned_by: "fixture-vendor" },
-      ],
+      models: ["raw/fixture-model"],
+      model_list: [{ id: "raw/fixture-model", owned_by: "fixture-vendor" }],
     });
-    expect(getProvider(db, COPILOT_UPSTREAM_ID)?.models).toEqual(snap);
+    expect(getCopilotCatalog(db).models).toEqual(snap);
 
-    // Rule create -> missing key binding 400 -> create bound key -> rebind -> use -> delete rule
-    const rule = await (
-      await app.request(
-        "/api/routing-rules",
-        { method: "POST", headers: h, body: JSON.stringify(ruleInput()) },
-        local,
-      )
-    ).json();
-    expect(rule.allow_conversion).toBe(false);
-    expect(
-      (
-        await app.request(
-          "/api/keys",
-          { method: "POST", headers: h, body: JSON.stringify({ name: "Editor" }) },
-          local,
-        )
-      ).status,
-    ).toBe(400);
     const key = await (
       await app.request(
         "/api/keys",
-        { method: "POST", headers: h, body: JSON.stringify({ name: "Editor", rule_id: rule.id }) },
+        { method: "POST", headers: h, body: JSON.stringify({ name: "Editor" }) },
         local,
       )
     ).json();
-    expect(key.rule_id).toBe(rule.id);
-    expect(
-      await (
-        await app.request(
-          `/api/keys/${key.id}`,
-          { method: "PATCH", headers: h, body: JSON.stringify({ rule_id: COPILOT_RULE_ID }) },
-          local,
-        )
-      ).json(),
-    ).toMatchObject({ id: key.id, rule_id: COPILOT_RULE_ID });
+    expect(key.name).toBe("Editor");
     expect((await app.request("/v1/models", { headers: { "x-api-key": key.key } })).status).toBe(
       200,
     );
     expect(
-      (await app.request(`/api/routing-rules/${rule.id}`, { method: "DELETE", headers: h }, local))
-        .status,
+      (await app.request(`/api/keys/${key.id}`, { method: "DELETE", headers: h }, local)).status,
     ).toBe(200);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test("CORS middleware honors disabled, empty-list, allowed, blocked, and preflight origins", async () => {
-    // Disabled -> echoes origin
     const r1 = await makeApp().request("/health", { headers: { Origin: "http://evil.com" } });
     expect(r1.headers.get("access-control-allow-origin")).toBe("http://evil.com");
 
-    // Enabled + empty list -> echoes origin
     state.corsEnabled = true;
     const r2 = await makeApp().request("/health", { headers: { Origin: "http://anything.com" } });
     expect(r2.headers.get("access-control-allow-origin")).toBe("http://anything.com");
 
-    // Enabled + whitelist -> allows listed, blocks unlisted, supports OPTIONS preflight
     state.corsAllowedOrigins = ["http://localhost:3000", "https://app.example.com"];
     const app = makeApp();
     expect(

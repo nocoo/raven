@@ -20,9 +20,9 @@ import {
 } from "../typed-model-cases";
 
 describe("eval matrix & harness", () => {
-  test("manifests cover all 56 cross-protocol cases and 7 typed-model cases", () => {
-    expect(liveCases).toHaveLength(56);
-    expect(new Set(liveCases.map((c) => c.id)).size).toBe(56);
+  test("manifests cover all 50 cross-protocol cases and 7 typed-model cases", () => {
+    expect(liveCases).toHaveLength(50);
+    expect(new Set(liveCases.map((c) => c.id)).size).toBe(50);
     expect(new Set(liveCases.map((c) => c.protocol))).toEqual(
       new Set(["chat", "responses", "messages", "gemini"]),
     );
@@ -165,15 +165,15 @@ describe("eval matrix & harness", () => {
     expect(results[1]?.error).toBe("not_run");
   });
 
-  test("isolated full 64-case eval passes end-to-end against HEAD createApp", async () => {
+  test("isolated full 58-case eval passes end-to-end against HEAD createApp", async () => {
     const summary = await runIsolatedEval();
-    expect(summary.live).toHaveLength(56);
+    expect(summary.live).toHaveLength(50);
     expect(summary.live.every((r) => r.status === "passed")).toBe(true);
     expect(summary.typed).toHaveLength(7);
     expect(summary.typed.every((r) => r.error === null)).toBe(true);
     expect(summary.imageEditPassed).toBe(true);
-    expect(summary.persistedTotal).toBe(64);
-    expect(summary.persistedSuccess).toBe(64);
+    expect(summary.persistedTotal).toBe(58);
+    expect(summary.persistedSuccess).toBe(58);
 
     const evidence = liveNativeEvidence(liveCases, summary.live, "0".repeat(40));
     expect(evidence).toHaveLength(6);

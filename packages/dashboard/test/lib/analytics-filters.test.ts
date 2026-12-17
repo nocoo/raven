@@ -71,10 +71,10 @@ describe("searchParamsToFilters", () => {
 
   it("parses string dimensions", () => {
     const filters = searchParamsToFilters(
-      new URLSearchParams("model=gpt-4o&strategy=custom-openai&status=error"),
+      new URLSearchParams("model=gpt-4o&strategy=copilot-openai-direct&status=error"),
     );
     expect(filters.model).toBe("gpt-4o");
-    expect(filters.strategy).toBe("custom-openai");
+    expect(filters.strategy).toBe("copilot-openai-direct");
     expect(filters.status).toBe("error");
   });
 
@@ -108,7 +108,6 @@ describe("roundtrip", () => {
       to: 2000,
       model: "claude-3",
       strategy: "copilot-native",
-      upstream: "provider-1",
       account: "default",
       client: "vscode",
       status: "error",

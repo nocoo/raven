@@ -69,14 +69,10 @@ export type PassthroughProtocol = "anthropic" | "openai" | "responses";
 export interface PassthroughStrategyDeps {
   name: StrategyName;
   protocol: PassthroughProtocol;
-  copilot: boolean;
   send(payload: unknown, signal?: AbortSignal): Promise<UpstreamResult<unknown>>;
   allowEffortRepair?: boolean;
   toolCallDebug?: boolean;
   plaintextAgentTasks?: boolean;
-  providerName?: string;
-  providerFormat?: string | null;
-  requireTerminalOnEof?: boolean;
   routingPath?: string;
   copilotModel?: string;
 }
@@ -112,7 +108,7 @@ export function makePassthroughStrategy(
 > {
   const nsMappings = new WeakMap<object, NamespaceToolMapping>();
   const agentAliases = new WeakMap<object, AgentToolAliases>();
-  const isCopilotResponses = deps.protocol === "responses" && deps.copilot;
+  const isCopilotResponses = deps.protocol === "responses";
 
   const modelOf = (req: unknown): string =>
     isRecord(req) && typeof req.model === "string" ? req.model : "";
@@ -210,8 +206,7 @@ export function makePassthroughStrategy(
 
     adaptChunk: (chunk, st, ctx) => {
       st.inlineFailed ||= isInlineStreamError(chunk.event);
-      if (deps.name !== "custom-anthropic")
-        emitUpstreamRawSse(ctx.requestId, { event: chunk.event, data: chunk.data });
+      emitUpstreamRawSse(ctx.requestId, { event: chunk.event, data: chunk.data });
 
       if (deps.protocol === "anthropic") {
         const parsed = parseJsonObject(chunk.data);
@@ -328,20 +323,11 @@ export function makePassthroughStrategy(
     isStreamTerminal: (chunk, st) =>
       deps.protocol === "openai" ? chunk.data === "[DONE]" : st.terminalSeen,
 
-    finalizeStream: (st) => {
-      if (!st.inlineFailed && deps.requireTerminalOnEof && !st.terminalSeen)
-        throw new Error("Truncated stream: terminal response event was not received");
-      return [];
-    },
+    finalizeStream: () => [],
 
-    adaptStreamError: (err) => {
+    adaptStreamError: () => {
       if (deps.name === "copilot-native")
         return streamErrorEvent("anthropic", "Upstream stream error", true);
-      if (deps.name === "protocol-converted") {
-        const message =
-          err instanceof Error ? err.message : "An upstream error occurred during streaming.";
-        return [{ event: "error", data: JSON.stringify({ type: "error", message }) }];
-      }
       return streamErrorEvent(
         deps.protocol,
         deps.protocol === "anthropic"
@@ -355,8 +341,6 @@ export function makePassthroughStrategy(
         model: modelOf(result.req),
         ...(deps.copilotModel ? { copilotModel: deps.copilotModel } : {}),
         ...(deps.routingPath ? { routingPath: deps.routingPath } : {}),
-        ...(deps.providerName ? { upstream: deps.providerName } : {}),
-        ...(deps.providerFormat ? { upstreamFormat: deps.providerFormat } : {}),
       };
       if (result.kind === "error") return base;
 
@@ -391,7 +375,6 @@ export function makePassthroughStrategy(
           inputTokens: nonCachedInputTokens(meta.inputTokens, meta.cachedInputTokens),
           outputTokens: meta.outputTokens,
           cacheReadTokens: meta.cachedInputTokens,
-          ...(deps.name === "protocol-converted" ? { cacheWriteTokens: 0 } : {}),
         };
       }
 
@@ -399,7 +382,7 @@ export function makePassthroughStrategy(
       if (deps.protocol === "anthropic") {
         return {
           ...base,
-          ...(deps.copilot ? { resolvedModel: st.resolvedModel } : {}),
+          resolvedModel: st.resolvedModel,
           inputTokens: st.inputTokens,
           outputTokens: st.outputTokens,
           cacheReadTokens: st.cacheReadTokens,
@@ -414,13 +397,7 @@ export function makePassthroughStrategy(
           inputTokens: st.inputTokens,
           outputTokens: st.outputTokens,
           cacheReadTokens: st.cacheReadTokens,
-          stopReason: deps.copilot
-            ? toolCallCount > 0
-              ? "tool_calls"
-              : "stop"
-            : toolCallCount > 0
-              ? "tool_use"
-              : "end_turn",
+          stopReason: toolCallCount > 0 ? "tool_calls" : "stop",
           toolCallCount,
           ...(deps.toolCallDebug ? { toolCallNames: [...st.toolCallIds] } : {}),
         };
@@ -431,7 +408,6 @@ export function makePassthroughStrategy(
         inputTokens: nonCachedInputTokens(st.inputTokens, st.cacheReadTokens),
         outputTokens: st.outputTokens,
         cacheReadTokens: st.cacheReadTokens,
-        ...(deps.name === "protocol-converted" ? { cacheWriteTokens: 0 } : {}),
       };
     },
   };

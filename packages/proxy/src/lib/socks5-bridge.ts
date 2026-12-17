@@ -1,6 +1,5 @@
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { SocksClient } from "socks";
-import type { UpstreamRecord } from "../core/routing-types";
 import type { State } from "./state";
 
 export interface Socks5BridgeConfig {
@@ -94,16 +93,8 @@ export async function stopBridge(): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-export function getProxyUrl(
-  upstream: "copilot" | "github" | UpstreamRecord,
-  state: State,
-): string | undefined {
-  if (!state.socks5Enabled) return undefined;
-  const needsProxy =
-    upstream === "copilot" || upstream === "github"
-      ? state.socks5CopilotPolicy !== "off"
-      : upstream.use_socks5 === true;
-  if (!needsProxy) return undefined;
+export function getProxyUrl(_upstream: "copilot" | "github", state: State): string | undefined {
+  if (!state.socks5Enabled || state.socks5CopilotPolicy === "off") return undefined;
   if (!bridgePort) throw new Socks5BridgeUnavailableError();
   return `http://127.0.0.1:${bridgePort}`;
 }

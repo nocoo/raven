@@ -108,7 +108,7 @@ export function RequestDetailDrawer({
           </Link>,
           true,
         ],
-        ["Resolved Model", request.routing?.resolved_model ?? request.resolved_model, true],
+        ["Resolved Model", request.resolved_model, true],
         ["Translated Model", request.translated_model || null, true],
         ["Format", request.client_format],
         ["Stream", request.stream ? "Yes" : "No"],
@@ -133,10 +133,9 @@ export function RequestDetailDrawer({
       ],
     },
     {
-      title: "Routing",
+      title: "Execution",
       rows: [
         ["Strategy", request.strategy || null],
-        ["Upstream", request.upstream || null],
         ["Upstream Format", request.upstream_format || null],
         ["Routing Path", request.routing_path || null],
         ["Copilot Model", request.copilot_model || null, true],
@@ -202,58 +201,6 @@ export function RequestDetailDrawer({
               </>
             )}
           </LayerCard>
-
-          {request.routing && (
-            <section
-              aria-label="Routing details"
-              className="rounded-widget border border-basalt-border p-3"
-            >
-              <div className="mb-2 flex items-center gap-2">
-                <h4 className="text-sm font-medium">Routing</h4>
-                {request.routing.diagnostic && (
-                  <Badge tone="info" className="text-xs">
-                    Diagnostic · quota accounted
-                  </Badge>
-                )}
-              </div>
-              <DetailRows
-                rows={[
-                  ["Chosen target", request.routing.upstream_name],
-                  ["Upstream ID", request.routing.upstream_id, true],
-                  ["Rule ID", request.routing.rule_id, true],
-                  ["Period", request.routing.period_id ?? "Default chain", true],
-                  ["Requested model", request.routing.requested_model, true],
-                  ["Resolved model", request.routing.resolved_model, true],
-                  ["Quota window", request.routing.quota_window_id ?? "No quota", true],
-                  ["Multiplier", `${request.routing.multiplier}×`, true],
-                  [
-                    "Weighted usage",
-                    `${request.routing.weighted_tokens.toLocaleString(undefined, { maximumFractionDigits: 6 })} tokens`,
-                    true,
-                  ],
-                  [
-                    "Usage completeness",
-                    request.routing.usage_complete ? "Complete" : "Incomplete",
-                  ],
-                  ["Accounting", request.routing.accounting_healthy ? "Healthy" : "Blocked"],
-                  [
-                    "Admitted at",
-                    <LocalTime
-                      key="a"
-                      timestamp={request.routing.admitted_at}
-                      precision="millisecond"
-                    />,
-                    true,
-                  ],
-                  [
-                    "Skipped candidates",
-                    request.routing.skipped.map((s) => `${s.upstream_id} · ${s.reason}`).join("; "),
-                    true,
-                  ],
-                ]}
-              />
-            </section>
-          )}
 
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs text-basalt-muted-foreground truncate flex-1">

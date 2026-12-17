@@ -8,7 +8,6 @@ import {
   stopBridge,
 } from "../../src/lib/socks5-bridge";
 import type { State } from "../../src/lib/state";
-import { upstreamRecord } from "../helpers/routing";
 
 const makeState = (overrides: Partial<State> = {}): State => ({
   githubToken: null,
@@ -77,14 +76,12 @@ describe("socks5-bridge", () => {
     const disabled = makeState({ socks5Enabled: false });
     expect(getProxyUrl("copilot", disabled)).toBeUndefined();
     expect(getProxyUrl("github", disabled)).toBeUndefined();
-    expect(getProxyUrl(upstreamRecord({ use_socks5: true }), disabled)).toBeUndefined();
 
     // Bridge NOT running -> fail-closed when proxy required
     for (const [target, policy] of [
       ["copilot", "default"],
       ["copilot", "on"],
       ["github", "default"],
-      [upstreamRecord({ use_socks5: true }), "default"],
     ] as const) {
       expect(() =>
         getProxyUrl(target, makeState({ socks5Enabled: true, socks5CopilotPolicy: policy })),
@@ -92,18 +89,6 @@ describe("socks5-bridge", () => {
     }
     expect(
       getProxyUrl("copilot", makeState({ socks5Enabled: true, socks5CopilotPolicy: "off" })),
-    ).toBeUndefined();
-    expect(
-      getProxyUrl(upstreamRecord({ use_socks5: null }), makeState({ socks5Enabled: true })),
-    ).toBeUndefined();
-    expect(
-      getProxyUrl(upstreamRecord({ use_socks5: false }), makeState({ socks5Enabled: true })),
-    ).toBeUndefined();
-    expect(
-      getProxyUrl(
-        upstreamRecord({ use_socks5: undefined as unknown as null }),
-        makeState({ socks5Enabled: true }),
-      ),
     ).toBeUndefined();
 
     // Bridge running -> returns local proxy URL when enabled
@@ -121,15 +106,6 @@ describe("socks5-bridge", () => {
     expect(
       getProxyUrl("github", makeState({ socks5Enabled: true, socks5CopilotPolicy: "default" })),
     ).toBe(url);
-    expect(
-      getProxyUrl(upstreamRecord({ use_socks5: true }), makeState({ socks5Enabled: true })),
-    ).toBe(url);
-    expect(
-      getProxyUrl(upstreamRecord({ use_socks5: false }), makeState({ socks5Enabled: true })),
-    ).toBeUndefined();
-    expect(
-      getProxyUrl(upstreamRecord({ use_socks5: null }), makeState({ socks5Enabled: true })),
-    ).toBeUndefined();
   });
 
   test("handles non-CONNECT 400, unreachable SOCKS5 502, successful echo tunnel, and upstream destroy", async () => {

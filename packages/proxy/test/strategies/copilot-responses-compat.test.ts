@@ -32,7 +32,6 @@ const makeStrategy = (
   makePassthroughStrategy({
     name: "copilot-responses",
     protocol: "responses",
-    copilot: true,
     send: (p, signal) => (opts.send ?? noopSend)(p, signal),
     ...(opts.plaintextAgentTasks ? { plaintextAgentTasks: true } : {}),
   });

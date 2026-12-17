@@ -10,11 +10,9 @@ const ALLOWED_PREFIXES = new Set([
   "ip-policy",
   "keys",
   "requests",
-  "routing-rules",
   "sentinel-status",
   "settings",
   "stats",
-  "upstreams",
 ]);
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in path segments
@@ -24,9 +22,7 @@ function isPostOnlySubpath(segments: string[]): boolean {
   const joined = segments.join("/");
   return (
     joined === "settings/socks5/test" ||
-    (segments[0] === "upstreams" &&
-      ((segments.length === 3 && segments[2] === "test") ||
-        (segments.length === 4 && segments[2] === "models" && segments[3] === "refresh"))) ||
+    joined === "copilot/models/refresh" ||
     (segments[0] === "keys" && segments.length === 3 && segments[2] === "revoke")
   );
 }
@@ -56,7 +52,7 @@ async function handle(
   }
 
   let body: string | undefined;
-  if (method === "POST" || method === "PUT" || method === "PATCH") {
+  if (method === "POST" || method === "PUT") {
     const raw = await request.text();
     if (raw.length > 0) {
       try {
@@ -101,5 +97,4 @@ async function handle(
 export const GET = handle;
 export const POST = handle;
 export const PUT = handle;
-export const PATCH = handle;
 export const DELETE = handle;

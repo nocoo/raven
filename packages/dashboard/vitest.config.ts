@@ -26,7 +26,6 @@ export default defineConfig({
         "src/lib/chart-config.ts",
         // Pure type definitions (zero runtime code)
         "src/lib/types.ts",
-        "src/lib/routing-types.ts",
         // Trivial browser-only hooks
         "src/hooks/use-mobile.tsx",
       ],

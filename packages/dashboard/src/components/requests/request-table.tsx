@@ -118,7 +118,6 @@ const COLUMNS: ReadonlyArray<{
   },
   { key: "stream", label: "Stream", cellClass: muted, render: (r) => (r.stream ? "yes" : "no") },
   { key: "strategy", label: "Strategy", cellClass: muted, render: (r) => r.strategy || "—" },
-  { key: "upstream", label: "Upstream", cellClass: muted, render: (r) => r.upstream || "—" },
   {
     key: "protocol_mode",
     label: "Protocol",

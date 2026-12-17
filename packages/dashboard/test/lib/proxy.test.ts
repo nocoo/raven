@@ -170,22 +170,21 @@ describe("proxyFetch", () => {
     }
   });
 
-  it("preserves the structured conflict body so BFFs can identify references", async () => {
+  it("preserves structured error details from proxy responses", async () => {
     const { proxyFetch } = await importProxy();
     const detail = {
-      message: "Rule is in use",
-      type: "reference_conflict",
-      references: [{ id: "key:fixture", name: "Work laptop", rule_id: "rule:work" }],
+      message: "Key not found",
+      type: "not_found",
     };
-    fetchSpy.mockResolvedValueOnce(Response.json({ error: detail }, { status: 409 }));
-    await expect(
-      proxyFetch("/api/routing-rules/rule%3Awork", { method: "DELETE" }),
-    ).rejects.toMatchObject({
-      name: "ProxyError",
-      message: detail.message,
-      statusCode: 409,
-      detail,
-    });
+    fetchSpy.mockResolvedValueOnce(Response.json({ error: detail }, { status: 404 }));
+    await expect(proxyFetch("/api/keys/key%3Amissing", { method: "DELETE" })).rejects.toMatchObject(
+      {
+        name: "ProxyError",
+        message: detail.message,
+        statusCode: 404,
+        detail,
+      },
+    );
   });
 
   it("throws ProxyError with statusText in message", async () => {

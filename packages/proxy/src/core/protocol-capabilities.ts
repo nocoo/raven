@@ -1,5 +1,5 @@
+import type { CatalogModel } from "./api-types";
 import type { UpstreamProtocol } from "./router";
-import type { CatalogModel, UpstreamFormat, UpstreamRecord } from "./routing-types";
 
 export interface NativeProtocolEvidence {
   upstream: "copilot";
@@ -116,16 +116,6 @@ export const nativeProtocolEvidence: readonly NativeProtocolEvidence[] = EVIDENC
   }),
 );
 
-export type ProtocolProvider = Pick<UpstreamRecord, "id" | "kind" | "format" | "models">;
-
-export function formatProtocol(format: UpstreamFormat): UpstreamProtocol {
-  return format === "anthropic_messages"
-    ? "anthropic"
-    : format === "chat_completions"
-      ? "openai"
-      : "responses";
-}
-
 export function declaredProtocols(model: CatalogModel | undefined): UpstreamProtocol[] {
   const endpoints = model?.supported_endpoints;
   if (!Array.isArray(endpoints)) return [];
@@ -144,23 +134,15 @@ export function declaredProtocols(model: CatalogModel | undefined): UpstreamProt
 }
 
 export function nativeCapabilities(
-  provider: ProtocolProvider,
+  models: readonly CatalogModel[],
   model: string,
   stream: boolean,
   evidence: readonly NativeProtocolEvidence[] = nativeProtocolEvidence,
 ) {
-  const verified =
-    provider.kind === "copilot"
-      ? evidence.filter(
-          (e) => e.upstream === provider.kind && e.model === model && e.stream === stream,
-        )
-      : [];
-  const declared =
-    provider.kind === "copilot"
-      ? declaredProtocols(provider.models.find((e) => e.id === model))
-      : provider.format
-        ? [formatProtocol(provider.format)]
-        : [];
+  const verified = evidence.filter(
+    (e) => e.upstream === "copilot" && e.model === model && e.stream === stream,
+  );
+  const declared = declaredProtocols(models.find((e) => e.id === model));
   return [...new Set([...declared, ...verified.map((e) => e.protocol)])]
     .map((protocol) => ({ protocol, evidence: verified.find((e) => e.protocol === protocol) }))
     .sort((a, b) => Number(Boolean(b.evidence)) - Number(Boolean(a.evidence)));

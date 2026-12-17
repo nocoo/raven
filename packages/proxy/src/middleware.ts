@@ -2,9 +2,8 @@ import { timingSafeEqual as cryptoTimingSafeEqual } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { COPILOT_RULE_ID } from "./core/routing-types.ts";
 import { readIPPolicy } from "./db/ip-policy";
-import { validateApiKey } from "./db/keys.ts";
+import { validateApiKey } from "./db/keys";
 import { allowsIP, isLoopback, normalizeIP, parseRules, resolveClientIP } from "./lib/ip-access";
 import { state } from "./lib/state.ts";
 import { generateRequestId } from "./util/id";
@@ -17,8 +16,7 @@ declare module "hono" {
     ipSource: string;
     keyName: string;
     keyId: string;
-    ruleId: string;
-    routingDb: Database;
+    db: Database;
   }
 }
 
@@ -53,14 +51,12 @@ export function apiKeyAuth(opts: ApiKeyAuthOpts) {
 
     let keyName: string;
     let keyId: string;
-    let ruleId: string;
     if (token.startsWith("rk-")) {
       const rec = validateApiKey(db, token);
       if (!rec) return unauthorized(c, "Invalid API key");
-      ({ name: keyName, id: keyId, rule_id: ruleId } = rec);
+      ({ name: keyName, id: keyId } = rec);
     } else if (envApiKey && timingSafeEqual(token, envApiKey)) {
       keyName = keyId = "env:default";
-      ruleId = COPILOT_RULE_ID;
     } else {
       return unauthorized(c, "Invalid API key");
     }
@@ -106,8 +102,7 @@ export function apiKeyAuth(opts: ApiKeyAuthOpts) {
 
     c.set("keyName", keyName);
     c.set("keyId", keyId);
-    c.set("ruleId", ruleId);
-    c.set("routingDb", db);
+    c.set("db", db);
     await next();
   });
 }

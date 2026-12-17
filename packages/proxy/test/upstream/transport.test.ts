@@ -8,9 +8,7 @@ import { SystemoneUpstreamError } from "../../src/protocols/native-json";
 import {
   hasAgentHistory,
   hasVisionContent,
-  joinCustomApiUrl,
   prepareCopilotNativeRequest,
-  sanitizeAnthropicPayload,
   withStreamingUsage,
 } from "../../src/upstream/copilot-payloads";
 import {
@@ -19,10 +17,8 @@ import {
   sendCopilotNativeJson,
   sendCopilotOpenAI,
   sendCopilotResponses,
-  sendCustom,
 } from "../../src/upstream/transport";
 import { CopilotNativeJsonUpstreamError } from "../../src/upstream/types";
-import { upstreamRecord } from "../helpers/routing";
 
 const SAVED = {
   copilotToken: state.copilotToken,
@@ -52,15 +48,6 @@ const jsonResp = (body: unknown, status = 200) =>
   });
 
 describe("copilot-payloads helpers", () => {
-  test("joinCustomApiUrl normalizes /v1 prefix and trailing slashes", () => {
-    expect(joinCustomApiUrl("https://api.example.com/", "/messages")).toBe(
-      "https://api.example.com/v1/messages",
-    );
-    expect(joinCustomApiUrl("https://api.example.com/v1/", "chat/completions")).toBe(
-      "https://api.example.com/v1/chat/completions",
-    );
-  });
-
   test("withStreamingUsage injects include_usage only when enabled and streaming", () => {
     expect(withStreamingUsage({ stream: true }, true)).toEqual({
       stream: true,
@@ -85,21 +72,6 @@ describe("copilot-payloads helpers", () => {
     ).toBe(true);
     expect(hasAgentHistory({ model: "m", input: "text" })).toBe(false);
     expect(hasAgentHistory({ model: "m", input: [{ type: "function_call" }] })).toBe(true);
-  });
-
-  test("sanitizeAnthropicPayload strips context_management and null fields", () => {
-    const out = sanitizeAnthropicPayload({
-      model: "claude",
-      max_tokens: 16,
-      messages: [],
-      tools: null,
-      tool_choice: null,
-      output_config: { effort: "high" },
-      context_management: { edits: [] },
-    } as unknown as AnthropicMessagesPayload);
-    expect(out).not.toHaveProperty("context_management");
-    expect(out).not.toHaveProperty("tools");
-    expect(out.output_config).toEqual({ effort: "high" });
   });
 
   test("prepareCopilotNativeRequest strips defer_loading/strict, empty thinking, and merges betas", () => {
@@ -276,34 +248,5 @@ describe("sendCopilotNativeJson & sendCustom", () => {
     expect(res.failed).toBe(true);
     expect(res.data).toBeNull();
     expect(res.text).not.toContain("tok-1");
-  });
-
-  test("sendCustom dispatches JSON, SSE, proxyUrl, and throws HTTPError on failure", async () => {
-    vi.spyOn(socks5, "getProxyUrl").mockReturnValue("http://127.0.0.1:1081");
-    const provider = upstreamRecord({
-      kind: "custom",
-      name: "ext",
-      format: null,
-      base_url: "https://ext.invalid",
-      api_key: "sk-1",
-    });
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResp({ ok: true }))
-      .mockResolvedValueOnce(new Response("boom", { status: 502 }));
-
-    expect(
-      await sendCustom(provider, "responses", { model: "m", input: "hi" }, false, {
-        fetch: fetcher,
-      }),
-    ).toEqual({
-      ok: true,
-    });
-    expect(fetcher.mock.calls[0]?.[0]).toBe("https://ext.invalid/v1/responses");
-    await expect(
-      sendCustom(provider, "messages", { model: "m", messages: [], max_tokens: 1 }, false, {
-        fetch: fetcher,
-      }),
-    ).rejects.toBeInstanceOf(HTTPError);
   });
 });

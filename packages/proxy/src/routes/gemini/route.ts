@@ -1,12 +1,10 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { dispatch } from "../../composition";
-import { resolveRouting } from "../../composition/routing";
 import { buildContext } from "../../core/context";
 import { logRequestError, logRequestStart, logRequestSuccess } from "../../core/request-log";
 import { pickStrategy } from "../../core/router";
-import { RoutingError } from "../../core/routing-types";
-import { projectCatalog } from "../../db/catalog";
-import { ClientInputError, forwardError } from "../../lib/error";
+import { getCopilotCatalog, projectCopilotModels } from "../../db/copilot-catalog";
+import { ApiError, ClientInputError, forwardError } from "../../lib/error";
 import { getTokenCount } from "../../lib/tokenizer";
 import {
   geminiToChat,
@@ -34,7 +32,7 @@ export const geminiErrorResponses: MiddlewareHandler = async (c, next) => {
 export const geminiRoutes = new Hono();
 
 function modelCatalog(c: Parameters<typeof buildContext>[0]) {
-  return projectCatalog(c.get("routingDb"))
+  return projectCopilotModels(c.get("db"))
     .filter((model) => {
       const caps = model.capabilities as { type?: string } | undefined;
       if (caps?.type && caps.type !== "chat") return false;
@@ -90,6 +88,7 @@ geminiRoutes.post("/:operation{.+}", async (c) => {
       method === "countTokens"
         ? parseGeminiTokenRequest(body, model)
         : parseGeminiRequest(body, model, stream);
+    ctx.requestedModel = model;
     logRequestStart(ctx, model, {
       messageCount: payload.contents.length,
       toolCount: payload.tools?.flatMap((tool) => tool.functionDeclarations).length ?? 0,
@@ -98,19 +97,13 @@ geminiRoutes.post("/:operation{.+}", async (c) => {
       dispatchOwnsLog = true;
       return await dispatch(c, ctx, payload, "gemini");
     }
-    const selection = resolveRouting(c, ctx, model);
-    const decision = pickStrategy({
-      protocol: "gemini",
-      model: selection.resolved_model,
-      requestedModel: model,
-      provider: selection.upstream,
-      allowConversion: selection.allow_conversion,
-    });
+    const models = getCopilotCatalog(c.get("db")).models;
+    const decision = pickStrategy({ protocol: "gemini", model, models });
     if (decision.kind === "reject")
-      throw new RoutingError(decision.message, decision.errorType, decision.status as 400 | 503);
-    const metadata = selection.upstream.models.find((entry) => entry.id === decision.model);
+      throw new ApiError(decision.message, decision.errorType, decision.status as 400 | 503);
+    const metadata = models.find((entry) => entry.id === decision.model);
     if (!metadata?.capabilities)
-      throw new RoutingError(
+      throw new ApiError(
         "Token estimation is unavailable for this model",
         "token_estimate_unavailable",
         503,

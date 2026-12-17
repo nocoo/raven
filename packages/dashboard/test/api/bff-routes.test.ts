@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELETE, GET, PATCH, POST, PUT } from "@/app/api/[...path]/route";
+import { DELETE, GET, POST, PUT } from "@/app/api/[...path]/route";
 
 const mockFetch = vi.fn();
 
@@ -29,21 +29,9 @@ describe("BFF catch-all /api/[...path]", () => {
     ["GET", GET, ["ip-lookup"], "/api/ip-lookup?ip=%3A%3A1", 200, undefined],
     ["GET", GET, ["keys", "a/b", "ip-policy"], "/api/keys/a%2Fb/ip-policy", 200, undefined],
     ["POST", POST, ["keys"], "/api/keys", 201, '{"name":"laptop"}'],
-    ["PATCH", PATCH, ["keys", "k:1/s"], "/api/keys/k%3A1%2Fs", 200, '{"rule_id":"r1"}'],
     ["POST", POST, ["keys", "k1", "revoke"], "/api/keys/k1/revoke", 200, ""],
     ["DELETE", DELETE, ["keys", "k1"], "/api/keys/k1", 200, undefined],
-    ["POST", POST, ["routing-rules"], "/api/routing-rules", 201, '{"name":"r"}'],
-    ["PUT", PUT, ["routing-rules", "r:1/s"], "/api/routing-rules/r%3A1%2Fs", 200, '{"name":"r"}'],
-    ["POST", POST, ["upstreams"], "/api/upstreams", 201, '{"name":"u"}'],
-    [
-      "POST",
-      POST,
-      ["upstreams", "u1", "models", "refresh"],
-      "/api/upstreams/u1/models/refresh",
-      200,
-      "",
-    ],
-    ["POST", POST, ["upstreams", "u1", "test"], "/api/upstreams/u1/test", 200, '{"model":"raw/m"}'],
+    ["POST", POST, ["copilot", "models", "refresh"], "/api/copilot/models/refresh", 200, ""],
     ["PUT", PUT, ["settings", "socks5"], "/api/settings/socks5", 200, '{"enabled":true}'],
     [
       "POST",
@@ -99,6 +87,8 @@ describe("BFF catch-all /api/[...path]", () => {
   it.each([
     [[]],
     [["unknown"]],
+    [["routing-rules"]],
+    [["upstreams"]],
     [["live"]],
     [["settings", ".."]],
     [["settings", "."]],
@@ -111,8 +101,7 @@ describe("BFF catch-all /api/[...path]", () => {
   });
 
   it.each([
-    [["upstreams", "u1", "models", "refresh"]],
-    [["upstreams", "u1", "test"]],
+    [["copilot", "models", "refresh"]],
     [["settings", "socks5", "test"]],
     [["keys", "k1", "revoke"]],
   ])("rejects GET on POST-only endpoint %j with 405", async (path) => {
@@ -123,33 +112,32 @@ describe("BFF catch-all /api/[...path]", () => {
 
   it("rejects malformed JSON body on mutating methods with 400 before fetch", async () => {
     const res = await POST(
-      new Request("http://dashboard.test/api/upstreams", { method: "POST", body: "{bad" }),
-      ctx(["upstreams"]),
+      new Request("http://dashboard.test/api/keys", { method: "POST", body: "{bad" }),
+      ctx(["keys"]),
     );
     expect(res.status).toBe(400);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("passes through upstream error status and structured payload verbatim", async () => {
-    const conflict = {
+    const notFound = {
       error: {
-        message: "Used by key",
-        type: "reference_conflict",
-        references: [{ kind: "key", id: "k1", name: "Laptop" }],
+        message: "Key not found",
+        type: "not_found",
       },
     };
     mockFetch.mockResolvedValueOnce(
-      new Response(JSON.stringify(conflict), {
-        status: 409,
+      new Response(JSON.stringify(notFound), {
+        status: 404,
         headers: { "content-type": "application/json" },
       }),
     );
     const res = await DELETE(
-      new Request("http://dashboard.test/api/routing-rules/r1", { method: "DELETE" }),
-      ctx(["routing-rules", "r1"]),
+      new Request("http://dashboard.test/api/keys/k1", { method: "DELETE" }),
+      ctx(["keys", "k1"]),
     );
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual(conflict);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(notFound);
   });
 
   it.each([new Error("network down"), "raw-secret"])(

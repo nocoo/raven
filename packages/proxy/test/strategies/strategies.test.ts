@@ -67,7 +67,6 @@ describe("strategy edge cases", () => {
     const s = makePassthroughStrategy({
       name: "copilot-native",
       protocol: "anthropic",
-      copilot: true,
       send,
       copilotModel: "claude",
     });

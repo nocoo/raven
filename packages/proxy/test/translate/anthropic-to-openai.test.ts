@@ -185,34 +185,23 @@ describe("translateToOpenAI", () => {
       expect(translateToOpenAI(makeRequest({ model: input })).model).toBe(expected);
     }
 
-    for (const [thinking, targetFormat, expected] of [
-      [{ type: "enabled" as const, budget_tokens: 15000 }, "openai-reasoning" as const, "high"],
-      [{ type: "enabled" as const, budget_tokens: 5000 }, "openai-reasoning" as const, "medium"],
-      [{ type: "enabled" as const, budget_tokens: 3000 }, "openai-reasoning" as const, "low"],
-      [{ type: "enabled" as const, budget_tokens: 1000 }, "openai-reasoning" as const, "minimal"],
-      [{ type: "enabled" as const, budget_tokens: null }, "openai-reasoning" as const, "minimal"],
-      [{ type: "enabled" as const, budget_tokens: 10000 }, "copilot" as const, undefined],
-      [null, "openai-reasoning" as const, undefined],
-    ] as const) {
-      expect(translateToOpenAI(makeRequest({ thinking }), { targetFormat }).reasoning_effort).toBe(
-        expected,
-      );
-    }
+    expect(
+      translateToOpenAI(makeRequest({ thinking: { type: "enabled", budget_tokens: 15000 } }))
+        .reasoning_effort,
+    ).toBeUndefined();
 
-    for (const [model, targetFormat, rewrite] of [
-      ["gpt-5.4", "copilot" as const, true],
-      ["gpt-5.4-mini", "copilot" as const, true],
-      ["o3-mini", "openai-reasoning" as const, true],
-      ["gpt-5.2", "copilot" as const, false],
-      ["gpt-5.4", "openai" as const, false],
+    for (const [model, rewrite] of [
+      ["gpt-5.4", true],
+      ["gpt-5.4-mini", true],
+      ["gpt-5.2", false],
     ] as const) {
-      const out = translateToOpenAI(makeRequest({ model, max_tokens: 256 }), { targetFormat });
+      const out = translateToOpenAI(makeRequest({ model, max_tokens: 256 }));
       expect(out.max_tokens).toBe(rewrite ? undefined : 256);
       expect(out.max_completion_tokens).toBe(rewrite ? 256 : undefined);
     }
     const noMax = makeRequest({ model: "gpt-5.4" });
     delete (noMax as { max_tokens?: number }).max_tokens;
-    const outNoMax = translateToOpenAI(noMax, { targetFormat: "copilot" });
+    const outNoMax = translateToOpenAI(noMax);
     expect(outNoMax.max_tokens).toBeUndefined();
     expect(outNoMax.max_completion_tokens).toBeUndefined();
   });

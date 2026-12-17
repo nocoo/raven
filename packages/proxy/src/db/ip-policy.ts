@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { RoutingError } from "../core/routing-types";
+import { ApiError } from "../lib/error";
 import { parseRules } from "../lib/ip-access";
 import { getSetting, setSetting } from "./settings";
 
@@ -12,15 +12,15 @@ export type IPPolicy = z.infer<typeof ipPolicySchema>;
 
 export function validateIPPolicy(value: unknown): IPPolicy {
   const result = ipPolicySchema.safeParse(value);
-  if (!result.success) throw new RoutingError("Expected an enabled flag and an array of IP rules");
+  if (!result.success) throw new ApiError("Expected an enabled flag and an array of IP rules");
   const policy = result.data;
   try {
     policy.ranges = parseRules(policy.ranges).map((rule) => rule.original);
   } catch {
-    throw new RoutingError("Invalid IPv4/IPv6 address, CIDR or range");
+    throw new ApiError("Invalid IPv4/IPv6 address, CIDR or range");
   }
   if (policy.enabled && policy.ranges.length === 0)
-    throw new RoutingError("A whitelist needs at least one IP rule");
+    throw new ApiError("A whitelist needs at least one IP rule");
   return policy;
 }
 
@@ -34,7 +34,7 @@ export function initIPPolicies(db: Database): void {
 
 export function readIPPolicy(db: Database, keyId: string): IPPolicy {
   if (!db.query("SELECT id FROM api_keys WHERE id = ?").get(keyId))
-    throw new RoutingError("Key not found", "not_found", 404);
+    throw new ApiError("Key not found", "not_found", 404);
   const row = db
     .query("SELECT enabled, ranges FROM key_ip_policies WHERE key_id = ?")
     .get(keyId) as { enabled: number; ranges: string } | null;
@@ -70,13 +70,13 @@ export function writeGlobalIPPolicy(
   const result = ipPolicySchema
     .extend({ trusted_proxies: z.array(z.string()).max(256) })
     .safeParse(value);
-  if (!result.success) throw new RoutingError("Invalid global IP policy");
+  if (!result.success) throw new ApiError("Invalid global IP policy");
   const policy = validateIPPolicy({ enabled: result.data.enabled, ranges: result.data.ranges });
   let trusted: string[];
   try {
     trusted = parseRules(result.data.trusted_proxies).map((rule) => rule.original);
   } catch {
-    throw new RoutingError("Invalid trusted proxy rules");
+    throw new ApiError("Invalid trusted proxy rules");
   }
   db.transaction(() => {
     setSetting(db, "ip_whitelist_enabled", String(policy.enabled));

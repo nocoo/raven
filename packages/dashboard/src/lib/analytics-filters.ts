@@ -9,7 +9,6 @@ export interface AnalyticsFilters {
   model?: string;
   resolved_model?: string;
   strategy?: string;
-  upstream?: string;
   account?: string;
   key_id?: string;
   client_ip?: string;
@@ -38,7 +37,6 @@ const FILTER_SCHEMA: ReadonlyArray<
   ["model", "string", "Model"],
   ["resolved_model", "string", "Resolved Model"],
   ["strategy", "string", "Strategy"],
-  ["upstream", "string", "Upstream"],
   ["account", "string", "Key name"],
   ["client_ip", "string", "IP"],
   ["key_id", "string", "Key"],

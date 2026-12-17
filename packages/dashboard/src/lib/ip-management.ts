@@ -1,5 +1,5 @@
 import { fillActivity } from "./monitor";
-import { routingRequest, jsonRequest } from "./routing-client";
+import { apiRequest, jsonRequest } from "./api-client";
 
 export interface IPPolicy {
   enabled: boolean;
@@ -40,11 +40,11 @@ export function policyPayload(enabled: boolean, ranges: string, trusted?: string
     ...(trusted === undefined ? {} : { trusted_proxies: lines(trusted) }),
   };
 }
-export const loadIPPolicy = (keyId?: string) => routingRequest<IPPolicy>(ipPolicyPath(keyId));
+export const loadIPPolicy = (keyId?: string) => apiRequest<IPPolicy>(ipPolicyPath(keyId));
 export const saveIPPolicy = (policy: IPPolicy, keyId?: string) =>
-  routingRequest<IPPolicy>(ipPolicyPath(keyId), jsonRequest("PUT", policy));
+  apiRequest<IPPolicy>(ipPolicyPath(keyId), jsonRequest("PUT", policy));
 export const locateIP = (ip: string) =>
-  routingRequest<IPLocation>(`/api/ip-lookup?ip=${encodeURIComponent(ip)}`);
+  apiRequest<IPLocation>(`/api/ip-lookup?ip=${encodeURIComponent(ip)}`);
 
 export function ipActivitySeries(
   data: import("./types").GroupedTimeseries,

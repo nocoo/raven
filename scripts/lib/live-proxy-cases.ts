@@ -45,7 +45,7 @@ function makeCase(
   kind: LiveKind,
   stream: boolean,
 ): LiveCase {
-  const resolvedModel = model === "auto" ? "gpt-5.6-sol" : model;
+  const resolvedModel = model;
   const upstreamFormat: UpstreamProtocol =
     resolvedModel === "gemini-4-neon" ? "openai" : "responses";
   const strategy: StrategyName =
@@ -232,9 +232,6 @@ const textCases = models.flatMap((model) =>
 export const liveCases: readonly LiveCase[] = [
   ...textCases.filter((item) => item.clientFormat === item.upstreamFormat),
   ...textCases.filter((item) => item.clientFormat !== item.upstreamFormat),
-  ...baseProtocols.flatMap((protocol) =>
-    [false, true].map((stream) => makeCase("auto", protocol, "text", stream)),
-  ),
   ...models.flatMap((model) =>
     protocolsFor(model).flatMap((protocol) =>
       [false, true].map((stream) => makeCase(model, protocol, "tool", stream)),

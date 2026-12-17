@@ -1,16 +1,13 @@
 import type { Context } from "hono";
 import type { SSEMessage } from "hono/streaming";
+import type { CatalogModel } from "../core/api-types";
 import type { RequestContext } from "../core/context";
-import { logRequestError, routingLog } from "../core/request-log";
-import {
-  type ClientProtocol,
-  declaredProtocols,
-  pickStrategy,
-  type StrategyDecision,
-} from "../core/router";
-import { RoutingError, type UpstreamRecord } from "../core/routing-types";
+import { logRequestError, upstreamLog } from "../core/request-log";
+import { type ClientProtocol, pickStrategy, type StrategyDecision } from "../core/router";
 import { execute } from "../core/runner";
 import type { Strategy } from "../core/strategy";
+import { getCopilotCatalog } from "../db/copilot-catalog";
+import { ApiError } from "../lib/error";
 import { checkRateLimit } from "../lib/rate-limit";
 import { state } from "../lib/state";
 import { type PreprocessedRequest, preprocessPayload } from "../protocols/anthropic/preprocess";
@@ -29,7 +26,6 @@ import {
   sendCopilotNativeJson,
   sendCopilotOpenAI,
   sendCopilotResponses,
-  sendCustom,
 } from "../upstream/transport";
 import type {
   ChatCompletionsPayload,
@@ -39,7 +35,6 @@ import type {
 } from "../upstream/types";
 import { logEmitter } from "../util/logger";
 import type { ServerSentEvent } from "../util/sse";
-import { accountedFetch, resolveRouting } from "./routing";
 
 export type GenerationPayload =
   | AnthropicMessagesPayload
@@ -65,7 +60,7 @@ export interface BuildStrategyDeps {
   toolCallDebug: boolean;
   includeUsage?: boolean;
   allowEffortRepair?: boolean;
-  provider: UpstreamRecord;
+  models?: readonly CatalogModel[];
   transport?: ModelHttpConfig;
   anthropicBeta?: string | null;
   sanitizeOrphanedToolResults?: boolean;
@@ -86,42 +81,27 @@ const TRANSLATION_MODES: Record<string, TranslationMode> = {
 export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDeps): AnyStrategy {
   if (decision.kind !== "ok")
     throw new Error("buildStrategy requires an accepted endpoint decision");
-  const { provider } = deps;
-  const copilot = provider.kind === "copilot";
   const cfg: ModelHttpConfig = {
     ...deps.transport,
-    requestUsage: provider.quota !== null,
     ...(decision.name === "gemini-chat" ? { allowReplay: false } : {}),
   };
 
   const sendFor = (proto: "openai" | "anthropic" | "responses") => {
     if (proto === "openai") {
-      return (wire: unknown, signal?: AbortSignal) => {
-        const p = wire as ChatCompletionsPayload;
-        return copilot
-          ? sendCopilotOpenAI(p, cfg, signal)
-          : sendCustom(provider, "chat/completions", p, !!p.stream, cfg, signal);
-      };
+      return (wire: unknown, signal?: AbortSignal) =>
+        sendCopilotOpenAI(wire as ChatCompletionsPayload, cfg, signal);
     }
     if (proto === "anthropic") {
-      return (wire: unknown, signal?: AbortSignal) => {
-        const p = wire as AnthropicMessagesPayload;
-        return copilot
-          ? sendCopilotNative(
-              p,
-              { copilotModel: decision.model, anthropicBeta: deps.anthropicBeta ?? null },
-              cfg,
-              signal,
-            )
-          : sendCustom(provider, "messages", p, !!p.stream, cfg, signal);
-      };
+      return (wire: unknown, signal?: AbortSignal) =>
+        sendCopilotNative(
+          wire as AnthropicMessagesPayload,
+          { copilotModel: decision.model, anthropicBeta: deps.anthropicBeta ?? null },
+          cfg,
+          signal,
+        );
     }
-    return (wire: unknown, signal?: AbortSignal) => {
-      const p = wire as ResponsesPayload;
-      return copilot
-        ? sendCopilotResponses(p, cfg, signal)
-        : sendCustom(provider, "responses", p, !!p.stream, cfg, signal);
-    };
+    return (wire: unknown, signal?: AbortSignal) =>
+      sendCopilotResponses(wire as ResponsesPayload, cfg, signal);
   };
 
   switch (decision.name) {
@@ -154,28 +134,16 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
       return makePassthroughStrategy({
         name: "copilot-native",
         protocol: "anthropic",
-        copilot: true,
         send: sendFor("anthropic"),
         allowEffortRepair: deps.allowEffortRepair !== false && cfg.allowReplay !== false,
         routingPath: "native",
         copilotModel: decision.model,
       }) as unknown as AnyStrategy;
 
-    case "custom-anthropic":
-      return makePassthroughStrategy({
-        name: "custom-anthropic",
-        protocol: "anthropic",
-        copilot: false,
-        send: sendFor("anthropic"),
-        providerName: provider.name,
-        providerFormat: provider.format,
-      }) as unknown as AnyStrategy;
-
     case "copilot-openai-direct":
       return makePassthroughStrategy({
         name: "copilot-openai-direct",
         protocol: "openai",
-        copilot: true,
         send: sendFor("openai"),
         toolCallDebug: deps.toolCallDebug,
       }) as unknown as AnyStrategy;
@@ -184,31 +152,8 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
       return makePassthroughStrategy({
         name: "copilot-responses",
         protocol: "responses",
-        copilot: true,
         send: sendFor("responses"),
         plaintextAgentTasks: deps.plaintextAgentTasks ?? false,
-      }) as unknown as AnyStrategy;
-
-    case "custom-openai":
-      if (decision.clientProtocol === "anthropic") {
-        return makeTranslatedStrategy({
-          name: "custom-openai",
-          mode: "messages-to-chat",
-          send: sendFor("openai"),
-          originalModel: decision.model,
-          toolCallDebug: deps.toolCallDebug,
-          providerName: provider.name,
-          providerFormat: provider.format,
-        }) as unknown as AnyStrategy;
-      }
-      return makePassthroughStrategy({
-        name: "custom-openai",
-        protocol: "openai",
-        copilot: false,
-        send: sendFor("openai"),
-        toolCallDebug: deps.toolCallDebug,
-        providerName: provider.name,
-        providerFormat: provider.format,
       }) as unknown as AnyStrategy;
 
     case "copilot-translated":
@@ -225,7 +170,7 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
         name: "copilot-chat-via-responses",
         mode: "chat-to-responses",
         send: sendFor("responses"),
-        includeUsage: provider.quota !== null,
+        includeUsage: deps.includeUsage ?? false,
         toolCallDebug: deps.toolCallDebug,
       }) as unknown as AnyStrategy;
 
@@ -236,7 +181,7 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
         mode: "gemini-to-chat",
         send: (wire, signal) => {
           const p = wire as ChatCompletionsPayload;
-          if (!copilot || p.max_tokens == null) return sendChat(p, signal);
+          if (p.max_tokens == null) return sendChat(p, signal);
           const { max_tokens, ...rest } = p;
           return sendChat({ ...rest, max_completion_tokens: max_tokens }, signal);
         },
@@ -256,16 +201,6 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
       ) {
         throw new Error("Native Copilot JSON cannot be converted");
       }
-      if (decision.clientProtocol === "responses" && decision.upstreamProtocol === "responses") {
-        return makePassthroughStrategy({
-          name: "protocol-converted",
-          protocol: "responses",
-          copilot: false,
-          send: sendFor("responses"),
-          requireTerminalOnEof: true,
-          routingPath: "responses-passthrough",
-        }) as unknown as AnyStrategy;
-      }
       const mode = TRANSLATION_MODES[`${decision.clientProtocol}:${decision.upstreamProtocol}`];
       if (!mode)
         throw new Error(
@@ -277,7 +212,7 @@ export function buildStrategy(decision: StrategyDecision, deps: BuildStrategyDep
         send: sendFor(decision.upstreamProtocol),
         includeUsage: deps.includeUsage ?? false,
         exactModel: true,
-        copilotSanitize: copilot && decision.clientProtocol === "anthropic",
+        copilotSanitize: decision.clientProtocol === "anthropic",
         sanitizeOrphanedToolResults: deps.sanitizeOrphanedToolResults ?? false,
         reorderToolResults: deps.reorderToolResults ?? false,
       }) as unknown as AnyStrategy;
@@ -289,7 +224,7 @@ function prepareInput(
   payload: GenerationPayload,
   protocol: ClientProtocol,
   decision: OkDecision,
-  provider: UpstreamRecord,
+  models: readonly CatalogModel[],
   deps: BuildStrategyDeps,
   preprocessed?: PreprocessedRequest | null,
 ): unknown {
@@ -302,17 +237,11 @@ function prepareInput(
         : preprocessPayload(
             messages,
             deps.anthropicBeta ?? null,
-            provider.models.map((m) => m.id),
+            models.map((m) => m.id),
           ).payload;
     }
-    if (decision.name === "copilot-translated" || decision.name === "custom-openai") {
+    if (decision.name === "copilot-translated") {
       const translated = translateToOpenAI(messages, {
-        targetFormat:
-          provider.kind === "copilot"
-            ? "copilot"
-            : provider.supports_reasoning
-              ? "openai-reasoning"
-              : "openai",
         anthropicBeta: deps.anthropicBeta ?? null,
         sanitizeOrphanedToolResults: deps.sanitizeOrphanedToolResults ?? false,
         reorderToolResults: deps.reorderToolResults ?? false,
@@ -333,48 +262,48 @@ export async function dispatch(
 ): Promise<Response> {
   let executionOwnsLog = false;
   try {
-    const selection = resolveRouting(c, ctx, payload.model);
+    const db = c.get("db");
+    const models = db
+      ? getCopilotCatalog(db).models
+      : ((state.models?.data as unknown as CatalogModel[] | undefined) ?? []);
+    ctx.requestedModel = payload.model;
+
     const decision = pickStrategy({
       protocol,
-      model: selection.resolved_model,
-      requestedModel: selection.requested_model,
-      provider: selection.upstream,
-      allowConversion: selection.allow_conversion,
+      model: payload.model,
+      models,
       anthropicBeta: ctx.anthropicBeta,
       stream: ctx.stream,
       ...(imageEndpoint ? { imageEndpoint } : {}),
     });
     if (decision.kind === "reject")
-      throw new RoutingError(decision.message, decision.errorType, decision.status as 400 | 503);
-    selection.resolved_model = decision.model;
+      throw new ApiError(decision.message, decision.errorType, decision.status as 400 | 503);
     ctx.upstreamProtocol = decision.upstreamProtocol;
 
     const resolvedPayload = { ...payload, model: decision.model };
     const preprocessed =
-      protocol === "anthropic" && selection.upstream.kind === "copilot"
+      protocol === "anthropic"
         ? preprocessPayload(
             resolvedPayload as AnthropicMessagesPayload,
             ctx.anthropicBeta,
-            selection.upstream.models.map((m) => m.id),
+            models.map((m) => m.id),
           )
         : null;
 
     const deps: BuildStrategyDeps = {
-      provider: selection.upstream,
+      models,
       toolCallDebug: state.optToolCallDebug,
       plaintextAgentTasks: process.env.RAVEN_COPILOT_PLAINTEXT_AGENT_TASKS === "true",
       includeUsage:
         protocol === "openai" &&
-        ((payload as ChatCompletionsPayload).stream_options?.include_usage ??
-          selection.upstream.quota !== null),
+        ((payload as ChatCompletionsPayload).stream_options?.include_usage ?? false),
       anthropicBeta: preprocessed ? preprocessed.anthropicBeta : ctx.anthropicBeta,
       sanitizeOrphanedToolResults: state.optSanitizeOrphanedToolResults,
       reorderToolResults: state.optReorderToolResults,
-      transport: { fetch: accountedFetch(c, ctx, decision.upstreamProtocol) },
     };
     const strategy = buildStrategy(decision, deps);
 
-    emitDispatchDebugLogs(ctx, payload, protocol, decision, selection.upstream, preprocessed);
+    emitDispatchDebugLogs(ctx, payload, protocol, decision, preprocessed);
     await checkRateLimit(state);
 
     if (
@@ -397,7 +326,7 @@ export async function dispatch(
             stream: decision.name === "copilot-translated",
           };
           const up = strategy.prepare(
-            prepareInput(roundPayload, protocol, decision, selection.upstream, deps),
+            prepareInput(roundPayload, protocol, decision, models, deps),
             roundCtx,
           );
           const result = await strategy.dispatch(up, roundCtx);
@@ -415,29 +344,22 @@ export async function dispatch(
           strategy: decision.name,
           routingPath: decision.upstreamProtocol === "anthropic" ? "native" : "translated",
           upstreamFormat: decision.upstreamProtocol,
-          ...routingLog(ctx),
+          ...upstreamLog(ctx),
         }),
       });
     }
 
     let prepared = resolvedPayload;
-    if (protocol === "openai" && selection.upstream.kind === "copilot") {
+    if (protocol === "openai") {
       const chat = resolvedPayload as ChatCompletionsPayload;
       const { max_tokens, ...rest } = chat;
-      const caps = selection.upstream.models.find((m) => m.id === decision.model)?.capabilities as
+      const caps = models.find((m) => m.id === decision.model)?.capabilities as
         | { limits?: { max_output_tokens?: number } }
         | undefined;
       const limit = chat.max_completion_tokens ?? max_tokens ?? caps?.limits?.max_output_tokens;
       prepared = { ...rest, ...(limit === undefined ? {} : { max_completion_tokens: limit }) };
     }
-    const input = prepareInput(
-      prepared,
-      protocol,
-      decision,
-      selection.upstream,
-      deps,
-      preprocessed,
-    );
+    const input = prepareInput(prepared, protocol, decision, models, deps, preprocessed);
     executionOwnsLog = true;
     return await execute(c, ctx, strategy, input);
   } catch (error) {
@@ -451,7 +373,6 @@ function emitDispatchDebugLogs(
   payload: GenerationPayload,
   protocol: ClientProtocol,
   decision: OkDecision,
-  upstream: UpstreamRecord,
   preprocessed: PreprocessedRequest | null,
 ): void {
   if (protocol === "anthropic") {
@@ -469,24 +390,17 @@ function emitDispatchDebugLogs(
         },
       });
     }
-    if (
-      decision.upstreamProtocol === "openai" &&
-      messages.thinking?.type === "enabled" &&
-      (upstream.kind === "copilot" || !upstream.supports_reasoning)
-    ) {
+    if (decision.upstreamProtocol === "openai" && messages.thinking?.type === "enabled") {
       logEmitter.emitLog({
         ts: Date.now(),
         level: "debug",
         type: "system",
         requestId: ctx.requestId,
-        msg:
-          upstream.kind === "copilot"
-            ? "thinking parameter dropped: Copilot does not support extended thinking"
-            : `thinking parameter dropped: provider "${upstream.name}" does not declare supports_reasoning`,
+        msg: "thinking parameter dropped: Copilot does not support extended thinking",
         data: {
-          provider: upstream.name,
+          provider: "copilot",
           budgetTokens: messages.thinking.budget_tokens,
-          hint: "Configure an Anthropic provider or enable supports_reasoning on a compatible upstream",
+          hint: "Use a model with native Anthropic Messages support for extended thinking",
         },
       });
     }
@@ -526,40 +440,7 @@ export async function dispatchEmbedding(
   ctx: RequestContext,
   payload: EmbeddingRequest,
 ) {
-  const route = resolveRouting(c, ctx, payload.model);
+  ctx.requestedModel = payload.model;
   ctx.upstreamProtocol = "openai";
-  if (route.upstream.kind !== "copilot")
-    throw new RoutingError(
-      "The selected upstream does not support embeddings",
-      "unsupported_endpoint",
-      400,
-    );
-  if (payload.model === "auto") {
-    const model = route.upstream.models.find((entry) => entry.id === route.resolved_model);
-    const type = (model?.capabilities as { type?: string } | undefined)?.type;
-    const endpoints = model?.supported_endpoints ?? [];
-    const isEmbed =
-      type === "embeddings" ||
-      type === "embedding" ||
-      endpoints.includes("/embeddings") ||
-      endpoints.includes("/v1/embeddings");
-    if (!isEmbed) {
-      if (declaredProtocols(model).length || type === "chat" || type === "completion")
-        throw new RoutingError(
-          "The configured auto model does not support embeddings",
-          "unsupported_endpoint",
-          400,
-        );
-      throw new RoutingError(
-        "Copilot embedding capabilities are unavailable. Refresh its model catalog in Upstreams.",
-        "copilot_capabilities_unavailable",
-        503,
-      );
-    }
-  }
-  return sendCopilotEmbeddings(
-    { ...payload, model: route.resolved_model },
-    { fetch: accountedFetch(c, ctx, "embeddings") },
-    c.req.raw.signal,
-  );
+  return sendCopilotEmbeddings(payload, undefined, c.req.raw.signal);
 }

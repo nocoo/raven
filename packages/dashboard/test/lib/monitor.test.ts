@@ -55,7 +55,6 @@ describe("monitor drilldown contract", () => {
       new URL(dimensionHref("model", "gpt/5?new", filters), url).searchParams.get("model"),
     ).toBe("gpt/5?new");
     expect(dimensionHref("client", "Editor", filters)).toContain("/requests?");
-    expect(dimensionHref("upstream", "provider", filters)).toContain("upstream=provider");
     expect(dimensionHref("model", "", { range: "24h" })).toBe("/models");
   });
 
@@ -135,7 +134,7 @@ describe("honest identity and protocol presentation", () => {
       ],
       [{}, "Messages → Messages"],
       [
-        { strategy: "custom-openai", protocol_mode: "translated", upstream_format: "openai" },
+        { strategy: "protocol-converted", protocol_mode: "translated", upstream_format: "openai" },
         "Messages → Chat Completions",
       ],
       [

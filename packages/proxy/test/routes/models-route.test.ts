@@ -1,12 +1,10 @@
-import { beforeEach, afterEach, expect, test, vi } from "vitest";
-import { routingHarness } from "../helpers/routing";
-import { replaceCatalog } from "../../src/db/catalog";
-import { logEmitter } from "../../src/util/logger";
-import type { LogEvent } from "../../src/util/logger";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type LogEvent, logEmitter } from "../../src/util/logger";
+import { proxyHarness } from "../helpers/proxy-harness";
 
-let h: ReturnType<typeof routingHarness>;
+let h: ReturnType<typeof proxyHarness>;
 beforeEach(() => {
-  h = routingHarness();
+  h = proxyHarness();
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network call"));
 });
 afterEach(() => {
@@ -14,23 +12,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("authenticated model reads project every cache, deduplicate and protect virtual auto", async () => {
+test("authenticated model reads project Copilot cache without auto or network calls", async () => {
   h.copilot([
     { id: "same", owned_by: "copilot", supported_endpoints: ["/responses"] },
-    { id: "auto", owned_by: "upstream" },
+    { id: "other", owned_by: "anthropic" },
   ]);
-  const upstream = h.upstream({ manual_models: ["Manual-ID", "same"] });
-  replaceCatalog(h.db, upstream.id, [{ id: "same", owned_by: "custom" }, { id: "custom" }]);
   const result = (await (await h.request("/v1/models?refresh=true")).json()) as {
     data: { id: string; owned_by?: string }[];
   };
-  expect(result.data.map((m) => m.id)).toEqual(["auto", "same", "custom", "Manual-ID"]);
-  expect(result.data[0]).toEqual({ id: "auto", object: "model", owned_by: "raven" });
-  expect(result.data[1]?.owned_by).toBe("copilot");
+  expect(result.data.map((m) => m.id)).toEqual(["same", "other"]);
+  expect(result.data[0]?.owned_by).toBe("copilot");
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("model reads expose Copilot metadata using Magpie fields without fabricating unknown values", async () => {
+test("model reads expose Copilot metadata without fabricating unknown values", async () => {
   h.copilot([
     {
       id: "known",
@@ -73,10 +68,6 @@ test("model reads expose Copilot metadata using Magpie fields without fabricatin
     },
     { id: "unknown", capabilities: null },
   ]);
-  const upstream = h.upstream();
-  replaceCatalog(h.db, upstream.id, [
-    { id: "custom", name: "Custom", capabilities: { limits: { max_context_window_tokens: 100 } } },
-  ]);
 
   const result = (await (await h.request("/v1/models")).json()) as {
     object: string;
@@ -87,12 +78,11 @@ test("model reads expose Copilot metadata using Magpie fields without fabricatin
   };
   expect(result).toMatchObject({
     object: "list",
-    first_id: "auto",
-    last_id: "custom",
+    first_id: "known",
+    last_id: "unknown",
     has_more: false,
   });
-  expect(result.data[0]).toEqual({ id: "auto", object: "model", owned_by: "raven" });
-  expect(result.data[1]).toMatchObject({
+  expect(result.data[0]).toMatchObject({
     id: "known",
     display_name: "Known model",
     context_length: 1050000,
@@ -105,24 +95,23 @@ test("model reads expose Copilot metadata using Magpie fields without fabricatin
     supported_reasoning_levels: [{ effort: "none" }, { effort: "high" }],
     modalities: { input: ["text", "image"] },
   });
-  expect(result.data[2]).toMatchObject({
+  expect(result.data[1]).toMatchObject({
     tool_call: false,
     reasoning: false,
     reasoning_levels: [],
     supported_reasoning_levels: [],
   });
-  expect(result.data[3]).toMatchObject({ context_length: 400000, context_window: 400000 });
-  for (const model of result.data.slice(3, 6)) {
+  expect(result.data[2]).toMatchObject({ context_length: 400000, context_window: 400000 });
+  for (const model of result.data.slice(2, 5)) {
     expect(model).not.toHaveProperty("max_input_tokens");
     expect(model).not.toHaveProperty("max_output_tokens");
     expect(model).not.toHaveProperty("reasoning");
     expect(model).not.toHaveProperty("tool_call");
     expect(model).not.toHaveProperty("modalities");
   }
+  expect(result.data[3]).not.toHaveProperty("context_length");
+  expect(result.data[3]).not.toHaveProperty("display_name");
   expect(result.data[4]).not.toHaveProperty("context_length");
-  expect(result.data[4]).not.toHaveProperty("display_name");
-  expect(result.data[5]).not.toHaveProperty("context_length");
-  expect(result.data[6]).not.toHaveProperty("context_length");
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -137,7 +126,7 @@ test("catalog storage errors produce one failure log without fetching", async ()
   const listener = (event: LogEvent) => events.push(event);
   logEmitter.on("log", listener);
   try {
-    h.db.exec("DROP TABLE providers");
+    h.db.exec("DROP TABLE settings");
     expect((await h.request("/v1/models")).status).toBe(500);
     expect(events.filter((event) => event.type === "request_end")).toHaveLength(1);
     expect(fetch).not.toHaveBeenCalled();

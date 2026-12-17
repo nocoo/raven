@@ -1,14 +1,9 @@
-import type { UpstreamRecord } from "../core/routing-types";
-import {
-  buildProviderAuthHeaders,
-  copilotBaseUrl,
-  copilotHeadersForToken,
-} from "../lib/api-config";
+import { copilotBaseUrl, copilotHeadersForToken } from "../lib/api-config";
 import { HTTPError } from "../lib/error";
+import { redactUpstreamText } from "../lib/redact";
 import { getProxyUrl } from "../lib/socks5-bridge";
 import { state } from "../lib/state";
 import { isTokenExpiredBody, noteLlm401, refreshNow } from "../lib/token-sentinel";
-import { redactUpstreamText } from "../lib/upstream-operation";
 import type { AnthropicMessagesPayload, AnthropicResponse } from "../protocols/anthropic/types";
 import {
   decisionsFailed,
@@ -22,9 +17,7 @@ import { events, type ServerSentEvent } from "../util/sse";
 import {
   hasAgentHistory,
   hasVisionContent,
-  joinCustomApiUrl,
   prepareCopilotNativeRequest,
-  sanitizeAnthropicPayload,
   withStreamingUsage,
 } from "./copilot-payloads";
 import {
@@ -303,49 +296,4 @@ export async function sendCopilotNativeJson(
     data,
     failed,
   };
-}
-
-export async function sendCustom<Resp>(
-  provider: UpstreamRecord,
-  path: "chat/completions" | "messages" | "responses",
-  payload: unknown,
-  stream: boolean,
-  config?: ModelHttpConfig,
-  signal?: AbortSignal,
-): Promise<UpstreamResult<Resp>> {
-  signal?.throwIfAborted();
-  const defaultFormat =
-    path === "messages"
-      ? "anthropic_messages"
-      : path === "responses"
-        ? "responses"
-        : "chat_completions";
-  const bodyObj =
-    path === "messages"
-      ? sanitizeAnthropicPayload(payload as AnthropicMessagesPayload)
-      : path === "chat/completions"
-        ? withStreamingUsage(payload as ChatCompletionsPayload, config?.requestUsage)
-        : payload;
-  const proxyUrl = getProxyUrl(provider, state);
-  const response = await (config?.fetch ?? fetch)(joinCustomApiUrl(provider.base_url, path), {
-    method: "POST",
-    signal,
-    headers: buildProviderAuthHeaders({
-      format: provider.format ?? defaultFormat,
-      api_key: provider.api_key,
-      auth_style: provider.auth_style,
-    }),
-    body: JSON.stringify(bodyObj),
-    ...(proxyUrl ? { proxy: proxyUrl } : {}),
-  } as RequestInit);
-
-  if (!response.ok) {
-    throw await HTTPError.fromResponse(
-      `Upstream ${provider.name} returned ${response.status}`,
-      response,
-    );
-  }
-  return stream
-    ? (events(response, signal) as AsyncGenerator<ServerSentEvent>)
-    : ((await response.json()) as Resp);
 }

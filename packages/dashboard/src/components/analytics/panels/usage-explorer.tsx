@@ -228,7 +228,6 @@ export function UsageExplorer({
                 summary={data.summary}
                 filters={data.filters}
                 clients={data.clients}
-                upstreams={data.upstreams}
               />
             </div>
             {selected && <TrafficChart data={data} />}

@@ -10,7 +10,7 @@ import type {
 } from "./types";
 
 export type UsageDimension = "model" | "key_id";
-export type MonitorDimension = UsageDimension | "client" | "upstream";
+export type MonitorDimension = UsageDimension | "client";
 
 export const PROTOCOL_MODES = ["native", "translated", "unknown"] as const;
 export const PROTOCOL_META = {
