@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/react */
+import os from "node:os";
 import { testRender } from "@opentui/react/test-utils";
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BreakdownEntry, TuiDataSource } from "../src/model/types.ts";
 import { App } from "../src/view/App.tsx";
 
@@ -205,90 +206,101 @@ describe("OpenTUI App smoke render", () => {
   });
 
   it("preserves single-line tabs, KPIs, host/strip metrics, and footer hairline at 140x42", async () => {
-    const setup = await testRender(<App source={createMockSource()} onQuit={() => {}} />, {
-      width: 140,
-      height: 42,
-    });
+    const cpuSpy = vi.spyOn(os, "cpus").mockReturnValue([
+      {
+        model: "Test CPU",
+        speed: 2400,
+        times: { user: 100, nice: 0, sys: 50, idle: 9850, irq: 0 },
+      },
+    ]);
     try {
-      let frame = "";
-      for (let i = 0; i < 20; i++) {
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, 25));
-          await setup.renderOnce();
-        });
-        frame = setup.captureCharFrame();
-        if (frame.includes("cli-pri")) break;
-      }
-      expect(frame).toContain("1 Overview");
-      expect(frame).toContain("v4.0.0");
-      expect(frame).toContain("2 Analytics");
-      expect(frame).toContain("3 Copilot");
-      expect(frame).toContain("4 Connect");
-      expect(frame).toContain("5 Settings");
-      expect(frame).toContain("6 Logs");
-
-      expect(frame).toContain("REQUESTS");
-      expect(frame).toContain("TOKENS");
-      expect(frame).toContain("SUCCESS");
-      expect(frame).toContain("ERRORS");
-
-      expect(frame).toContain("LOAD");
-      expect(frame).toContain("PREM");
-      expect(frame).toContain("CHAT");
-      expect(frame).toContain("Native");
-      expect(frame).toContain("Translated");
-      expect(frame).toContain("Stream");
-      expect(frame).toContain("Sync");
-      expect(frame).toContain("TTFT P50");
-      expect(frame).toContain("Total P99");
-      expect(frame).toContain("Input");
-      expect(frame).toContain("Cache Hit");
-
-      const lines = frame.split("\n");
-      const trafficHdrLine = lines.find((l) => l.includes("01 / TRAFFIC"));
-      expect(trafficHdrLine).toContain("24H");
-      expect(trafficHdrLine).toContain("~1h bins");
-      expect(trafficHdrLine).not.toContain("REQUESTS");
-      expect(trafficHdrLine).not.toContain("TOKENS");
-
-      const ctrlIdx = lines.findIndex((l) => l.includes("[t] Host CPU"));
-      expect(ctrlIdx).toBeGreaterThan(2);
-      const ctrlLine = lines[ctrlIdx] ?? "";
-      expect(ctrlLine).toContain("CPU");
-      expect(ctrlLine).toContain("Requests");
-      expect(ctrlLine).toContain("Tokens");
-      expect(ctrlLine).toContain("Latency");
-      expect(ctrlLine).toContain("Peak");
-      expect((lines[ctrlIdx - 1] ?? "").trim()).toBe("");
-      const chartTopLine = lines[ctrlIdx + 1] ?? "";
-      expect(chartTopLine).toContain("20%");
-      expect(chartTopLine).toContain("10");
-      const findBarStartAfter = (marker: string) => {
-        const line = lines.find((l) => l.includes(marker));
-        expect(line).toBeDefined();
-        const start = line?.indexOf(marker) ?? 0;
-        const tail = line?.slice(start) ?? "";
-        const rel = tail.search(/[▪▫]/);
-        expect(rel).toBeGreaterThan(-1);
-        return start + rel;
-      };
-
-      const protoCols = ["Native", "Translated", "Stream"].map(findBarStartAfter);
-      expect(new Set(protoCols).size).toBe(1);
-
-      const clientCols = ["cli-pri", "ide-sub"].map(findBarStartAfter);
-      expect(new Set(clientCols).size).toBe(1);
-
-      const modelCols = ["claude-opus-4-6", "claude-sonnet-4", "gpt-4.1", "gpt-5-mini"].map(
-        findBarStartAfter,
-      );
-      expect(new Set(modelCols).size).toBe(1);
-
-      expect(frame).not.toContain("Tab─Range");
-    } finally {
-      await act(async () => {
-        setup.renderer.destroy();
+      const setup = await testRender(<App source={createMockSource()} onQuit={() => {}} />, {
+        width: 140,
+        height: 42,
       });
+      try {
+        let frame = "";
+        for (let i = 0; i < 20; i++) {
+          await act(async () => {
+            await new Promise((r) => setTimeout(r, 25));
+            await setup.renderOnce();
+          });
+          frame = setup.captureCharFrame();
+          if (frame.includes("cli-pri")) break;
+        }
+        expect(frame).toContain("1 Overview");
+        expect(frame).toContain("v4.0.0");
+        expect(frame).toContain("2 Analytics");
+        expect(frame).toContain("3 Copilot");
+        expect(frame).toContain("4 Connect");
+        expect(frame).toContain("5 Settings");
+        expect(frame).toContain("6 Logs");
+
+        expect(frame).toContain("REQUESTS");
+        expect(frame).toContain("TOKENS");
+        expect(frame).toContain("SUCCESS");
+        expect(frame).toContain("ERRORS");
+
+        expect(frame).toContain("LOAD");
+        expect(frame).toContain("PREM");
+        expect(frame).toContain("CHAT");
+        expect(frame).toContain("Native");
+        expect(frame).toContain("Translated");
+        expect(frame).toContain("Stream");
+        expect(frame).toContain("Sync");
+        expect(frame).toContain("TTFT P50");
+        expect(frame).toContain("Total P99");
+        expect(frame).toContain("Input");
+        expect(frame).toContain("Cache Hit");
+
+        const lines = frame.split("\n");
+        const trafficHdrLine = lines.find((l) => l.includes("01 / TRAFFIC"));
+        expect(trafficHdrLine).toContain("24H");
+        expect(trafficHdrLine).toContain("~1h bins");
+        expect(trafficHdrLine).not.toContain("REQUESTS");
+        expect(trafficHdrLine).not.toContain("TOKENS");
+
+        const ctrlIdx = lines.findIndex((l) => l.includes("[t] Host CPU"));
+        expect(ctrlIdx).toBeGreaterThan(2);
+        const ctrlLine = lines[ctrlIdx] ?? "";
+        expect(ctrlLine).toContain("CPU");
+        expect(ctrlLine).toContain("Requests");
+        expect(ctrlLine).toContain("Tokens");
+        expect(ctrlLine).toContain("Latency");
+        expect(ctrlLine).toContain("Peak");
+        expect((lines[ctrlIdx - 1] ?? "").trim()).toBe("");
+        const chartTopLine = lines[ctrlIdx + 1] ?? "";
+        expect(chartTopLine).toContain("20%");
+        expect(chartTopLine).toContain("10");
+        const findBarStartAfter = (marker: string) => {
+          const line = lines.find((l) => l.includes(marker));
+          expect(line).toBeDefined();
+          const start = line?.indexOf(marker) ?? 0;
+          const tail = line?.slice(start) ?? "";
+          const rel = tail.search(/[▪▫]/);
+          expect(rel).toBeGreaterThan(-1);
+          return start + rel;
+        };
+
+        const protoCols = ["Native", "Translated", "Stream"].map(findBarStartAfter);
+        expect(new Set(protoCols).size).toBe(1);
+
+        const clientCols = ["cli-pri", "ide-sub"].map(findBarStartAfter);
+        expect(new Set(clientCols).size).toBe(1);
+
+        const modelCols = ["claude-opus-4-6", "claude-sonnet-4", "gpt-4.1", "gpt-5-mini"].map(
+          findBarStartAfter,
+        );
+        expect(new Set(modelCols).size).toBe(1);
+
+        expect(frame).not.toContain("Tab─Range");
+      } finally {
+        await act(async () => {
+          setup.renderer.destroy();
+        });
+      }
+    } finally {
+      cpuSpy.mockRestore();
     }
   });
 });
