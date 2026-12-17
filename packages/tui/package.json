@@ -13,13 +13,13 @@
     "typecheck": "bunx tsc --noEmit"
   },
   "dependencies": {
-    "@opentui/core": "0.9.17",
-    "@opentui/react": "0.9.17",
+    "@opentui/core": "0.9.18",
+    "@opentui/react": "0.9.18",
     "react": "19.3.1"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@vitest/coverage-v8": "5.1.2",
     "vitest": "5.1.2"
   }

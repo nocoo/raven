@@ -14,8 +14,7 @@ export type StrategyName =
   | "gemini-chat";
 
 export type DispatchResult<UpResp, ChunkIn> =
-  | { kind: "json"; body: UpResp }
-  | { kind: "stream"; chunks: AsyncIterable<ChunkIn> };
+  { kind: "json"; body: UpResp } | { kind: "stream"; chunks: AsyncIterable<ChunkIn> };
 
 export type EndLogResult<UpReq, UpResp, StreamState> =
   | { kind: "json"; req: UpReq; resp: UpResp }

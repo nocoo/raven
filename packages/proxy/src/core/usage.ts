@@ -1,11 +1,5 @@
 export type UsageProtocol =
-  | "openai"
-  | "anthropic"
-  | "responses"
-  | "embeddings"
-  | "systemone"
-  | "decisions"
-  | "images";
+  "openai" | "anthropic" | "responses" | "embeddings" | "systemone" | "decisions" | "images";
 
 export interface NormalizedUsage {
   input_tokens: number | null;

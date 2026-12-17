@@ -3,13 +3,7 @@ import { deriveClientIdentity } from "../util/client-identity";
 import { generateRequestId } from "../util/id";
 
 export type RequestFormat =
-  | "openai"
-  | "anthropic"
-  | "responses"
-  | "systemone"
-  | "decisions"
-  | "images"
-  | "gemini";
+  "openai" | "anthropic" | "responses" | "systemone" | "decisions" | "images" | "gemini";
 
 export interface RequestContext {
   clientIP?: string | null;

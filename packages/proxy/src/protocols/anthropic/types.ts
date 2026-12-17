@@ -17,10 +17,7 @@ export interface AnthropicMessagesPayload {
 }
 
 export type AnthropicToolChoice =
-  | { type: "auto" }
-  | { type: "any" }
-  | { type: "none" }
-  | { type: "tool"; name: string };
+  { type: "auto" } | { type: "any" } | { type: "none" } | { type: "tool"; name: string };
 
 export interface AnthropicTextBlock {
   type: "text";
@@ -57,9 +54,7 @@ export interface AnthropicThinkingBlock {
 }
 
 export type AnthropicUserContentBlock =
-  | AnthropicTextBlock
-  | AnthropicImageBlock
-  | AnthropicToolResultBlock;
+  AnthropicTextBlock | AnthropicImageBlock | AnthropicToolResultBlock;
 
 export interface AnthropicServerToolUseBlock {
   type: "server_tool_use";

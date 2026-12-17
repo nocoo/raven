@@ -4,12 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogEventType =
-  | "system"
-  | "request_start"
-  | "request_end"
-  | "sse_chunk"
-  | "upstream_raw_sse"
-  | "upstream_error";
+  "system" | "request_start" | "request_end" | "sse_chunk" | "upstream_raw_sse" | "upstream_error";
 
 export interface LogEvent {
   ts: number;

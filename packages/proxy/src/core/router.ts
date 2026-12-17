@@ -13,12 +13,7 @@ export { declaredProtocols };
 
 export type { StrategyName };
 export type UpstreamProtocol =
-  | "anthropic"
-  | "openai"
-  | "responses"
-  | "systemone"
-  | "decisions"
-  | "images";
+  "anthropic" | "openai" | "responses" | "systemone" | "decisions" | "images";
 export type ClientProtocol = UpstreamProtocol | "gemini";
 
 export type StrategyDecision =
