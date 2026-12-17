@@ -409,13 +409,72 @@ describe("OpenTUI App smoke render", () => {
       server_tools_used: 0,
     })) as typeof state.analyticsRequests;
     state.analyticsRequestsTotal = 8;
-    state.logs = Array.from({ length: 10 }, (_, i) => ({
-      ts: Date.now() - i * 1500,
-      level: i % 3 === 0 ? "error" : "info",
-      type: "request_end",
-      msg: `POST /v1/messages 200 req=${i}`,
-      requestId: `req_00000${i}`,
-    }));
+    const baseTs = Date.now();
+    state.logs = [
+      {
+        ts: baseTs - 1000,
+        level: "info",
+        type: "request_end",
+        msg: "200 anthropic",
+        requestId: "req_ok",
+        data: {
+          statusCode: 200,
+          status: "success",
+          model: "claude-opus-4-6",
+          latencyMs: 1200,
+          ttftMs: 310,
+          inputTokens: 1200,
+          outputTokens: 340,
+          path: "/v1/messages",
+          accountName: "cli-primary",
+        },
+      },
+      {
+        ts: baseTs - 2500,
+        level: "error",
+        type: "request_end",
+        msg: "429 responses",
+        requestId: "req_err",
+        data: {
+          statusCode: 429,
+          status: "error",
+          model: "gpt-5.4",
+          latencyMs: 420,
+          error: "rate limit exceeded",
+          path: "/v1/responses",
+          accountName: "ide-sub",
+        },
+      },
+      {
+        ts: baseTs - 3200,
+        level: "info",
+        type: "request_start",
+        msg: "POST /v1/messages",
+        requestId: "req_run",
+        data: {
+          model: "claude-sonnet-4",
+          stream: true,
+          path: "/v1/messages",
+          accountName: "cli-primary",
+        },
+      },
+      {
+        ts: baseTs - 5000,
+        level: "info",
+        type: "system",
+        msg: "Copilot JWT acquired",
+        requestId: null,
+      },
+    ];
+    state.inFlight = {
+      req_run: {
+        requestId: "req_run",
+        startedAt: baseTs - 2400,
+        model: "claude-sonnet-4",
+        keyName: "cli-primary",
+        path: "/v1/messages",
+      },
+    };
     state.settings = {
       history_retention_days: 30,
       vscode_version: { effective: "1.150.0", source: "aur", override: null },
@@ -587,6 +646,26 @@ describe("OpenTUI App smoke render", () => {
       />,
     );
     const logLines = logsFrame.split("\n");
+    const logHdr = logLines.find((l) => l.includes("LATENCY"));
+    expect(logHdr).toContain("TIME");
+    expect(logHdr).toContain("STATUS");
+    expect(logHdr).toContain("MODEL");
+    expect(logHdr).toContain("TTFT");
+    expect(logHdr).toContain("DETAIL");
+
+    const okLine = logLines.find((l) => l.includes("claude-opus-4-6"));
+    expect(okLine).toContain("● 200");
+    expect(okLine).toContain("1.2s");
+    expect(okLine).toContain("310ms");
+
+    const errLine = logLines.find((l) => l.includes("gpt-5.4"));
+    expect(errLine).toContain("✗ 429");
+    expect(errLine).toContain("420ms");
+
+    const runLine = logLines.find((l) => l.includes("claude-sonnet-4"));
+    expect(runLine).toContain("◌ RUN");
+
+    expect(logsFrame).toContain("· INF");
     expect(logsFrame).toContain("01 / STREAM RATE");
     expect(logsFrame).toContain("02 / LEVEL MIX");
     expect(logsFrame).toContain("03 / IN-FLIGHT");

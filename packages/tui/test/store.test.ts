@@ -9,6 +9,7 @@ import {
   parseNonEmptyLines,
   reduceState,
   shouldAcceptTuiLogEvent,
+  summarizeLogGroup,
   validateOriginUrl,
   validateSemver,
 } from "../src/viewmodel/store.ts";
@@ -572,5 +573,280 @@ describe("store reducer and pure helpers", () => {
         "info",
       ),
     ).toBe(true);
+  });
+
+  it("summarizes request and system log groups with status, model, latency, and clean details", () => {
+    const okGroup = groupLogEvents(
+      [
+        {
+          ts: 1200,
+          level: "info",
+          type: "request_end",
+          requestId: "r_ok",
+          msg: "200 anthropic",
+          data: {
+            statusCode: 200,
+            status: "success",
+            model: "claude-opus-4-6",
+            resolvedModel: "claude-opus-4-6",
+            latencyMs: 1200,
+            ttftMs: 310,
+            inputTokens: 1200,
+            outputTokens: 340,
+            path: "/v1/messages",
+            accountName: "cli-primary",
+          },
+        },
+        {
+          ts: 1100,
+          level: "info",
+          type: "sse_chunk",
+          requestId: "r_ok",
+          msg: "chunk",
+        },
+        {
+          ts: 1000,
+          level: "info",
+          type: "request_start",
+          requestId: "r_ok",
+          msg: "POST /v1/messages",
+          data: { model: "claude-opus-4-6", path: "/v1/messages", accountName: "cli-primary" },
+        },
+      ],
+      "debug",
+      "",
+      null,
+    )[0]!;
+    const okSum = summarizeLogGroup(okGroup, {});
+    expect(okSum.statusText).toBe("● 200");
+    expect(okSum.statusTone).toBe("ok");
+    expect(okSum.model).toBe("claude-opus-4-6");
+    expect(okSum.latencyText).toBe("1.2s");
+    expect(okSum.latencyTone).toBe("fg");
+    expect(okSum.ttftText).toBe("310ms");
+    expect(okSum.detailText).toBe("1.2k→340 · /v1/messages · cli-primary (3)");
+
+    const slowMod = summarizeLogGroup(
+      {
+        key: "r_slow",
+        requestId: "r_slow",
+        ts: 2000,
+        maxLevel: "info",
+        events: [
+          {
+            ts: 2000,
+            level: "info",
+            type: "request_end",
+            requestId: "r_slow",
+            msg: "200",
+            data: { statusCode: 200, model: "gpt-5.4", latencyMs: 5400 },
+          },
+        ],
+      },
+      {},
+    );
+    expect(slowMod.latencyTone).toBe("warn");
+
+    const midLatency = summarizeLogGroup(
+      {
+        key: "r_mid",
+        requestId: "r_mid",
+        ts: 2000,
+        maxLevel: "info",
+        events: [
+          {
+            ts: 2000,
+            level: "info",
+            type: "request_end",
+            requestId: "r_mid",
+            msg: "200",
+            data: { statusCode: 200, model: "gpt-5.4", latencyMs: 2400 },
+          },
+        ],
+      },
+      {},
+    );
+    expect(midLatency.latencyTone).toBe("accent");
+
+    const errJson = summarizeLogGroup(
+      {
+        key: "r_err",
+        requestId: "r_err",
+        ts: 3000,
+        maxLevel: "error",
+        events: [
+          {
+            ts: 3000,
+            level: "error",
+            type: "request_end",
+            requestId: "r_err",
+            msg: "429",
+            data: {
+              statusCode: 429,
+              status: "error",
+              model: "gpt-5.4",
+              latencyMs: 420,
+              error:
+                'Upstream error: {"error":{"message":"rate limit exceeded"}}. For more information, see docs.',
+              path: "/v1/responses",
+              clientName: "ide",
+            },
+          },
+        ],
+      },
+      {},
+    );
+    expect(errJson.statusText).toBe("✗ 429");
+    expect(errJson.statusTone).toBe("err");
+    expect(errJson.detailTone).toBe("err");
+    expect(errJson.detailText).toBe("rate limit exceeded · /v1/responses · ide");
+
+    const errPlain = summarizeLogGroup(
+      {
+        key: "r_err2",
+        requestId: "r_err2",
+        ts: 3000,
+        maxLevel: "error",
+        events: [
+          {
+            ts: 3000,
+            level: "error",
+            type: "upstream_error",
+            requestId: "r_err2",
+            msg: "upstream boom",
+            data: { error: "socket hang up {invalid json" },
+          },
+        ],
+      },
+      {},
+    );
+    expect(errPlain.statusText).toBe("✗ ERR");
+    expect(errPlain.detailText).toBe("socket hang up {invalid json");
+
+    const cancelled = summarizeLogGroup(
+      {
+        key: "r_can",
+        requestId: "r_can",
+        ts: 4000,
+        maxLevel: "warn",
+        events: [
+          {
+            ts: 4000,
+            level: "warn",
+            type: "request_end",
+            requestId: "r_can",
+            msg: "cancelled",
+            data: { status: "cancelled", model: "claude-opus-4-6", latencyMs: 890 },
+          },
+        ],
+      },
+      {},
+    );
+    expect(cancelled.statusText).toBe("─ CAN");
+    expect(cancelled.statusTone).toBe("warn");
+
+    const running = summarizeLogGroup(
+      {
+        key: "r_run",
+        requestId: "r_run",
+        ts: 10_000,
+        maxLevel: "info",
+        events: [
+          {
+            ts: 10_000,
+            level: "info",
+            type: "request_start",
+            requestId: "r_run",
+            msg: "POST /v1/messages",
+            data: { model: "claude-sonnet-4", stream: true, path: "/v1/messages" },
+          },
+        ],
+      },
+      {
+        r_run: {
+          requestId: "r_run",
+          startedAt: 10_000,
+          model: "claude-sonnet-4",
+          keyName: "cli-primary",
+          path: "/v1/messages",
+        },
+      },
+      12_400,
+    );
+    expect(running.statusText).toBe("◌ RUN");
+    expect(running.statusTone).toBe("accent");
+    expect(running.latencyText).toBe("2.4s");
+    expect(running.latencyTone).toBe("accent");
+    expect(running.detailText).toContain("stream");
+
+    const withExtra = summarizeLogGroup(
+      {
+        key: "r_extra",
+        requestId: "r_extra",
+        ts: 5000,
+        maxLevel: "warn",
+        events: [
+          {
+            ts: 5100,
+            level: "info",
+            type: "request_end",
+            requestId: "r_extra",
+            msg: "200",
+            data: {
+              statusCode: 200,
+              model: "claude-opus-4-6",
+              latencyMs: 900,
+              path: "/v1/messages",
+            },
+          },
+          {
+            ts: 5050,
+            level: "warn",
+            type: "system",
+            requestId: "r_extra",
+            msg: "reasoning effort downgraded",
+          },
+        ],
+      },
+      {},
+    );
+    expect(withExtra.extraNote).toBe("reasoning effort downgraded");
+
+    const bareFallback = summarizeLogGroup(
+      {
+        key: "r_bare",
+        requestId: "r_bare",
+        ts: 5000,
+        maxLevel: "info",
+        events: [{ ts: 5000, level: "info", type: "system", requestId: "r_bare", msg: "note" }],
+      },
+      {},
+    );
+    expect(bareFallback.statusText).toBe("· INF");
+    expect(bareFallback.latencyText).toBe("—");
+    expect(bareFallback.detailText).toBe("note");
+
+    for (const [lvl, code, tone] of [
+      ["info", "· INF", "dim"],
+      ["debug", "· DBG", "muted"],
+      ["warn", "! WRN", "warn"],
+      ["error", "✗ ERR", "err"],
+    ] as const) {
+      const sys = summarizeLogGroup(
+        {
+          key: `sys_${lvl}`,
+          requestId: null,
+          ts: 6000,
+          maxLevel: lvl,
+          events: [{ ts: 6000, level: lvl, type: "system", requestId: null, msg: "daemon ready" }],
+        },
+        {},
+      );
+      expect(sys.kind).toBe("system");
+      expect(sys.statusText).toBe(code);
+      expect(sys.statusTone).toBe(tone);
+      expect(sys.model).toBe("system");
+      expect(sys.detailText).toBe("daemon ready");
+    }
   });
 });

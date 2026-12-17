@@ -20,7 +20,7 @@ import type {
   SummaryResult,
   TimeseriesBucket,
 } from "../model/types.ts";
-import type { TimeRange } from "./format.ts";
+import { formatCompact, formatLatency, type TimeRange } from "./format.ts";
 
 export type TuiTab = "overview" | "analytics" | "copilot" | "connect" | "settings" | "logs";
 export type TrafficMetric = "requests" | "tokens" | "latency";
@@ -679,6 +679,229 @@ export function groupLogEvents(
     }
   }
   return groups;
+}
+
+export interface LogGroupSummary {
+  kind: "request" | "system";
+  statusText: string;
+  statusTone: "ok" | "err" | "warn" | "accent" | "dim" | "muted";
+  model: string;
+  latencyMs: number | null;
+  latencyText: string;
+  latencyTone: "warn" | "accent" | "fg" | "muted";
+  ttftText: string;
+  detailText: string;
+  detailTone: "err" | "warn" | "dim";
+  extraNote: string | null;
+}
+
+function extractCleanError(raw: string): string {
+  const clean = (s: string) =>
+    s
+      .replace(/\.?\s*For more information,.*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const jsonStart = raw.indexOf("{");
+  const jsonEnd = raw.lastIndexOf("}");
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as {
+        error?: { message?: unknown };
+        message?: unknown;
+      };
+      const extracted = parsed?.error?.message ?? parsed?.message;
+      if (extracted) return clean(String(extracted));
+    } catch {
+      // fall through
+    }
+  }
+  return clean(raw);
+}
+
+function pickString(
+  records: ReadonlyArray<Record<string, unknown> | null | undefined>,
+  keys: readonly string[],
+): string | null {
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const k of keys) {
+      const v = rec[k];
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+  }
+  return null;
+}
+
+function pickNumber(
+  records: ReadonlyArray<Record<string, unknown> | null | undefined>,
+  keys: readonly string[],
+): number | null {
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const k of keys) {
+      const v = rec[k];
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+    }
+  }
+  return null;
+}
+
+function pickBool(
+  records: ReadonlyArray<Record<string, unknown> | null | undefined>,
+  key: string,
+): boolean | null {
+  for (const rec of records) {
+    if (!rec) continue;
+    if (typeof rec[key] === "boolean") return rec[key] as boolean;
+  }
+  return null;
+}
+
+export function summarizeLogGroup(
+  group: LogGroup,
+  inFlight: Record<string, InFlightRequest>,
+  nowMs = Date.now(),
+): LogGroupSummary {
+  const head = group.events[0];
+  if (!group.requestId) {
+    const statusMap: Record<
+      LogLevel,
+      {
+        text: string;
+        tone: LogGroupSummary["statusTone"];
+        detailTone: LogGroupSummary["detailTone"];
+      }
+    > = {
+      error: { text: "✗ ERR", tone: "err", detailTone: "err" },
+      warn: { text: "! WRN", tone: "warn", detailTone: "warn" },
+      debug: { text: "· DBG", tone: "muted", detailTone: "dim" },
+      info: { text: "· INF", tone: "dim", detailTone: "dim" },
+    };
+    const meta = statusMap[group.maxLevel];
+    return {
+      kind: "system",
+      statusText: meta.text,
+      statusTone: meta.tone,
+      model: "system",
+      latencyMs: null,
+      latencyText: "—",
+      latencyTone: "muted",
+      ttftText: "—",
+      detailText: head?.msg ?? "",
+      detailTone: meta.detailTone,
+      extraNote: null,
+    };
+  }
+
+  const endEv = group.events.find((ev) => ev.type === "request_end");
+  const startEv = group.events.find((ev) => ev.type === "request_start");
+  const errEv = group.events.find((ev) => ev.type === "upstream_error" || ev.level === "error");
+  const inFlightReq = inFlight[group.requestId];
+  const records = [endEv?.data, errEv?.data, startEv?.data, head?.data];
+
+  const statusCode = pickNumber(records, ["statusCode"]);
+  const statusStr = pickString(records, ["status"]);
+  const model = pickString(records, ["resolvedModel", "model"]) ?? inFlightReq?.model ?? "—";
+  const recordedLatency = pickNumber(records, ["latencyMs"]);
+  const latencyMs =
+    recordedLatency !== null
+      ? recordedLatency
+      : !endEv && (inFlightReq || startEv)
+        ? Math.max(0, nowMs - (inFlightReq?.startedAt ?? startEv?.ts ?? group.ts))
+        : null;
+  const ttftMs = pickNumber(records, ["ttftMs"]);
+  const inTok = pickNumber(records, ["inputTokens"]);
+  const outTok = pickNumber(records, ["outputTokens"]);
+  const path = pickString(records, ["path"]) ?? inFlightReq?.path ?? null;
+  const stream = pickBool(records, "stream");
+  const client = pickString(records, ["accountName", "clientName"]) ?? inFlightReq?.keyName ?? null;
+  const rawError = pickString(records, ["error"]);
+  const errorMsg = rawError ? extractCleanError(rawError) : null;
+
+  let statusText: string;
+  let statusTone: LogGroupSummary["statusTone"];
+  if (statusStr === "cancelled") {
+    statusText = "─ CAN";
+    statusTone = "warn";
+  } else if (
+    statusStr === "error" ||
+    (statusCode !== null && statusCode >= 400) ||
+    group.maxLevel === "error"
+  ) {
+    statusText = statusCode !== null ? `✗ ${statusCode}` : "✗ ERR";
+    statusTone = "err";
+  } else if (!endEv && (Boolean(inFlightReq) || startEv?.type === "request_start")) {
+    statusText = "◌ RUN";
+    statusTone = "accent";
+  } else if (statusCode !== null) {
+    statusText = `● ${statusCode}`;
+    statusTone = "ok";
+  } else if (group.maxLevel === "warn") {
+    statusText = "! WRN";
+    statusTone = "warn";
+  } else {
+    statusText = endEv ? "● 200" : "· INF";
+    statusTone = endEv ? "ok" : "dim";
+  }
+
+  const latencyText = latencyMs === null ? "—" : formatLatency(latencyMs);
+  const latencyTone: LogGroupSummary["latencyTone"] =
+    latencyMs === null
+      ? "muted"
+      : !endEv
+        ? "accent"
+        : latencyMs >= 5000
+          ? "warn"
+          : latencyMs >= 2000
+            ? "accent"
+            : "fg";
+  const ttftText = ttftMs !== null ? formatLatency(ttftMs) : "—";
+
+  let detailText = "";
+  let detailTone: LogGroupSummary["detailTone"] =
+    group.maxLevel === "error" ? "err" : group.maxLevel === "warn" ? "warn" : "dim";
+
+  if (errorMsg) {
+    detailText = [errorMsg, path, client].filter(Boolean).join(" · ");
+    detailTone = "err";
+  } else {
+    const tokPart =
+      inTok !== null || outTok !== null
+        ? `${formatCompact(inTok ?? 0)}→${formatCompact(outTok ?? 0)}`
+        : null;
+    const modePart = !endEv && stream !== null ? (stream ? "stream" : "sync") : null;
+    const parts = [tokPart, path, modePart, client].filter(Boolean);
+    if (parts.length > 0) {
+      detailText = parts.join(" · ");
+      if (group.events.length > 2) detailText += ` (${group.events.length})`;
+    } else {
+      detailText = head?.msg ?? "";
+    }
+  }
+
+  let extraNote: string | null = null;
+  for (const ev of group.events) {
+    if (ev.type !== "upstream_error" && ev.level !== "warn") continue;
+    const candidate = ev.data?.error ? extractCleanError(String(ev.data.error)) : ev.msg.trim();
+    if (candidate && !detailText.includes(candidate)) {
+      extraNote = candidate;
+      break;
+    }
+  }
+
+  return {
+    kind: "request",
+    statusText,
+    statusTone,
+    model,
+    latencyMs,
+    latencyText,
+    latencyTone,
+    ttftText,
+    detailText,
+    detailTone,
+    extraNote,
+  };
 }
 
 export function validateSemver(v: string): boolean {

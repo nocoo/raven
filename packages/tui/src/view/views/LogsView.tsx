@@ -1,8 +1,13 @@
 /** @jsxImportSource @opentui/react */
 import type { LogLevel } from "../../model/types.ts";
 import { renderBrailleAreaChart } from "../../viewmodel/braille.ts";
-import { formatAge, formatTimeHms, padTrunc } from "../../viewmodel/format.ts";
-import { groupLogEvents, type TuiState } from "../../viewmodel/store.ts";
+import { formatLatency, formatTimeHms, padTrunc } from "../../viewmodel/format.ts";
+import {
+  groupLogEvents,
+  type LogGroupSummary,
+  summarizeLogGroup,
+  type TuiState,
+} from "../../viewmodel/store.ts";
 import { computeLayoutMetrics, THEME } from "../../viewmodel/theme.ts";
 import {
   BrailleCanvas,
@@ -12,6 +17,28 @@ import {
 } from "../components/Primitives.tsx";
 
 const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+
+const STATUS_FG: Record<LogGroupSummary["statusTone"], string> = {
+  ok: THEME.ok,
+  err: THEME.err,
+  warn: THEME.warn,
+  accent: THEME.accent,
+  dim: THEME.fgDim,
+  muted: THEME.fgMuted,
+};
+
+const LATENCY_FG: Record<LogGroupSummary["latencyTone"], string> = {
+  warn: THEME.warn,
+  accent: THEME.accent,
+  fg: THEME.fg,
+  muted: THEME.fgMuted,
+};
+
+const DETAIL_FG: Record<LogGroupSummary["detailTone"], string> = {
+  err: THEME.err,
+  warn: THEME.warn,
+  dim: THEME.fgDim,
+};
 
 export function LogsView({
   state,
@@ -57,6 +84,7 @@ export function LogsView({
     minMax: 5,
   });
   const inFlightList = Object.values(state.inFlight);
+  const errGroupCount = groups.filter((g) => g.maxLevel === "error").length;
 
   return (
     <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
@@ -74,7 +102,7 @@ export function LogsView({
             <ChipButton
               key={l}
               label={l.toUpperCase()}
-              active={state.logLevelFilter === l}
+              tone={state.logLevelFilter === l ? "primary" : "default"}
               onClick={() => onSelectLevel(l)}
             />
           ))}
@@ -112,9 +140,16 @@ export function LogsView({
                   {state.logsConnected ? "● Connected" : "● Reconnecting"}
                 </span>
                 <span fg={THEME.fgDim}> · {groups.length} groups</span>
+                {errGroupCount > 0 && <span fg={THEME.err}> · {errGroupCount} err</span>}
               </text>
             }
           />
+          <box flexShrink={0}>
+            <text fg={THEME.fgMuted} wrapMode="none">
+              {padTrunc("TIME", 8)} {padTrunc("STATUS", 6)} {padTrunc("MODEL", 20)}{" "}
+              {padTrunc("LATENCY", 7, "right")} {padTrunc("TTFT", 6, "right")} DETAIL
+            </text>
+          </box>
           <scrollbox flexGrow={1} scrollY>
             {groups.length === 0 ? (
               <text fg={THEME.fgMuted}>Waiting for log events...</text>
@@ -124,14 +159,11 @@ export function LogsView({
                 if (!head) return null;
                 const sel = state.selectedLogGroupKey === g.key;
                 const bg = sel ? THEME.surfaceSel : THEME.bg;
-                const lvlFg =
-                  g.maxLevel === "error"
-                    ? THEME.err
-                    : g.maxLevel === "warn"
-                      ? THEME.warn
-                      : g.maxLevel === "debug"
-                        ? THEME.fgMuted
-                        : THEME.accent;
+                const s = summarizeLogGroup(g, state.inFlight, now);
+                const statusFg = STATUS_FG[s.statusTone];
+                const latFg = LATENCY_FG[s.latencyTone];
+                const detailFg = DETAIL_FG[s.detailTone];
+                const latPad = padTrunc(s.latencyText, 7, "right");
                 return (
                   <box
                     key={g.key}
@@ -140,12 +172,26 @@ export function LogsView({
                     backgroundColor={bg}
                     onMouseDown={() => onInspectGroup(g.key)}
                   >
-                    <box
-                      flexDirection="row"
-                      justifyContent="space-between"
-                      gap={1}
-                      backgroundColor={bg}
-                    >
+                    <box flexDirection="row" gap={1} backgroundColor={bg}>
+                      <text flexShrink={0} wrapMode="none" bg={bg}>
+                        <span fg={THEME.fgMuted}>{padTrunc(formatTimeHms(g.ts), 8)} </span>
+                        <span fg={statusFg}>
+                          <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
+                        </span>
+                        <span fg={s.kind === "request" ? THEME.fg : THEME.fgMuted}>
+                          {s.kind === "request" ? (
+                            <strong>{padTrunc(s.model, 20)}</strong>
+                          ) : (
+                            padTrunc(s.model, 20)
+                          )}{" "}
+                        </span>
+                        <span fg={latFg}>
+                          {s.latencyMs !== null ? <strong>{latPad}</strong> : latPad}{" "}
+                        </span>
+                        <span fg={s.ttftText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                          {padTrunc(s.ttftText, 6, "right")}
+                        </span>
+                      </text>
                       <box
                         flexGrow={1}
                         flexBasis={0}
@@ -153,22 +199,19 @@ export function LogsView({
                         overflow="hidden"
                         backgroundColor={bg}
                       >
-                        <text wrapMode="none" bg={bg}>
-                          <span fg={THEME.fgMuted}>{formatTimeHms(g.ts)} </span>
-                          <span fg={lvlFg}>[{g.maxLevel.toUpperCase()}] </span>
-                          <span fg={THEME.fg}>{padTrunc(head.msg, 64)}</span>
+                        <text fg={detailFg} bg={bg} wrapMode="none">
+                          {s.detailText}
                         </text>
                       </box>
-                      <text flexShrink={0} wrapMode="none" fg={THEME.fgMuted} bg={bg}>
-                        {g.requestId ? padTrunc(g.requestId, 16) : "system"} ({g.events.length})
-                      </text>
                     </box>
-                    {g.events.slice(1, 3).map((sub, sIdx) => (
-                      <text key={sIdx} fg={THEME.fgDim} bg={bg} wrapMode="none">
-                        {"  "}
-                        {formatTimeHms(sub.ts)} · {padTrunc(sub.msg, 72)}
-                      </text>
-                    ))}
+                    {s.extraNote && (
+                      <box flexShrink={0} overflow="hidden" backgroundColor={bg}>
+                        <text fg={THEME.warn} bg={bg} wrapMode="none">
+                          {"          ↳ "}
+                          {s.extraNote}
+                        </text>
+                      </box>
+                    )}
                   </box>
                 );
               })
@@ -214,10 +257,10 @@ export function LogsView({
                   justifyContent="space-between"
                 >
                   <text fg={THEME.fg} wrapMode="none">
-                    {padTrunc(req.model, 16)}
+                    <strong>{padTrunc(req.model, Math.max(10, sideCols - 9))}</strong>
                   </text>
                   <text fg={THEME.accent} wrapMode="none">
-                    {formatAge(req.startedAt)}
+                    <strong>{formatLatency(Math.max(0, now - req.startedAt))}</strong>
                   </text>
                 </box>
               ))
