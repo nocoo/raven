@@ -2,40 +2,37 @@
   <img src="../assets/brand/icon-rounded.png" width="128" alt="Raven logo" />
 </p>
 <h1 align="center">Raven</h1>
-<p align="center">Adapt GitHub Copilot and custom model upstreams locally, with a dashboard for API activity.</p>
+<p align="center">Adapt GitHub Copilot locally across Anthropic, OpenAI, and Gemini APIs, with a dashboard for API activity.</p>
 <p align="center">
   <a href="../README.md">简体中文</a>
 </p>
 
 ## What it does
 
-Raven is a model API proxy for personal research and development. A Bun / Hono service accepts Anthropic Messages, OpenAI Chat Completions and Responses, authenticates the API key, and selects an upstream through its rule's schedule and shared quotas. It handles JSON and SSE responses. A Next.js Dashboard provides a Routing workbench, request analytics, live logs and connection management.
+Raven is a GitHub Copilot API proxy for personal research and development. A Bun / Hono service accepts Anthropic Messages, OpenAI Chat Completions, Responses, Gemini, and Copilot native requests, authenticates the API key, selects passthrough or cross-protocol translation automatically based on cached Copilot model capabilities, and handles JSON and SSE responses. A Next.js Dashboard provides usage analytics, request investigation, live logs and connection management.
 
-It depends on upstream account access, model capabilities, and service availability. Startup currently always authenticates with GitHub and Copilot, so working Copilot credentials are still required even if you intend to use only custom upstreams afterward.
+It depends on GitHub / Copilot account access, model capabilities, and service availability. Startup performs or restores local GitHub Device Flow authentication and persists API keys, IP policies, request history, and the Copilot model catalog in SQLite (`user_version = 2`).
 
 ## Features
 
 | Task | Current behavior |
 | --- | --- |
-| Adapt client protocols | Provide Messages, Chat Completions, Responses, and Embeddings endpoints within the routing limits below. |
-| Select an upstream | Bind every key to a rule with daily/weekly periods, ordered quota candidates and a terminal fallback. Only exhausted quotas advance the chain; request failures never switch targets. |
-| Manage quotas | Share an optional token allowance per upstream, with a periodic window, next-reset anchor and peak/off-peak consumption multipliers. |
-| Review API activity | Track requests, tokens, latency, time to first token, and errors, grouped by model, client, session, or provider. |
-| Inspect live status | Read live logs, Copilot token-refresh status, the upstream model catalog, and account quota information. |
-| Manage connections | Create, rebind and revoke keys in Connect; manage upstreams, cached catalogs and rules in Routing; retain IP allowlist and SOCKS5 controls. |
+| Adapt client protocols | Provide Messages, Chat Completions, Responses, Gemini, and Embeddings endpoints, automatically passing through or translating based on Copilot model capabilities. |
+| Manage Copilot catalog | Restore the cached catalog at startup, refresh hourly in the background, and refresh explicitly from the Dashboard. |
+| Review API activity | Track requests, tokens, latency, time to first token, and errors, grouped by model, client, API key, or session. |
+| Inspect live status | Read live logs, Copilot token-refresh status, the Copilot model catalog, and account quota information. |
+| Manage connections | Create, revoke and delete keys in Connect; manage IP allowlists and the SOCKS5 outbound relay. |
 | Run web searches | Use Tavily for `web_search` in supported Messages paths; a Tavily key is required. |
 
-| Client endpoint | Current upstream support |
+| Client endpoint | Copilot support |
 | --- | --- |
-| `POST /v1/messages` | Rule-selected Copilot or custom Messages, Chat and Responses upstreams; cross-protocol requests require conversion enabled on the rule. |
-| `POST /v1/chat/completions` | Native Chat plus conversion to Messages or Responses under the same policy. |
-| `POST /v1/responses` | Copilot, custom native Responses, or conversion to Chat/Messages. |
-| `POST /v1/embeddings` | Rule/quota admission applies; only Copilot embeddings transport is supported. |
-| `GET /v1/models` | Cache-only projection of `auto` and all known model IDs, deduplicated by exact ID. |
+| `POST /v1/messages` | Native passthrough to Copilot `/v1/messages`, or automatic translation to Chat / Responses. |
+| `POST /v1/chat/completions` | Native Chat plus automatic translation to Responses or Messages. |
+| `POST /v1/responses` | Native Responses or automatic translation to Chat / Messages. |
+| `POST /v1/embeddings` | Direct Copilot embeddings passthrough. |
+| `GET /v1/models` | Cache-only projection of Copilot model IDs, deduplicated by exact ID. |
 
-Use `auto` to select the configured model for the current period and candidate. An explicit model ID follows the same selected upstream and remains unchanged for custom providers. New rules default to conversion off; native protocols are recommended. Existing keys migrate to the conversion-enabled Copilot rule, whose initial `auto` model is `gpt-5.6-sol`. Copilot is protected from deletion and has no implicit fallback role.
-
-Custom catalogs refresh only on explicit user action; Copilot refreshes independently every hour. The global model list does not guarantee every rule can access every model. Conversion supports text, ordinary tools and corresponding JSON/SSE; unsupported cross-protocol features are rejected explicitly. `/v1/messages/count_tokens` uses the same routing for a local estimate, makes no upstream call or quota debit, and returns the sentinel value 1 when an estimate is unavailable.
+Pass an explicit Copilot model ID (`auto` is no longer used). Cross-protocol translation supports text, ordinary tools and corresponding JSON/SSE; unsupported cross-protocol features are rejected explicitly. `/v1/messages/count_tokens` computes a local estimate without calling Copilot, and returns the sentinel value 1 when an estimate is unavailable.
 
 ## Usage
 
@@ -102,7 +99,7 @@ curl -H "Authorization: Bearer $RAVEN_API_KEY" \
   http://127.0.0.1:7024/v1/models
 ```
 
-Anthropic-compatible clients use Base URL `http://127.0.0.1:7024`; OpenAI-compatible clients typically use `http://127.0.0.1:7024/v1`. Bind the key to a rule in Connect, then choose `auto` or an explicit model ID. Follow your client's documentation for its configuration format.
+Anthropic-compatible clients use Base URL `http://127.0.0.1:7024`; OpenAI-compatible clients typically use `http://127.0.0.1:7024/v1`. Create a key in Connect and pick an explicit Copilot model ID. Follow your client's documentation for its configuration format.
 
 ### Access and data
 
@@ -117,7 +114,7 @@ Default GitHub token and database locations:
 | macOS | `~/Library/Application Support/raven/` |
 | Linux | Configuration in `~/.config/raven/`, data in `~/.local/share/raven/`, respecting XDG overrides |
 
-`RAVEN_CONFIG_DIR` / `RAVEN_DATA_DIR` override directories; `RAVEN_TOKEN_PATH` / `RAVEN_DB_PATH` override complete paths. Database API keys are stored as digests. The GitHub token file and custom upstream keys remain local plaintext credentials, and the database also contains request records and settings.
+`RAVEN_CONFIG_DIR` / `RAVEN_DATA_DIR` override directories; `RAVEN_TOKEN_PATH` / `RAVEN_DB_PATH` override complete paths. Database API keys are stored as digests. The GitHub token file remains a local plaintext credential, and the database also contains request records, settings, and cached Copilot models.
 
 ## Development
 
@@ -152,12 +149,12 @@ After installing dependencies, run from the repository root:
 | Proxy and Dashboard unit tests | `bun run test:all` |
 | Root scripts and workspace unit tests | `bun run test:root` |
 | Route and handler integration with mocked upstreams | `bun run test:l2` |
-| Isolated 64-case protocol evaluation | `bun run test:eval` |
+| Isolated 58-case protocol evaluation | `bun run test:eval` |
 | Coverage, security, and architecture gates | `bun run gate:coverage` / `bun run gate:security` / `bun run gate:arch` |
-| Isolated Routing production-browser acceptance, after building | `bun scripts/verify-routing-ui.ts` |
+| Isolated Dashboard production-browser acceptance, after building | `bun scripts/verify-ui.ts` |
 | Authorized live upstream diagnostics | `bun run test:live` / `bun run test:typed-models` |
 
-Isolated Routing acceptance uses temporary SQLite, synthetic credentials, a local fixture upstream and random ports. It removes runtime state and retains screenshots and a report. See the [build/run instructions](26-agent-operations.md#isolated-routing-browser-acceptance). This covers the Routing workflows, not the full application-wide L2/L3/D1 isolation target.
+Isolated Dashboard acceptance uses temporary SQLite, synthetic credentials, a local fixture Copilot upstream and random ports. It removes runtime state and retains screenshots and a report. See the [build/run instructions](26-agent-operations.md#isolated-dashboard-browser-acceptance). This covers core management and proxy workflows, not the full application-wide L2/L3/D1 isolation target.
 
 For browser acceptance, first run `bunx playwright install chromium` in `packages/dashboard/`. `test:live` and `test:typed-models` are for authorized live diagnostics only, using real configuration to send single requests upstream, and are not routine isolated verification.
 
@@ -166,7 +163,7 @@ For browser acceptance, first run `bunx playwright install chromium` in `package
 | Technology | Role |
 | --- | --- |
 | Bun / TypeScript / Hono | Proxy runtime, HTTP routing, and SSE |
-| SQLite | API key digests, request records, settings, and provider configuration |
+| SQLite | API key digests, request records, settings, and Copilot catalog cache |
 | Next.js / React | Dashboard pages and server routes |
 | Basalt / Tailwind CSS | Components and styling |
 | SWR / Recharts | Data updates and analytics charts |
@@ -180,7 +177,6 @@ For browser acceptance, first run `bunx playwright install chromium` in `package
 - [Documentation index](README.md)
 - [Docker deployment](31-docker-deployment.md)
 - [Authentication design background](09-unified-auth.md)
-- [Key-bound routing, schedules and quotas](28-key-bound-routing.md)
 - [Server-side search tools](13-server-tools.md)
 - [Protocol-processing architecture](20-architecture-refactor.md)
 - [Token Sentinel](23-token-sentinel.md)

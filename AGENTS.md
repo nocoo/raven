@@ -1,6 +1,6 @@
 # Raven
 
-Personal local model-API proxy (`packages/proxy`: Bun/Hono, SQLite; no Cloudflare runtime) and dashboard (`packages/dashboard`: Next.js, `@nocoo/basalt`) for GitHub Copilot and upstream providers.
+Personal local model-API proxy (`packages/proxy`: Bun/Hono, SQLite; no Cloudflare runtime) and dashboard (`packages/dashboard`: Next.js, `@nocoo/basalt`) for GitHub Copilot.
 Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-architecture-refactor.md) · [Operations](docs/26-agent-operations.md) · [Systemone](docs/30-systemone.md) · [Docker](docs/31-docker-deployment.md) · [VPS](docs/14-vps-deployment.md) · [Retrospective](Retrospective.md)
 
 ## Commands & Pitfalls
@@ -8,7 +8,7 @@ Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-ar
 - Bun workspaces only (mixing package managers duplicates React); Node version is pinned in [.node-version](.node-version).
 - `bun run dev` (`https://raven.dev.hexly.ai` -> `:7023`/`:7024`) and `start:proxy` perform real GitHub/Copilot auth; never use as test setup.
 - Proxy requires separate `RAVEN_API_KEY` and `RAVEN_INTERNAL_KEY`; Dashboard requires matching `RAVEN_INTERNAL_KEY` and `RAVEN_PROXY_URL`.
-- After `bun run build`, use `bun run scripts/verify-routing-ui.ts` for isolated Routing UI checks; use `bun run test:eval` for isolated 64-case evals, and `bun run test:live` / `test:typed-models` (with `scripts/live-proxy-sidecar.ts`) only for authorized live diagnostics.
+- After `bun run build`, use `bun run scripts/verify-ui.ts` for isolated Dashboard UI checks; use `bun run test:eval` for isolated 58-case evals, and `bun run test:live` / `test:typed-models` (with `scripts/live-proxy-sidecar.ts`) only for authorized live diagnostics.
 - `bun run gate:coverage` enforces native Vitest v8 thresholds (>=90% stmts/lines/funcs, >=85% branches); `bun run gate:arch` checks dependency-cruiser layers; `gate:security` fails closed.
 
 ## Invariants
@@ -39,4 +39,4 @@ Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.y
 | --- | --- | --- |
 | Daily dev | `https://raven.dev.hexly.ai` -> `:7023` / `:7024`, user data dir | Real account/config/DB; verify Caddyfile before preview |
 | Unit / L3 | In-process handlers, mocked upstream, synthetic state | No real tokens or external provider calls |
-| Isolated UI | Random loopback ports, per-run SQLite, fixture upstream | `scripts/verify-routing-ui.ts`; synthetic creds, self-cleaning |
+| Isolated UI | Random loopback ports, per-run SQLite, fixture upstream | `scripts/verify-ui.ts`; synthetic creds, self-cleaning |

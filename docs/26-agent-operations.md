@@ -89,54 +89,13 @@ repair a failed child's already-encrypted history; create a new child after
 enabling it. A local source change requires the running proxy to reload before
 native App calls use the adapter. Mock protocol checks are not live acceptance.
 
-## Key-bound routing and accounting
+## Copilot strategy dispatch and catalog
 
-[R3](28-key-bound-routing.md) is the current routing contract. Every database key
-has a required rule foreign key; environment client credentials use the protected
-Copilot rule. The transactional migration preserves existing key identities and
-secrets, enables conversion for the Copilot rule, and initializes its `auto` model
-to `gpt-5.6-sol`. New rules default to conversion off.
+Every request targets GitHub Copilot directly using explicit client model IDs (`auto` has been removed). On startup, `initSchema(db)` upgrades any legacy `user_version = 1` routing database to `user_version = 2` (copying `builtin:copilot` cached models into `settings`, rebuilding `api_keys` without `rule_id`, and dropping `quota_*`, `routing_rules`, and `providers`).
 
-Admission selects a UTC period or the visible default chain, then the first
-candidate with available quota. Only known exhaustion advances the chain; an
-eligible disabled/missing target, unhealthy enabled quota, protocol mismatch or
-upstream failure ends the request. Copilot is a protected upstream, with no
-implicit fallback. Explicit incoming model IDs follow the selected upstream and
-remain unchanged for custom providers; `auto` uses the configured candidate ID.
+`core/router.ts` (`pickStrategy`) selects passthrough or cross-protocol translation automatically from the cached Copilot `supported_endpoints` and `nativeProtocolEvidence`. Copilot restores its durable catalog at startup, refreshes hourly on a background timer, and refreshes on demand via `POST /api/copilot/models/refresh`. Known Copilot context, input and output limits are exposed as `context_length`/`context_window`, `max_input_tokens` and `max_output_tokens`; missing or invalid values are not invented.
 
-After request parsing, composition captures the provider configuration, model,
-admission time, quota window and multiplier once. The same capture and a monotonically increasing
-attempt ordinal span server-tool rounds and existing same-provider retries.
-`composition/usage-observer.ts` observes the actual HTTP response before protocol
-translation. Chat clients explicitly request streaming usage. The observer handles
-JSON errors even when a stream was requested, and recognizes semantic SSE completion before reader
-cancellation. Missing token buckets remain distinguishable from explicit zero.
-
-SQLite settles weighted usage atomically and deduplicates request/attempt IDs.
-Failed writes retain their original capture in process and emit a correlated
-operational error without replacing the generation result. Before reading each
-reached upstream's quota, composition retries its pending writes once. Quota OFF
-still attempts recovery but does not block admission on the accounting latch.
-This is approximate accounting; the in-process latch is not a durable outbox.
-
-Custom catalogs refresh only through explicit POST actions. Copilot restores its
-durable catalog at startup and refreshes independently on an hourly timer. Key
-authentication, model/Connect reads and configuration saves never fetch catalogs.
-Discovery accepts `data[].id` and `models[].slug`, retaining raw IDs and metadata.
-Malformed catalogs fail as a whole and preserve the last successful snapshot.
-`/v1/models` returns exact-ID-deduplicated cached/manual models plus `auto`, using
-Copilot metadata when IDs collide. Known Copilot context, input and output limits
-are exposed as `context_length`/`context_window`, `max_input_tokens` and
-`max_output_tokens`; known names, chat vision, tool support and reasoning levels also use
-Magpie-style fields. Missing or invalid values are not invented. These are
-catalog metadata, not guarantees about a key's eventual routed target.
-Explicit diagnostics make at most one native
-generation attempt and consume the same upstream quota.
-
-Requests persist `routing.resolved_model` for the admitted/sent model, alongside
-the rule, upstream, quota and skipped exhausted candidates. The existing flat
-`resolvedModel` continues to describe the upstream's echoed model; `model` keeps
-the incoming client value. These fields can legitimately differ.
+Requests persist `resolved_model` and `upstream = "copilot"` alongside token counts and execution strategy (`strategy`, `upstream_format`, `routing_path`), with no external quota ledger or multi-upstream selection.
 
 ## Runtime baseline
 
@@ -153,7 +112,7 @@ coverage gates, production builds and isolated browser acceptance passed on this
 baseline. The [release index](https://nodejs.org/dist/index.json) lists 26.10.0
 as the latest Current release; this project pins the version actually verified.
 
-## Isolated Routing browser acceptance
+## Isolated Dashboard browser acceptance
 
 Use the runtime baseline above. Install Chromium using the repository's existing
 Playwright dependency, then run from the root after building the production
@@ -163,35 +122,21 @@ Dashboard:
 GOOGLE_CLIENT_ID='' GOOGLE_CLIENT_SECRET='' NEXTAUTH_SECRET='' NEXT_TELEMETRY_DISABLED=1 \
   RAVEN_PROXY_URL='http://127.0.0.1:1' RAVEN_INTERNAL_KEY='fixture-internal' \
   RAVEN_API_KEY='fixture-client' bun run build
-bun run scripts/verify-routing-ui.ts
+bun run scripts/verify-ui.ts
 ```
 
 The runner creates a private per-run directory, real SQLite, synthetic keys, a
-local HTTP fixture upstream, an isolated Proxy and a production Next server on
+local HTTP fixture Copilot upstream, an isolated Proxy and a production Next server on
 random loopback ports. The isolated Proxy also serves the shared Logs WebSocket
 handler with a synthetic internal key, exercising the real BFF SSE bridge.
-It exercises real BFF/HTTP requests, schedule edits,
-drag/keyboard reordering, Connect bindings, catalog/test actions, conflict
-feedback and responsive layouts. Checkpoints also cover initial/switched
-tab indicators, configuration-header alignment, draft navigation, unexpected or
-empty diagnostic replies, redacted JSON/HTML discovery errors, retention choices,
-and live-log protocol badges and card surfaces. The Next
+It exercises real `/copilot/models` refresh + error handling, Connect key creation
+without rule bindings, IP policy + lookup flows, `/requests` execution drawers,
+SOCKS5 proxy settings, retention choices, and live logs. The Next
 server runs in UTC while Chrome uses Asia/Shanghai to expose hydration mismatches.
 External model/browser requests are blocked.
 Runtime state and owned processes are removed; screenshots, logs and `report.json`
-remain in the printed temporary artifact directory. This verifies the Routing
-workflows, not every application endpoint or the repository-wide L2/L3/D1 target.
-
-Configuration drafts appear in the page directory before their first save.
-Save/Discard apply to the whole configuration. Upstreams use separate cards for
-connection, catalog, manual IDs, testing and quota; advanced connection settings
-start collapsed. Success and failure feedback appears below its operation within
-the same card. Rule saves retain the transient toast. Diagnostic/error banners
-retain copyable response evidence. Timetables,
-quota reset previews, request timestamps and analytics labels display browser-local
-time; stored timestamps and routing calculations remain UTC. Server-rendered
-timestamps, including Connect key dates and account assignment dates, wait for
-hydration before displaying local time.
+remain in the printed temporary artifact directory. This verifies core UI workflows,
+not every application endpoint or the repository-wide L2/L3/D1 target.
 
 ## Request history retention
 
@@ -209,8 +154,8 @@ one hour later. A failed cleanup is logged and retried next hour without disabli
 the proxy; an invalid stored policy prevents scheduled deletion rather than
 silently selecting a shorter retention period.
 
-Deletion is permanent without a separate backup. Keys, providers, routing rules,
-settings and quota accounting are not deleted. SQLite reuses freed pages; this
+Deletion is permanent without a separate backup. Keys, IP policies, and
+settings are not deleted. SQLite reuses freed pages; this
 does not impose a byte-size cap or immediately shrink the database file, and no
 blocking VACUUM is scheduled.
 

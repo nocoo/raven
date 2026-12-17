@@ -29,7 +29,7 @@
 | 25 | [Messages ↔ Responses Shim](./25-messages-responses-shim.md) | Historical proposal; implemented through the shared protocol-converted strategy in 28 |
 | 26 | [Agent Operations](./26-agent-operations.md) | Proxy layers, shared logging and local operations |
 | 27 | [Monitor Dashboard](./27-monitor-dashboard.md) | Overview, model/key usage, protocol paths and request investigation |
-| 28 | [Key-Bound Routing](./28-key-bound-routing.md) | R3 contract and implementation: key-bound rules, UTC schedules, shared upstream quotas, cached model catalogs and isolated verification |
+| 28 | [Key-Bound Routing](./28-key-bound-routing.md) | Historical R3 routing/quota design (removed in SQLite schema v2 pure-Copilot simplification) |
 | 29 | [Live Proxy Acceptance](./29-live-proxy-acceptance.md) | Reusable default-rule native/translated acceptance matrix, private reports and explicitly authorized reruns |
 | 30 | [Native Microsoft Decision / Luna / Image](./30-systemone.md) | Unified-key native Systemone, Luna decisions and Flare image generations/multipart edits; exact catalog and API destination |
 | 31 | [Docker Deployment](./31-docker-deployment.md) | Production multi-stage image, loopback Compose, first-run OAuth, named-volume persistence and Caddy security |
