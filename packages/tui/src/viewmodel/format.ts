@@ -77,7 +77,7 @@ export function computeSegmentedBar(
   const fg = warnBelow >= 0 && clamped < warnBelow ? THEME.warn : THEME.accent;
   return {
     filled: "▪".repeat(filledCount),
-    empty: "▪".repeat(emptyCount),
+    empty: "▫".repeat(emptyCount),
     fg,
   };
 }

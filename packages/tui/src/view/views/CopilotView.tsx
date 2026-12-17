@@ -70,15 +70,20 @@ export function CopilotView({
           <box flexDirection="column" marginTop={0}>
             {Object.entries(user?.quota_snapshots ?? {}).map(([k, q]) => {
               const ratio = q.unlimited ? 1 : q.percent_remaining / 100;
+              const quotaLabel = q.unlimited
+                ? "∞ Unlimited"
+                : `${q.remaining}/${q.entitlement} (${q.percent_remaining.toFixed(1)}%)`;
               return (
-                <box key={k} flexDirection="row" justifyContent="space-between">
-                  <text fg={THEME.fgDim}>{padTrunc(k, 22)}</text>
-                  <SegmentedBar ratio={ratio} slots={20} warnBelow={0.2} />
-                  <text fg={THEME.fg}>
-                    {q.unlimited
-                      ? "∞ Unlimited"
-                      : `${q.remaining}/${q.entitlement} (${q.percent_remaining.toFixed(1)}%)`}
+                <box key={k} flexShrink={0} flexDirection="row" justifyContent="space-between">
+                  <text fg={THEME.fgDim} wrapMode="none">
+                    {padTrunc(k, 22)}
                   </text>
+                  <box flexShrink={0} flexDirection="row" gap={1}>
+                    <SegmentedBar ratio={ratio} slots={20} warnBelow={0.2} />
+                    <text fg={THEME.fg} wrapMode="none">
+                      {padTrunc(quotaLabel, 18, "right")}
+                    </text>
+                  </box>
                 </box>
               );
             })}

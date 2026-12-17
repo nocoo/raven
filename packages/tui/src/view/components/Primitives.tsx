@@ -80,7 +80,7 @@ export function SegmentedBar({
 }) {
   const { filled, empty, fg } = computeSegmentedBar(ratio, slots, warnBelow);
   return (
-    <text>
+    <text flexShrink={0} wrapMode="none">
       <span fg={fg}>{filled}</span>
       <span fg={THEME.track}>{empty}</span>
     </text>

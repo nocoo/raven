@@ -159,8 +159,9 @@ export function OverviewView({
     `${host?.chip ?? "Host"} / ${host?.coresTotal ?? 0}c · ${state.copilotUser?.login ?? "—"}`,
     Math.max(8, layout.leftCols - 21),
   ).trimEnd();
-  const keyLabelWidth = Math.max(8, layout.stripCardWidths[3] - 13);
+  const keyLabelWidth = Math.max(6, layout.stripCardWidths[3] - 13);
   const modelLabelWidth = Math.max(8, layout.stripCardWidths[4] - 15);
+  const hostBarSlots = Math.max(10, Math.min(20, layout.leftCols - 23));
 
   return (
     <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
@@ -174,19 +175,22 @@ export function OverviewView({
           <box width={layout.leftCols} flexShrink={0} flexDirection="column">
             <SectionHeader index="00" title="COPILOT & HOST" right={hostSubtitle} />
             <box flexShrink={0} flexDirection="row" justifyContent="space-between" marginTop={0}>
-              <text wrapMode="none">
+              <text flexShrink={0} wrapMode="none">
                 <span fg={THEME.fgDim}>MEM </span>
                 <span fg={THEME.fg}>
-                  <strong>{(memRatio * 100).toFixed(1)}%</strong>
+                  <strong>{`${(memRatio * 100).toFixed(1)}%`.padStart(5, " ")}</strong>
                 </span>
               </text>
-              <SegmentedBar
-                ratio={memRatio}
-                slots={Math.max(12, Math.min(24, layout.leftCols - 32))}
-              />
-              <text fg={THEME.fgDim} wrapMode="none">
-                {host ? `${host.memUsedGb.toFixed(1)}/${host.memTotalGb.toFixed(0)}G` : "—"}
-              </text>
+              <box flexShrink={0} flexDirection="row" gap={1}>
+                <SegmentedBar ratio={memRatio} slots={hostBarSlots} />
+                <text fg={THEME.fgDim} wrapMode="none">
+                  {padTrunc(
+                    host ? `${host.memUsedGb.toFixed(1)}/${host.memTotalGb.toFixed(0)}G` : "—",
+                    10,
+                    "right",
+                  )}
+                </text>
+              </box>
             </box>
             <box flexShrink={0} flexDirection="row" justifyContent="space-between">
               <text fg={THEME.fgDim} wrapMode="none">
@@ -258,24 +262,26 @@ export function OverviewView({
               marginTop={0}
             >
               <box flexShrink={0} flexDirection="row" justifyContent="space-between">
-                <text wrapMode="none">
+                <text flexShrink={0} wrapMode="none">
                   <span fg={THEME.fgDim}>PREM </span>
                   <span fg={THEME.fg}>
-                    <strong>{(quotaRatio * 100).toFixed(0)}%</strong>
+                    <strong>{`${(quotaRatio * 100).toFixed(0)}%`.padStart(4, " ")}</strong>
                   </span>
                 </text>
-                <SegmentedBar
-                  ratio={quotaRatio}
-                  slots={Math.max(10, Math.min(20, layout.leftCols - 30))}
-                  warnBelow={0.2}
-                />
-                <text fg={THEME.fgDim} wrapMode="none">
-                  {premiumQuota
-                    ? premiumQuota.unlimited
-                      ? "∞"
-                      : `${premiumQuota.remaining}/${premiumQuota.entitlement}`
-                    : "—"}
-                </text>
+                <box flexShrink={0} flexDirection="row" gap={1}>
+                  <SegmentedBar ratio={quotaRatio} slots={hostBarSlots} warnBelow={0.2} />
+                  <text fg={THEME.fgDim} wrapMode="none">
+                    {padTrunc(
+                      premiumQuota
+                        ? premiumQuota.unlimited
+                          ? "∞"
+                          : `${premiumQuota.remaining}/${premiumQuota.entitlement}`
+                        : "—",
+                      10,
+                      "right",
+                    )}
+                  </text>
+                </box>
               </box>
               <box flexShrink={0} flexDirection="row" justifyContent="space-between">
                 <text wrapMode="none">
@@ -366,30 +372,36 @@ export function OverviewView({
             />
             <box flexShrink={0} flexDirection="row" justifyContent="space-between">
               <text fg={THEME.fgDim} wrapMode="none">
-                Native
+                {padTrunc("Native", 10)}
               </text>
-              <SegmentedBar ratio={nativePct / 100} slots={10} />
-              <text fg={THEME.fg} wrapMode="none">
-                {nativePct.toFixed(0)}%
-              </text>
+              <box flexShrink={0} flexDirection="row" gap={1}>
+                <SegmentedBar ratio={nativePct / 100} slots={10} />
+                <text fg={THEME.fg} wrapMode="none">
+                  {padTrunc(`${nativePct.toFixed(0)}%`, 4, "right")}
+                </text>
+              </box>
             </box>
             <box flexShrink={0} flexDirection="row" justifyContent="space-between">
               <text fg={THEME.fgDim} wrapMode="none">
-                Translated
+                {padTrunc("Translated", 10)}
               </text>
-              <SegmentedBar ratio={translatedPct / 100} slots={10} />
-              <text fg={THEME.fg} wrapMode="none">
-                {translatedPct.toFixed(0)}%
-              </text>
+              <box flexShrink={0} flexDirection="row" gap={1}>
+                <SegmentedBar ratio={translatedPct / 100} slots={10} />
+                <text fg={THEME.fg} wrapMode="none">
+                  {padTrunc(`${translatedPct.toFixed(0)}%`, 4, "right")}
+                </text>
+              </box>
             </box>
             <box flexShrink={0} flexDirection="row" justifyContent="space-between">
               <text fg={THEME.fgDim} wrapMode="none">
-                Stream
+                {padTrunc("Stream", 10)}
               </text>
-              <SegmentedBar ratio={streamPct / 100} slots={10} />
-              <text fg={THEME.fg} wrapMode="none">
-                {streamPct.toFixed(0)}%
-              </text>
+              <box flexShrink={0} flexDirection="row" gap={1}>
+                <SegmentedBar ratio={streamPct / 100} slots={10} />
+                <text fg={THEME.fg} wrapMode="none">
+                  {padTrunc(`${streamPct.toFixed(0)}%`, 4, "right")}
+                </text>
+              </box>
             </box>
             <box flexShrink={0} flexDirection="row" justifyContent="space-between">
               <text fg={THEME.fgMuted} wrapMode="none">
@@ -494,10 +506,12 @@ export function OverviewView({
                   <text fg={THEME.fgDim} wrapMode="none">
                     {padTrunc(label, keyLabelWidth)}
                   </text>
-                  <SegmentedBar ratio={k.count / maxKeyCnt} slots={6} />
-                  <text fg={THEME.fg} wrapMode="none">
-                    {formatCompact(k.count)}
-                  </text>
+                  <box flexShrink={0} flexDirection="row" gap={1}>
+                    <SegmentedBar ratio={k.count / maxKeyCnt} slots={6} />
+                    <text fg={THEME.fg} wrapMode="none">
+                      {padTrunc(formatCompact(k.count), 5, "right")}
+                    </text>
+                  </box>
                 </box>
               );
             })}
@@ -517,10 +531,12 @@ export function OverviewView({
                 <text fg={THEME.fgDim} wrapMode="none">
                   {padTrunc(m.key, modelLabelWidth)}
                 </text>
-                <SegmentedBar ratio={m.count / maxModelCnt} slots={8} />
-                <text fg={THEME.fg} wrapMode="none">
-                  {formatCompact(m.count)}
-                </text>
+                <box flexShrink={0} flexDirection="row" gap={1}>
+                  <SegmentedBar ratio={m.count / maxModelCnt} slots={8} />
+                  <text fg={THEME.fg} wrapMode="none">
+                    {padTrunc(formatCompact(m.count), 5, "right")}
+                  </text>
+                </box>
               </box>
             ))}
           </box>

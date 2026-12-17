@@ -55,7 +55,7 @@ describe("formatters and helpers", () => {
 
     const bar = computeSegmentedBar(0.5, 10);
     expect(bar.filled).toBe("▪▪▪▪▪");
-    expect(bar.empty).toBe("▪▪▪▪▪");
+    expect(bar.empty).toBe("▫▫▫▫▫");
     expect(bar.fg).toBe(THEME.accent);
     expect(computeSegmentedBar(0.1, 10, 0.2).fg).toBe(THEME.warn);
 

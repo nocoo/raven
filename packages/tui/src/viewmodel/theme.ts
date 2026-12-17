@@ -3,7 +3,7 @@ export const THEME = {
   surfaceSel: "#161224",
   surfaceModal: "#0d0b16",
   hairline: "#3a3548",
-  track: "#2c273d",
+  track: "#4a4263",
   pillBg: "#e4dcff",
   pillFg: "#07060b",
   accent: "#b9a4f8",

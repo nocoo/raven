@@ -2,8 +2,32 @@
 import { testRender } from "@opentui/react/test-utils";
 import { act } from "react";
 import { describe, expect, it } from "vitest";
-import type { TuiDataSource } from "../src/model/types.ts";
+import type { BreakdownEntry, TuiDataSource } from "../src/model/types.ts";
 import { App } from "../src/view/App.tsx";
+
+function makeBreakdown(key: string, count: number, accountName?: string): BreakdownEntry {
+  return {
+    key,
+    count,
+    input_tokens: count * 100,
+    output_tokens: count * 50,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    observed_input_tokens: count * 100,
+    total_tokens: count * 150,
+    avg_latency_ms: 400,
+    p95_latency_ms: 800,
+    avg_ttft_ms: 150,
+    error_count: 0,
+    error_rate: 0,
+    first_seen: 1,
+    last_seen: 2,
+    native_count: count,
+    translated_count: 0,
+    unknown_count: 0,
+    ...(accountName ? { account_name: accountName } : {}),
+  };
+}
 
 function createMockSource(): TuiDataSource {
   return {
@@ -47,7 +71,17 @@ function createMockSource(): TuiDataSource {
       max: 4200,
       count: 12,
     }),
-    getBreakdown: async () => [],
+    getBreakdown: async (by) => {
+      if (by === "model") {
+        return [
+          makeBreakdown("claude-opus-4-6", 530),
+          makeBreakdown("claude-sonnet-4", 371),
+          makeBreakdown("gpt-4.1", 210),
+          makeBreakdown("gpt-5-mini", 32),
+        ];
+      }
+      return [makeBreakdown("key_1", 530, "cli-primary"), makeBreakdown("key_2", 32, "ide-sub")];
+    },
     getRequests: async () => ({ data: [], has_more: false, total: 0 }),
     getSentinelStatus: async () => ({
       active: true,
@@ -149,11 +183,15 @@ describe("OpenTUI App smoke render", () => {
       height: 55,
     });
     try {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 30));
-        await setup.renderOnce();
-      });
-      const frame = setup.captureCharFrame();
+      let frame = "";
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 25));
+          await setup.renderOnce();
+        });
+        frame = setup.captureCharFrame();
+        if (frame.includes("cli-pri")) break;
+      }
       expect(frame).toContain("RAVEN");
       expect(frame).toContain("v4.0.0");
       expect(frame).toContain("COPILOT & HOST");
@@ -172,11 +210,15 @@ describe("OpenTUI App smoke render", () => {
       height: 42,
     });
     try {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 30));
-        await setup.renderOnce();
-      });
-      const frame = setup.captureCharFrame();
+      let frame = "";
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 25));
+          await setup.renderOnce();
+        });
+        frame = setup.captureCharFrame();
+        if (frame.includes("cli-pri")) break;
+      }
       expect(frame).toContain("1 Overview");
       expect(frame).toContain("v4.0.0");
       expect(frame).toContain("2 Analytics");
@@ -201,6 +243,28 @@ describe("OpenTUI App smoke render", () => {
       expect(frame).toContain("Total P99");
       expect(frame).toContain("Input");
       expect(frame).toContain("Cache Hit");
+
+      const lines = frame.split("\n");
+      const findBarStartAfter = (marker: string) => {
+        const line = lines.find((l) => l.includes(marker));
+        expect(line).toBeDefined();
+        const start = line?.indexOf(marker) ?? 0;
+        const tail = line?.slice(start) ?? "";
+        const rel = tail.search(/[▪▫]/);
+        expect(rel).toBeGreaterThan(-1);
+        return start + rel;
+      };
+
+      const protoCols = ["Native", "Translated", "Stream"].map(findBarStartAfter);
+      expect(new Set(protoCols).size).toBe(1);
+
+      const clientCols = ["cli-pri", "ide-sub"].map(findBarStartAfter);
+      expect(new Set(clientCols).size).toBe(1);
+
+      const modelCols = ["claude-opus-4-6", "claude-sonnet-4", "gpt-4.1", "gpt-5-mini"].map(
+        findBarStartAfter,
+      );
+      expect(new Set(modelCols).size).toBe(1);
 
       expect(frame).not.toContain("Tab─Range");
     } finally {

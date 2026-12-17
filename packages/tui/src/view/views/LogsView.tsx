@@ -167,10 +167,16 @@ export function LogsView({
 
           <SectionHeader index="02" title="LEVEL MIX" />
           {(["info", "debug", "warn", "error"] as const).map((l) => (
-            <box key={l} flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>{l.toUpperCase()}</text>
-              <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
-              <text fg={THEME.fg}>{counts[l]}</text>
+            <box key={l} flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.fgDim} wrapMode="none">
+                {padTrunc(l.toUpperCase(), 5)}
+              </text>
+              <box flexShrink={0} flexDirection="row" gap={1}>
+                <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
+                <text fg={THEME.fg} wrapMode="none">
+                  {padTrunc(String(counts[l]), 4, "right")}
+                </text>
+              </box>
             </box>
           ))}
 
