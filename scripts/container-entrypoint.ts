@@ -166,7 +166,7 @@ export async function main(): Promise<number> {
     {
       name: "proxy",
       cwd: resolve(root, "packages/proxy"),
-      command: ["/usr/local/bin/bun", "run", "src/index.ts"],
+      command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
     },
     {
       name: "dashboard",

@@ -1,6 +1,11 @@
 import { createServer, type AddressInfo, type Server } from "node:net";
-import { SocksClient } from "socks";
 import type { State } from "./state";
+
+let socksClientPromise: Promise<typeof import("socks").SocksClient> | null = null;
+async function getSocksClient() {
+  socksClientPromise ??= import("socks").then((m) => m.SocksClient);
+  return socksClientPromise;
+}
 
 export interface Socks5BridgeConfig {
   host: string;
@@ -32,6 +37,7 @@ export function createBridgeServer(config: Socks5BridgeConfig): Server {
         return;
       }
       try {
+        const SocksClient = await getSocksClient();
         const { socket: upstream } = await SocksClient.createConnection({
           proxy: {
             host: config.host,

@@ -43,7 +43,7 @@ export function resampleValues(values: readonly number[], count: number): number
 }
 
 function plotLayer(
-  buf: Uint8Array[],
+  buf: Uint8Array,
   x: number,
   y: number,
   val: number,
@@ -51,14 +51,12 @@ function plotLayer(
   pxH: number,
 ): void {
   if (x < 0 || x >= pxW || y < 0 || y >= pxH) return;
-  const row = buf[y];
-  if (!row) return;
-  const cur = row[x] ?? 0;
-  if (val > cur) row[x] = val;
+  const idx = y * pxW + x;
+  if (val > (buf[idx] ?? 0)) buf[idx] = val;
 }
 
 function drawBresenham(
-  buf: Uint8Array[],
+  buf: Uint8Array,
   x0: number,
   y0: number,
   x1: number,
@@ -98,12 +96,13 @@ function bayerAt(y: number, x: number): number {
 }
 
 function packBrailleRow(
-  buf: Uint8Array[],
+  buf: Uint8Array,
+  pxW: number,
+  pxH: number,
   rowIdx: number,
   cols: number,
   overflowRight = false,
 ): BrailleRow {
-  const pxH = buf.length;
   const yBase = rowIdx * 4;
   const runs: BrailleRow = [];
   let curFg = "";
@@ -131,12 +130,10 @@ function packBrailleRow(
     for (let subY = 0; subY < 4; subY++) {
       const y = yBase + subY;
       if (y >= pxH) continue;
-      const row = buf[y];
-      if (!row) continue;
+      const rowOffset = y * pxW;
       const lx = c * 2;
-      const rx = lx + 1;
-      const lv = row[lx] ?? 0;
-      const rv = row[rx] ?? 0;
+      const lv = buf[rowOffset + lx] ?? 0;
+      const rv = buf[rowOffset + lx + 1] ?? 0;
       if (lv > 0) {
         bits |= LEFT_BITS[subY] ?? 0;
         if (lv > maxLayer) maxLayer = lv;
@@ -186,7 +183,7 @@ export function renderBrailleAreaChart(
     return Math.round((1 - norm) * (pxH - 1));
   });
 
-  const buf = Array.from({ length: pxH }, () => new Uint8Array(pxW));
+  const buf = new Uint8Array(pxW * pxH);
 
   // 1. Subtle sparse background grid dots
   const gridStep = Math.max(12, Math.floor(pxW / 4));
@@ -232,7 +229,7 @@ export function renderBrailleAreaChart(
 
   const out: BrailleRow[] = [];
   for (let r = 0; r < safeRows; r++) {
-    out.push(packBrailleRow(buf, r, safeCols));
+    out.push(packBrailleRow(buf, pxW, pxH, r, safeCols));
   }
   return out;
 }
@@ -252,7 +249,7 @@ export function renderDivergingCurve(deltasPct: readonly number[], cols = 34): B
 
   const ax = deltasPct.map(toX);
   const ay = deltasPct.map((_, i) => i * 4 + 2);
-  const buf = Array.from({ length: pxH }, () => new Uint8Array(pxW));
+  const buf = new Uint8Array(pxW * pxH);
 
   // 1. Center dotted 0 axis + sparse background grid
   for (let y = 0; y < pxH; y += 2) plotLayer(buf, centerX, y, 1, pxW, pxH);
@@ -308,7 +305,7 @@ export function renderDivergingCurve(deltasPct: readonly number[], cols = 34): B
   const out: BrailleRow[] = [];
   for (let i = 0; i < deltasPct.length; i++) {
     const delta = deltasPct[i] ?? 0;
-    out.push(packBrailleRow(buf, i, safeCols, delta > 100));
+    out.push(packBrailleRow(buf, pxW, pxH, i, safeCols, delta > 100));
   }
   return out;
 }

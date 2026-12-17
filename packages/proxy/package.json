@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --watch src/index.ts",
-    "start": "bun run src/index.ts",
+    "start": "NODE_ENV=production BUN_JSC_useDFGJIT=0 bun --smol run src/index.ts",
     "test": "bunx --bun vitest run --coverage",
     "test:l2": "bunx --bun vitest run test/routes/",
     "test:watch": "bunx --bun vitest",

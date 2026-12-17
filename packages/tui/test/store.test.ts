@@ -8,6 +8,7 @@ import {
   isPrivateOrLoopbackIP,
   parseNonEmptyLines,
   reduceState,
+  shouldAcceptTuiLogEvent,
   validateOriginUrl,
   validateSemver,
 } from "../src/viewmodel/store.ts";
@@ -435,13 +436,13 @@ describe("store reducer and pure helpers", () => {
       type: "PUSH_LOG_EVENT",
       event: { ts: 3, level: "info", type: "request_end", requestId: "missing", msg: "end" },
     });
-    for (let i = 0; i < 405; i++) {
+    for (let i = 0; i < 205; i++) {
       s = reduceState(s, {
         type: "PUSH_LOG_EVENT",
         event: { ts: 10 + i, level: "info", type: "system", requestId: `r_${i % 3}`, msg: `m${i}` },
       });
     }
-    expect(s.logs.length).toBe(400);
+    expect(s.logs.length).toBe(200);
     expect(groupLogEvents(s.logs, "warn", "", null)).toHaveLength(0);
     expect(groupLogEvents(s.logs, "info", "nomatch", null)).toHaveLength(0);
     expect(groupLogEvents(s.logs, "info", "", "r_0").length).toBeGreaterThan(0);
@@ -465,5 +466,111 @@ describe("store reducer and pure helpers", () => {
       null,
     );
     expect(upgradeGroups[0]?.maxLevel).toBe("error");
+  });
+
+  it("caps ipLocations at 100 entries, supports batched overview snapshots, and filters SSE flood logs", () => {
+    let s = createInitialState();
+    for (let i = 0; i < 105; i++) {
+      s = reduceState(s, {
+        type: "SET_IP_LOCATION",
+        ip: `203.0.113.${i}`,
+        location: {
+          ip: `203.0.113.${i}`,
+          location: null,
+          fetched_at: i,
+          cached: false,
+        },
+      });
+    }
+    expect(Object.keys(s.ipLocations).length).toBe(100);
+    expect(s.ipLocations["203.0.113.0"]).toBeUndefined();
+    expect(s.ipLocations["203.0.113.104"]).toBeDefined();
+
+    s = reduceState(s, {
+      type: "SET_OVERVIEW_SNAPSHOT",
+      live: {
+        status: "ok",
+        version: "3.4.3",
+        component: "proxy",
+        timestamp: "t",
+        uptime: 99,
+        database: { connected: true },
+      },
+      sentinel: {
+        active: true,
+        hasInflight: false,
+        cooldownRemainingMs: 0,
+        lastSuccessAt: 1,
+        counters: {
+          refreshSucceededTokenUpdated: 0,
+          llm401TokenExpired: 0,
+          llm401Other: 0,
+          cacheModels401: 0,
+          refreshFailed: 0,
+          refreshUpstreamCalls: 0,
+        },
+      },
+      summary: {
+        total_requests: 1,
+        total_tokens: 10,
+        total_input_tokens: 5,
+        total_output_tokens: 5,
+        total_cache_read_tokens: 0,
+        total_cache_write_tokens: 0,
+        total_observed_input_tokens: 5,
+        error_count: 0,
+        error_rate: 0,
+        avg_latency_ms: 100,
+        avg_ttft_ms: 50,
+        avg_processing_ms: 10,
+        stream_count: 1,
+        sync_count: 0,
+        native_count: 1,
+        translated_count: 0,
+        unknown_count: 0,
+      },
+      timeseries: [],
+      latPercentiles: {
+        p50: 100,
+        p75: 100,
+        p90: 100,
+        p95: 100,
+        p99: 100,
+        min: 100,
+        max: 100,
+        count: 1,
+      },
+      ttftPercentiles: { p50: 50, p75: 50, p90: 50, p95: 50, p99: 50, min: 50, max: 50, count: 1 },
+      topModels: [],
+      topKeys: [],
+      requests: [makeReq("snap-1", "claude-sonnet-4")],
+    });
+    expect(s.live?.uptime).toBe(99);
+    expect(s.selectedOverviewReqId).toBe("snap-1");
+
+    expect(
+      shouldAcceptTuiLogEvent(
+        { ts: 1, level: "debug", type: "sse_chunk", requestId: "r1", msg: "c" },
+        "info",
+      ),
+    ).toBe(false);
+    expect(
+      shouldAcceptTuiLogEvent(
+        { ts: 1, level: "debug", type: "upstream_raw_sse", requestId: "r1", msg: "c" },
+        "info",
+      ),
+    ).toBe(false);
+    expect(
+      shouldAcceptTuiLogEvent(
+        { ts: 1, level: "debug", type: "sse_chunk", requestId: "r1", msg: "c" },
+        "debug",
+      ),
+    ).toBe(true);
+    expect(
+      shouldAcceptTuiLogEvent(
+        { ts: 1, level: "info", type: "request_start", requestId: "r1", msg: "s" },
+        "info",
+      ),
+    ).toBe(true);
   });
 });

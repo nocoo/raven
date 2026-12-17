@@ -1,5 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { getTokenCount, getTokenizerFromModel } from "../../src/lib/tokenizer";
+import {
+  collectMessageTexts,
+  createWorkerTokenCounter,
+  getTokenCount,
+  getTokenizerFromModel,
+  stopTokenizerWorker,
+} from "../../src/lib/tokenizer";
+import {
+  countBatchInProcess,
+  processWorkerLine,
+  runWorkerLines,
+} from "../../src/lib/tokenizer-worker";
 import type { Model } from "../../src/services/github";
 import type { ChatCompletionsPayload } from "../../src/upstream/types";
 
@@ -72,5 +83,51 @@ describe("tokenizer", () => {
 
     const empty = await getTokenCount({ model: "gpt-4o", messages: [] }, makeModel());
     expect(empty).toEqual({ input: 0, output: 0 });
+    expect(collectMessageTexts([])).toEqual({ overhead: 0, texts: [] });
+  });
+
+  test("worker line processor handles batches, blanks, and malformed requests", async () => {
+    expect(await processWorkerLine("   ")).toBeNull();
+    expect(JSON.parse((await processWorkerLine("{bad"))!)).toMatchObject({ id: null });
+    expect(JSON.parse((await processWorkerLine(JSON.stringify({ id: 7 })))!)).toEqual({
+      id: 7,
+      error: "Invalid tokenizer request",
+    });
+
+    const lines: string[] = [];
+    await runWorkerLines(
+      (async function* () {
+        yield "";
+        yield JSON.stringify({ id: 1, encoding: "o200k_base", texts: ["hello world", 123] });
+      })(),
+      (out) => lines.push(out),
+    );
+    expect(lines.length).toBe(1);
+    const parsed = JSON.parse(lines[0]!) as { id: number; counts: number[] };
+    expect(parsed.id).toBe(1);
+    expect(parsed.counts).toEqual(await countBatchInProcess("o200k_base", ["hello world", "123"]));
+    expect(await countBatchInProcess("o200k_base", [])).toEqual([]);
+  });
+
+  test("worker token counter spawns lazily, counts accurately, and evicts on idle", async () => {
+    const counter = createWorkerTokenCounter({ idleMs: 250 });
+    expect(counter.isRunning()).toBe(false);
+    expect(await counter.countBatch("o200k_base", [])).toEqual([]);
+    expect(counter.isRunning()).toBe(false);
+
+    const texts = ["Hello Raven proxy", "Token counting in worker"];
+    const counts = await counter.countBatch("o200k_base", texts);
+    expect(counts).toEqual(await countBatchInProcess("o200k_base", texts));
+    expect(counter.isRunning()).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 400));
+    expect(counter.isRunning()).toBe(false);
+
+    // Explicit stop cleans up running worker
+    await counter.countBatch("cl100k_base", ["second batch"]);
+    expect(counter.isRunning()).toBe(true);
+    counter.stop();
+    expect(counter.isRunning()).toBe(false);
+    stopTokenizerWorker();
   });
 });

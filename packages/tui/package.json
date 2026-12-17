@@ -7,7 +7,7 @@
     "./types": "./src/model/types.ts"
   },
   "scripts": {
-    "tui": "bun run src/cli.ts",
+    "tui": "NODE_ENV=production BUN_JSC_useDFGJIT=0 bun --smol run src/cli.ts",
     "test": "bunx --bun vitest run --coverage",
     "lint": "biome check --no-errors-on-unmatched --error-on-warnings --max-diagnostics=500 src test",
     "typecheck": "bunx tsc --noEmit"

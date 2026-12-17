@@ -174,6 +174,20 @@ export type TuiAction =
       topKeys: BreakdownEntry[];
       requests: RequestRow[];
     }
+  | {
+      type: "SET_OVERVIEW_SNAPSHOT";
+      live: LiveInfo;
+      sentinel: SentinelStatus;
+      summary: SummaryResult;
+      timeseries: TimeseriesBucket[];
+      latPercentiles: PercentilesResult;
+      ttftPercentiles: PercentilesResult;
+      topModels: BreakdownEntry[];
+      topKeys: BreakdownEntry[];
+      requests: RequestRow[];
+      settings?: SettingsData;
+      socks5?: Socks5Data;
+    }
   | { type: "CYCLE_OVERVIEW_SORT" }
   | { type: "TOGGLE_OVERVIEW_ERRORS" }
   | { type: "SET_OVERVIEW_FILTER"; value: string }
@@ -243,7 +257,18 @@ const OVERVIEW_SORTS: readonly OverviewSort[] = [
   "ttft_ms",
 ];
 const LOG_ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
-const MAX_LOG_EVENTS = 400;
+const MAX_LOG_EVENTS = 200;
+const MAX_IP_LOCATIONS = 100;
+
+export function shouldAcceptTuiLogEvent(event: LogEvent, logLevelFilter: LogLevel): boolean {
+  if (
+    (event.type === "sse_chunk" || event.type === "upstream_raw_sse") &&
+    logLevelFilter !== "debug"
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export function createInitialState(): TuiState {
   return {
@@ -397,6 +422,27 @@ export function reduceState(state: TuiState, action: TuiAction): TuiState {
         selectedOverviewReqId: nextSel,
       };
     }
+    case "SET_OVERVIEW_SNAPSHOT": {
+      const selectedStillExists = action.requests.some((r) => r.id === state.selectedOverviewReqId);
+      const nextSel = selectedStillExists
+        ? state.selectedOverviewReqId
+        : (action.requests[0]?.id ?? null);
+      return {
+        ...state,
+        live: action.live,
+        sentinel: action.sentinel,
+        summary: action.summary,
+        timeseries: action.timeseries,
+        latPercentiles: action.latPercentiles,
+        ttftPercentiles: action.ttftPercentiles,
+        topModels: action.topModels,
+        topKeys: action.topKeys,
+        overviewRequests: action.requests,
+        selectedOverviewReqId: nextSel,
+        ...(action.settings ? { settings: action.settings } : {}),
+        ...(action.socks5 ? { socks5: action.socks5 } : {}),
+      };
+    }
     case "CYCLE_OVERVIEW_SORT": {
       const idx = OVERVIEW_SORTS.indexOf(state.overviewSort);
       const next = OVERVIEW_SORTS[(idx + 1) % OVERVIEW_SORTS.length] ?? "timestamp";
@@ -459,8 +505,17 @@ export function reduceState(state: TuiState, action: TuiAction): TuiState {
       };
     case "SELECT_ANALYTICS_REQ":
       return { ...state, selectedAnalyticsReqId: action.id };
-    case "SET_IP_LOCATION":
-      return { ...state, ipLocations: { ...state.ipLocations, [action.ip]: action.location } };
+    case "SET_IP_LOCATION": {
+      const next: Record<string, IPLocation> = {
+        ...state.ipLocations,
+        [action.ip]: action.location,
+      };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_IP_LOCATIONS && keys[0]) {
+        delete next[keys[0]];
+      }
+      return { ...state, ipLocations: next };
+    }
     case "SET_COPILOT_DATA":
       return {
         ...state,

@@ -19,6 +19,7 @@ import {
   cacheVersions,
   state,
 } from "./lib/state";
+import { stopTokenizerWorker } from "./lib/tokenizer";
 import { setupCopilotToken, setupGitHubToken } from "./lib/token";
 import { checkManagementAccess } from "./middleware";
 import { startHistoryRetention } from "./services/history-retention";
@@ -128,6 +129,7 @@ const shutdown = async () => {
   shuttingDown = true;
   stopTui?.();
   stopTui = null;
+  stopTokenizerWorker();
   server.stop(true);
   stopHistoryRetention();
   stopCatalogRefresh();

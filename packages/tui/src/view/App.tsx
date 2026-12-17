@@ -14,6 +14,7 @@ import {
   type ModalState,
   parseNonEmptyLines,
   reduceState,
+  shouldAcceptTuiLogEvent,
   type TuiTab,
   validateOriginUrl,
   validateSemver,
@@ -69,23 +70,37 @@ export function App({
 
       try {
         if (tab === "overview") {
-          const [live, sentinel, summary, timeseries, latP, ttftP, models, keys, reqs, socks5] =
-            await Promise.all([
-              source.getLive(),
-              source.getSentinelStatus(),
-              source.getSummary(q),
-              source.getTimeseries({ ...q, interval: win.interval }),
-              source.getPercentiles("latency_ms", q),
-              source.getPercentiles("ttft_ms", q),
-              source.getBreakdown("model", { ...q, limit: 8 }),
-              source.getBreakdown("key_id", { ...q, limit: 8 }),
-              source.getRequests({ ...q, sort: s.overviewSort, order: "desc", limit: 40 }),
-              source.getSocks5(),
-            ]);
-          dispatch({ type: "SET_LIVE", live });
-          dispatch({ type: "SET_SENTINEL", sentinel });
+          const needSettings = !s.settings;
+          const needSocks5 = !s.socks5;
+          const [
+            live,
+            sentinel,
+            summary,
+            timeseries,
+            latP,
+            ttftP,
+            models,
+            keys,
+            reqs,
+            settings,
+            socks5,
+          ] = await Promise.all([
+            source.getLive(),
+            source.getSentinelStatus(),
+            source.getSummary(q),
+            source.getTimeseries({ ...q, interval: win.interval }),
+            source.getPercentiles("latency_ms", q),
+            source.getPercentiles("ttft_ms", q),
+            source.getBreakdown("model", { ...q, limit: 8 }),
+            source.getBreakdown("key_id", { ...q, limit: 8 }),
+            source.getRequests({ ...q, sort: s.overviewSort, order: "desc", limit: 40 }),
+            needSettings ? source.getSettings() : Promise.resolve(undefined),
+            needSocks5 ? source.getSocks5() : Promise.resolve(undefined),
+          ]);
           dispatch({
-            type: "SET_OVERVIEW_DATA",
+            type: "SET_OVERVIEW_SNAPSHOT",
+            live,
+            sentinel,
             summary,
             timeseries,
             latPercentiles: latP,
@@ -93,6 +108,8 @@ export function App({
             topModels: models,
             topKeys: keys,
             requests: reqs.data,
+            ...(settings ? { settings } : {}),
+            ...(socks5 ? { socks5 } : {}),
           });
           if (!s.copilotUser) {
             source
@@ -124,11 +141,6 @@ export function App({
                 /* optional initial fetch */
               });
           }
-          dispatch({
-            type: "SET_SETTINGS_DATA",
-            settings: s.settings ?? (await source.getSettings()),
-            socks5,
-          });
         } else if (tab === "analytics") {
           const latP = await source.getPercentiles("latency_ms", q);
           dispatch({
@@ -226,7 +238,9 @@ export function App({
           const sentinel = await source.getSentinelStatus();
           dispatch({ type: "SET_SENTINEL", sentinel });
         }
-        dispatch({ type: "SET_ERROR", msg: null });
+        if (stateRef.current.errorBanner !== null) {
+          dispatch({ type: "SET_ERROR", msg: null });
+        }
       } catch (err) {
         dispatch({
           type: "SET_ERROR",
@@ -244,7 +258,10 @@ export function App({
     dispatch({ type: "SET_HOST", host: mon.sample() });
     const id = setInterval(() => {
       setNowMs(Date.now());
-      dispatch({ type: "SET_HOST", host: mon.sample() });
+      const cur = stateRef.current;
+      if (cur.activeTab === "overview" && !cur.paused) {
+        dispatch({ type: "SET_HOST", host: mon.sample() });
+      }
     }, 1000);
     return () => clearInterval(id);
   }, []);
@@ -252,7 +269,10 @@ export function App({
   // Subscribe to real-time logs
   useEffect(() => {
     return source.subscribeLogs(
-      (event) => dispatch({ type: "PUSH_LOG_EVENT", event }),
+      (event) => {
+        if (!shouldAcceptTuiLogEvent(event, stateRef.current.logLevelFilter)) return;
+        dispatch({ type: "PUSH_LOG_EVENT", event });
+      },
       (connected) => dispatch({ type: "SET_LOGS_CONNECTED", connected }),
     );
   }, [source]);
@@ -759,6 +779,9 @@ export function App({
     const nextTab = tabMap[key.name];
     if (nextTab) {
       dispatch({ type: "SET_TAB", tab: nextTab });
+      if (nextTab === "overview" && monitorRef.current) {
+        dispatch({ type: "SET_HOST", host: monitorRef.current.sample() });
+      }
       void loadTabData(nextTab);
       return;
     }
@@ -1046,6 +1069,9 @@ export function App({
         width={width}
         onSelectTab={(tab) => {
           dispatch({ type: "SET_TAB", tab });
+          if (tab === "overview" && monitorRef.current) {
+            dispatch({ type: "SET_HOST", host: monitorRef.current.sample() });
+          }
           void loadTabData(tab);
         }}
         onSelectRange={(range) => {

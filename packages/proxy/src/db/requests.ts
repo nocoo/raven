@@ -127,6 +127,10 @@ CREATE INDEX IF NOT EXISTS idx_requests_upstream ON requests(upstream);
 
 export function initDatabase(db: Database): void {
   db.exec("PRAGMA journal_mode=WAL;");
+  db.exec("PRAGMA synchronous=NORMAL;");
+  db.exec("PRAGMA cache_size=-1024;");
+  db.exec("PRAGMA mmap_size=0;");
+  db.exec("PRAGMA wal_autocheckpoint=256;");
   db.exec(CREATE_TABLE);
   const existing = new Set(
     (db.query("PRAGMA table_info(requests)").all() as { name: string }[]).map((r) => r.name),

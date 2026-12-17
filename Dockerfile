@@ -30,6 +30,7 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 
 ENV NODE_ENV=production \
+    BUN_JSC_useDFGJIT=0 \
     NEXT_TELEMETRY_DISABLED=1 \
     HOME=/home/node \
     RAVEN_CONFIG_DIR=/var/lib/raven/config \

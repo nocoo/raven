@@ -43,6 +43,10 @@ export async function startRavenTui(opts: StartRavenTuiOptions): Promise<() => v
   const renderer = await createCliRenderer({
     screenMode: "alternate-screen",
     useMouse: true,
+    enableMouseMovement: false,
+    targetFps: 10,
+    maxFps: 15,
+    gatherStats: false,
     exitOnCtrlC: false,
     clearOnShutdown: true,
     backgroundColor: THEME.bg,

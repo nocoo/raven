@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/react */
+import { useMemo } from "react";
 import { renderBrailleAreaChart, renderDivergingCurve } from "../../viewmodel/braille.ts";
 import {
   computeRangeWindow,
@@ -64,11 +65,15 @@ export function OverviewView({
   const translatedPct = totalReq > 0 ? ((sum?.translated_count ?? 0) / totalReq) * 100 : 0;
   const streamPct = totalReq > 0 ? ((sum?.stream_count ?? 0) / totalReq) * 100 : 0;
 
-  const waveValues = state.timeseries.map((b) => {
-    if (state.trafficMetric === "tokens") return b.total_tokens;
-    if (state.trafficMetric === "latency") return b.avg_latency_ms;
-    return b.count;
-  });
+  const waveValues = useMemo(
+    () =>
+      state.timeseries.map((b) => {
+        if (state.trafficMetric === "tokens") return b.total_tokens;
+        if (state.trafficMetric === "latency") return b.avg_latency_ms;
+        return b.count;
+      }),
+    [state.timeseries, state.trafficMetric],
+  );
   const peakTraffic = waveValues.length > 0 ? Math.max(...waveValues) : 0;
   const peakLabel =
     state.trafficMetric === "tokens"
@@ -83,24 +88,34 @@ export function OverviewView({
         ? formatLatency(peakTraffic)
         : String(peakTraffic);
 
-  const trafficBraille = renderBrailleAreaChart(
-    waveValues,
-    layout.trafficChartCols,
-    layout.trafficChartRows,
-    { minMax: 10, shadowDepth: 11 },
+  const trafficBraille = useMemo(
+    () =>
+      renderBrailleAreaChart(waveValues, layout.trafficChartCols, layout.trafficChartRows, {
+        minMax: 10,
+        shadowDepth: 11,
+      }),
+    [waveValues, layout.trafficChartCols, layout.trafficChartRows],
   );
 
-  const leftSeries =
-    state.overviewLeftChart === "cpu"
-      ? (host?.cpuHistory ?? [0])
-      : state.overviewRequests
-          .slice(0, 19)
-          .reverse()
-          .map((r) => Math.round(r.latency_ms / 100));
-  const leftBraille = renderBrailleAreaChart(leftSeries, layout.cpuChartCols, layout.cpuChartRows, {
-    minMax: state.overviewLeftChart === "cpu" ? 20 : 60,
-    shadowDepth: 8,
-  });
+  const leftBraille = useMemo(() => {
+    const leftSeries =
+      state.overviewLeftChart === "cpu"
+        ? (host?.cpuHistory ?? [0])
+        : state.overviewRequests
+            .slice(0, 19)
+            .reverse()
+            .map((r) => Math.round(r.latency_ms / 100));
+    return renderBrailleAreaChart(leftSeries, layout.cpuChartCols, layout.cpuChartRows, {
+      minMax: state.overviewLeftChart === "cpu" ? 20 : 60,
+      shadowDepth: 8,
+    });
+  }, [
+    state.overviewLeftChart,
+    host?.cpuHistory,
+    state.overviewRequests,
+    layout.cpuChartCols,
+    layout.cpuChartRows,
+  ]);
 
   const premiumQuota = state.copilotUser?.quota_snapshots?.premium_interactions;
   const quotaRatio = premiumQuota
@@ -111,15 +126,22 @@ export function OverviewView({
   const memRatio = host && host.memTotalGb > 0 ? host.memUsedGb / host.memTotalGb : 0;
 
   const p50 = state.latPercentiles?.p50 ?? 0;
-  const visibleReqs = filterRequests(
-    state.overviewRequests,
-    state.overviewFilter,
-    state.overviewErrorsOnly,
-  ).slice(0, layout.visibleReqRows);
+  const visibleReqs = useMemo(
+    () =>
+      filterRequests(state.overviewRequests, state.overviewFilter, state.overviewErrorsOnly).slice(
+        0,
+        layout.visibleReqRows,
+      ),
+    [state.overviewRequests, state.overviewFilter, state.overviewErrorsOnly, layout.visibleReqRows],
+  );
 
-  const curveRows = renderDivergingCurve(
-    visibleReqs.map((r) => formatDeltaP50(r.latency_ms, p50).pct),
-    layout.curveCols,
+  const curveRows = useMemo(
+    () =>
+      renderDivergingCurve(
+        visibleReqs.map((r) => formatDeltaP50(r.latency_ms, p50).pct),
+        layout.curveCols,
+      ),
+    [visibleReqs, p50, layout.curveCols],
   );
 
   const topModels = state.topModels.slice(0, 4);

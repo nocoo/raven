@@ -28,31 +28,47 @@ export interface LogEvent {
 }
 
 class LogEmitter extends EventEmitter {
-  private ringBuffer: LogEvent[] = [];
+  private slots: Array<LogEvent | undefined>;
+  private head = 0;
+  private count = 0;
   private maxBufferSize: number;
 
   constructor(bufferSize: number | null) {
     super();
     this.maxBufferSize = bufferSize ?? 200;
+    this.slots = new Array<LogEvent | undefined>(this.maxBufferSize);
     this.setMaxListeners(100);
   }
 
   emitLog(event: LogEvent): void {
-    this.ringBuffer.push(event);
-    if (this.ringBuffer.length > this.maxBufferSize) this.ringBuffer.shift();
+    if (this.count < this.maxBufferSize) {
+      const tail = (this.head + this.count) % this.maxBufferSize;
+      this.slots[tail] = event;
+      this.count++;
+    } else {
+      this.slots[this.head] = event;
+      this.head = (this.head + 1) % this.maxBufferSize;
+    }
     this.emit("log", event);
   }
 
   getRecent(): LogEvent[] {
-    return [...this.ringBuffer];
+    const out: LogEvent[] = [];
+    for (let i = 0; i < this.count; i++) {
+      const ev = this.slots[(this.head + i) % this.maxBufferSize];
+      if (ev) out.push(ev);
+    }
+    return out;
   }
 
   get bufferSize(): number {
-    return this.ringBuffer.length;
+    return this.count;
   }
 
   clearBuffer(): void {
-    this.ringBuffer.length = 0;
+    this.slots.fill(undefined);
+    this.head = 0;
+    this.count = 0;
   }
 }
 
