@@ -245,6 +245,24 @@ describe("OpenTUI App smoke render", () => {
       expect(frame).toContain("Cache Hit");
 
       const lines = frame.split("\n");
+      const trafficHdrLine = lines.find((l) => l.includes("01 / TRAFFIC"));
+      expect(trafficHdrLine).toContain("24H");
+      expect(trafficHdrLine).toContain("~1h bins");
+      expect(trafficHdrLine).not.toContain("REQUESTS");
+      expect(trafficHdrLine).not.toContain("TOKENS");
+
+      const ctrlIdx = lines.findIndex((l) => l.includes("[t] Host CPU"));
+      expect(ctrlIdx).toBeGreaterThan(2);
+      const ctrlLine = lines[ctrlIdx] ?? "";
+      expect(ctrlLine).toContain("CPU");
+      expect(ctrlLine).toContain("Requests");
+      expect(ctrlLine).toContain("Tokens");
+      expect(ctrlLine).toContain("Latency");
+      expect(ctrlLine).toContain("Peak");
+      expect((lines[ctrlIdx - 1] ?? "").trim()).toBe("");
+      const chartTopLine = lines[ctrlIdx + 1] ?? "";
+      expect(chartTopLine).toContain("20%");
+      expect(chartTopLine).toContain("10");
       const findBarStartAfter = (marker: string) => {
         const line = lines.find((l) => l.includes(marker));
         expect(line).toBeDefined();

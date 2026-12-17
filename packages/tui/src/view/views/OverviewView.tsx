@@ -81,12 +81,13 @@ export function OverviewView({
       : state.trafficMetric === "latency"
         ? formatLatency(peakTraffic)
         : `${peakTraffic} req`;
+  const trafficScaleMax = Math.max(10, peakTraffic);
   const trafficYMax =
     state.trafficMetric === "tokens"
-      ? formatCompact(peakTraffic)
+      ? formatCompact(trafficScaleMax)
       : state.trafficMetric === "latency"
-        ? formatLatency(peakTraffic)
-        : String(peakTraffic);
+        ? formatLatency(trafficScaleMax)
+        : formatCompact(trafficScaleMax);
 
   const trafficBraille = useMemo(
     () =>
@@ -97,25 +98,31 @@ export function OverviewView({
     [waveValues, layout.trafficChartCols, layout.trafficChartRows],
   );
 
-  const leftBraille = useMemo(() => {
-    const leftSeries =
+  const leftMinMax = state.overviewLeftChart === "cpu" ? 20 : 60;
+  const leftSeries = useMemo(
+    () =>
       state.overviewLeftChart === "cpu"
         ? (host?.cpuHistory ?? [0])
         : state.overviewRequests
             .slice(0, 19)
             .reverse()
-            .map((r) => Math.round(r.latency_ms / 100));
-    return renderBrailleAreaChart(leftSeries, layout.cpuChartCols, layout.cpuChartRows, {
-      minMax: state.overviewLeftChart === "cpu" ? 20 : 60,
-      shadowDepth: 8,
-    });
-  }, [
-    state.overviewLeftChart,
-    host?.cpuHistory,
-    state.overviewRequests,
-    layout.cpuChartCols,
-    layout.cpuChartRows,
-  ]);
+            .map((r) => Math.round(r.latency_ms / 100)),
+    [state.overviewLeftChart, host?.cpuHistory, state.overviewRequests],
+  );
+  const leftScaleMax = leftSeries.length > 0 ? Math.max(leftMinMax, ...leftSeries) : leftMinMax;
+  const leftYMax =
+    state.overviewLeftChart === "cpu"
+      ? `${Math.ceil(leftScaleMax)}%`
+      : `${Math.round(leftScaleMax / 10)}s`;
+
+  const leftBraille = useMemo(
+    () =>
+      renderBrailleAreaChart(leftSeries, layout.cpuChartCols, layout.cpuChartRows, {
+        minMax: leftMinMax,
+        shadowDepth: 8,
+      }),
+    [leftSeries, layout.cpuChartCols, layout.cpuChartRows, leftMinMax],
+  );
 
   const premiumQuota = state.copilotUser?.quota_snapshots?.premium_interactions;
   const quotaRatio = premiumQuota
@@ -155,9 +162,14 @@ export function OverviewView({
   const showTopLeft = layout.tier !== "compact";
   const inFlightCount = Object.keys(state.inFlight).length;
   const coreSlice = host?.cores.slice(0, 10) ?? [];
+  const hostMaxLen = Math.max(8, layout.leftCols - 21);
+  const hostBase = `${host?.chip ?? "Host"} · ${host?.coresTotal ?? 0}c`;
+  const hostWithLogin = state.copilotUser?.login
+    ? `${hostBase} · ${state.copilotUser.login}`
+    : hostBase;
   const hostSubtitle = padTrunc(
-    `${host?.chip ?? "Host"} / ${host?.coresTotal ?? 0}c · ${state.copilotUser?.login ?? "—"}`,
-    Math.max(8, layout.leftCols - 21),
+    hostWithLogin.length <= hostMaxLen ? hostWithLogin : hostBase,
+    hostMaxLen,
   ).trimEnd();
   const keyLabelWidth = Math.max(6, layout.stripCardWidths[3] - 13);
   const modelLabelWidth = Math.max(8, layout.stripCardWidths[4] - 15);
@@ -169,7 +181,7 @@ export function OverviewView({
       <box
         flexShrink={0}
         flexDirection={showTopLeft ? "row" : "column"}
-        gap={showTopLeft ? (layout.tier === "wide" ? 4 : 2) : 1}
+        gap={showTopLeft ? layout.heroGutter : 1}
       >
         {showTopLeft && (
           <box width={layout.leftCols} flexShrink={0} flexDirection="column">
@@ -210,6 +222,7 @@ export function OverviewView({
               flexDirection="row"
               justifyContent="space-between"
               alignItems="center"
+              marginTop={1}
             >
               <text wrapMode="none">
                 <span fg={THEME.fgDim}>
@@ -224,17 +237,18 @@ export function OverviewView({
                 </span>
               </text>
               <ChipButton
-                label={state.overviewLeftChart === "cpu" ? "Host CPU" : "Proxy P50"}
+                label={state.overviewLeftChart === "cpu" ? "[t] Host CPU" : "[t] Proxy P50"}
+                active
                 onClick={onToggleLeftChart}
               />
             </box>
             <box flexShrink={0} flexDirection="row" gap={1}>
               <box flexShrink={0} flexDirection="column" justifyContent="space-between" width={4}>
                 <text fg={THEME.fgDim} wrapMode="none">
-                  {state.overviewLeftChart === "cpu" ? "20%" : "6s"}
+                  {padTrunc(leftYMax, 4, "right")}
                 </text>
                 <text fg={THEME.fgDim} wrapMode="none">
-                  0
+                  {padTrunc("0", 4, "right")}
                 </text>
               </box>
               <BrailleCanvas rows={leftBraille} />
@@ -303,28 +317,11 @@ export function OverviewView({
             index="01"
             title="TRAFFIC"
             right={
-              <box flexShrink={0} flexDirection="row" gap={0} alignItems="center">
-                {(["requests", "tokens", "latency"] as const).map((m) => (
-                  <box
-                    key={m}
-                    flexShrink={0}
-                    backgroundColor={state.trafficMetric === m ? THEME.surfaceSel : THEME.bg}
-                    paddingX={1}
-                    onMouseDown={() => onSelectTrafficMetric(m)}
-                  >
-                    <text
-                      fg={state.trafficMetric === m ? THEME.accent : THEME.fgMuted}
-                      wrapMode="none"
-                    >
-                      {m.toUpperCase()}
-                    </text>
-                  </box>
-                ))}
-                <text fg={THEME.fgDim} wrapMode="none">
-                  {" "}
-                  Peak <strong fg={THEME.fg}>{peakLabel}</strong> / {rangeWin.binsLabel}
-                </text>
-              </box>
+              <text fg={THEME.fgDim} wrapMode="none">
+                <span fg={THEME.accent}>{rangeWin.label}</span>
+                <span fg={THEME.fgMuted}> · </span>
+                <span>{rangeWin.binsLabel}</span>
+              </text>
             }
           />
           <BigKpiStrip
@@ -339,13 +336,55 @@ export function OverviewView({
               },
             ]}
           />
+          <box
+            flexShrink={0}
+            flexDirection="row"
+            justifyContent="space-between"
+            alignItems="center"
+            marginTop={1}
+          >
+            <box flexShrink={0} flexDirection="row" gap={1} alignItems="center">
+              {(
+                [
+                  ["requests", "Requests"],
+                  ["tokens", "Tokens"],
+                  ["latency", "Latency"],
+                ] as const
+              ).map(([metric, label]) => {
+                const active = state.trafficMetric === metric;
+                return (
+                  <box
+                    key={metric}
+                    flexShrink={0}
+                    backgroundColor={active ? THEME.pillBg : THEME.bg}
+                    paddingX={1}
+                    onMouseDown={() => onSelectTrafficMetric(metric)}
+                  >
+                    <text
+                      fg={active ? THEME.pillFg : THEME.fgMuted}
+                      bg={active ? THEME.pillBg : THEME.bg}
+                      wrapMode="none"
+                    >
+                      {active ? <strong>{label}</strong> : label}
+                    </text>
+                  </box>
+                );
+              })}
+            </box>
+            <text fg={THEME.fgDim} wrapMode="none">
+              Peak{" "}
+              <span fg={THEME.fg}>
+                <strong>{peakLabel}</strong>
+              </span>
+            </text>
+          </box>
           <box flexShrink={0} flexDirection="row" gap={1}>
             <box flexShrink={0} flexDirection="column" justifyContent="space-between" width={5}>
               <text fg={THEME.fgDim} wrapMode="none">
-                {trafficYMax}
+                {padTrunc(trafficYMax, 5, "right")}
               </text>
               <text fg={THEME.fgDim} wrapMode="none">
-                0
+                {padTrunc("0", 5, "right")}
               </text>
             </box>
             <BrailleCanvas rows={trafficBraille} />

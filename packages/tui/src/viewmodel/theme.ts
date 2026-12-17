@@ -37,6 +37,7 @@ export interface LayoutMetrics {
   innerWidth: number;
   leftCols: number;
   rightCols: number;
+  heroGutter: number;
   cpuChartCols: number;
   cpuChartRows: number;
   trafficChartCols: number;
@@ -52,16 +53,17 @@ export function computeLayoutMetrics(width: number, height: number): LayoutMetri
   const innerWidth = Math.max(76, safeW - 4);
   const tier: LayoutTier = safeW >= 150 ? "wide" : safeW >= 115 ? "medium" : "compact";
 
-  const gutter = tier === "wide" ? 4 : 2;
+  const heroGutter = tier === "wide" ? 4 : 3;
   const leftCols =
-    tier === "compact" ? innerWidth : Math.max(38, Math.floor((innerWidth - gutter) * 0.35));
-  const rightCols = tier === "compact" ? innerWidth : Math.max(40, innerWidth - gutter - leftCols);
+    tier === "compact" ? innerWidth : Math.max(38, Math.floor((innerWidth - heroGutter) * 0.35));
+  const rightCols =
+    tier === "compact" ? innerWidth : Math.max(40, innerWidth - heroGutter - leftCols);
 
   const cpuChartCols = Math.max(24, leftCols - 6);
   const cpuChartRows = safeH >= 48 ? 6 : 4;
 
   const trafficChartCols = Math.max(30, rightCols - 7);
-  const trafficChartRows = safeH >= 52 ? 10 : safeH >= 40 ? 8 : 5;
+  const trafficChartRows = safeH >= 48 ? 10 : safeH >= 40 ? 8 : 5;
 
   const curveCols = tier === "wide" ? 34 : tier === "medium" ? 26 : 18;
 
@@ -85,6 +87,7 @@ export function computeLayoutMetrics(width: number, height: number): LayoutMetri
     innerWidth,
     leftCols,
     rightCols,
+    heroGutter,
     cpuChartCols,
     cpuChartRows,
     trafficChartCols,
