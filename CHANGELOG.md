@@ -1,5 +1,20 @@
 # Changelog
 
+## v4.0.0
+
+### Added
+- Add OpenTUI interactive terminal dashboard (`@raven/tui`) with embedded proxy TTY mode and standalone `bun run tui` attach mode
+- Display `v4.0.0` version badge in the TUI top bar and CLI help output
+
+### Changed
+- **Breaking:** Simplify Raven into a pure GitHub Copilot proxy (remove external routing/providers and `auto` model routing with automatic SQLite migration)
+- Trim proxy and TUI runtime memory footprint (`bun --smol`, `BUN_JSC_useDFGJIT=0`, idle-evicted tokenizer worker, lazy SOCKS5 loading, O(1) log ring, and 10fps batched TUI updates)
+- Align documentation and README test scripts with the pure Copilot proxy architecture
+- Bump `semver` to 7.8.6 and `base-ci` to v2026.26
+
+### Fixed
+- Preserve interactive TTY across workspace scripts, support `.env.local` fallback, and align TUI layout, segmented bars, normal bold KPI typography, and Overview hero chart headers/spacing
+
 ## v3.4.3
 
 ### Added
