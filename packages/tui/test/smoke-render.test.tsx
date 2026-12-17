@@ -11,7 +11,7 @@ function createMockSource(): TuiDataSource {
     targetLabel: "127.0.0.1:7024",
     getLive: async () => ({
       status: "ok",
-      version: "3.4.3",
+      version: "4.0.0",
       component: "proxy",
       timestamp: new Date().toISOString(),
       uptime: 1200,
@@ -155,6 +155,7 @@ describe("OpenTUI App smoke render", () => {
       });
       const frame = setup.captureCharFrame();
       expect(frame).toContain("RAVEN");
+      expect(frame).toContain("v4.0.0");
       expect(frame).toContain("COPILOT & HOST");
       expect(frame).toContain("TRAFFIC");
       expect(frame).toContain("Requests");
@@ -177,6 +178,7 @@ describe("OpenTUI App smoke render", () => {
       });
       const frame = setup.captureCharFrame();
       expect(frame).toContain("1 Overview");
+      expect(frame).toContain("v4.0.0");
       expect(frame).toContain("2 Analytics");
       expect(frame).toContain("3 Copilot");
       expect(frame).toContain("4 Connect");

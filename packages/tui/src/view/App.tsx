@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { copyToClipboard } from "../model/clipboard.ts";
 import { SystemMonitor } from "../model/system-monitor.ts";
 import type { AnalyticsQuery, LogLevel, TuiDataSource } from "../model/types.ts";
+import { TUI_VERSION } from "../model/version.ts";
 import { buildCodeSnippet, computeRangeWindow, type TimeRange } from "../viewmodel/format.ts";
 import {
   createInitialState,
@@ -1065,6 +1066,7 @@ export function App({
         activeTab={state.activeTab}
         timeRange={state.timeRange}
         uptimeSec={state.live?.uptime ?? 0}
+        version={state.live?.version || TUI_VERSION}
         nowMs={nowMs}
         width={width}
         onSelectTab={(tab) => {

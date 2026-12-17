@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import { formatDateYmd, formatTimeHms, formatUptime } from "../../viewmodel/format.ts";
 import type { TimeRange } from "../../viewmodel/format.ts";
+import { formatVersionBadge } from "../../model/version.ts";
 import type { TuiTab } from "../../viewmodel/store.ts";
 import { THEME } from "../../viewmodel/theme.ts";
 import { SolidPill } from "./Primitives.tsx";
@@ -20,6 +21,7 @@ export function TopBar({
   activeTab,
   timeRange,
   uptimeSec,
+  version,
   nowMs,
   width,
   onSelectTab,
@@ -28,6 +30,7 @@ export function TopBar({
   activeTab: TuiTab;
   timeRange: TimeRange;
   uptimeSec: number;
+  version: string;
   nowMs: number;
   width: number;
   onSelectTab: (tab: TuiTab) => void;
@@ -36,6 +39,7 @@ export function TopBar({
   const showRanges = width >= 132;
   const showClock = width >= 100;
   const compactClock = width < 158;
+  const versionBadge = formatVersionBadge(version);
 
   return (
     <box
@@ -72,14 +76,13 @@ export function TopBar({
             border={["right"]}
             borderStyle="single"
             borderColor={THEME.hairline}
-            paddingX={1}
             justifyContent="center"
           >
             <SolidPill label="RAVEN" />
           </box>
           <box flexShrink={0} paddingX={1} justifyContent="center">
-            <text fg={THEME.fg} wrapMode="none">
-              T O P
+            <text fg={THEME.accent} wrapMode="none">
+              <strong>{versionBadge}</strong>
             </text>
           </box>
         </box>

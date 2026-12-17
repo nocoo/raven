@@ -237,7 +237,7 @@ describe("store reducer and pure helpers", () => {
       type: "SET_LIVE",
       live: {
         status: "ok",
-        version: "3.4.3",
+        version: "4.0.0",
         component: "proxy",
         timestamp: "",
         uptime: 10,
@@ -490,7 +490,7 @@ describe("store reducer and pure helpers", () => {
       type: "SET_OVERVIEW_SNAPSHOT",
       live: {
         status: "ok",
-        version: "3.4.3",
+        version: "4.0.0",
         component: "proxy",
         timestamp: "t",
         uptime: 99,

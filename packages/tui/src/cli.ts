@@ -1,6 +1,7 @@
 import { startRavenTui } from "./index.ts";
 import { getDefaultEnvCandidates, resolveEnvWithFallback } from "./model/env-fallback.ts";
 import { createHttpTuiSource } from "./model/http-source.ts";
+import { TUI_VERSION } from "./model/version.ts";
 
 export interface CliOptions {
   help: boolean;
@@ -42,7 +43,7 @@ async function main(): Promise<void> {
       [
         "Usage: bun run tui [-- --url <proxy-url>] [--key <internal-key>]",
         "",
-        "Attaches the interactive Raven TOP TUI to a running Raven proxy.",
+        `Raven TOP TUI v${TUI_VERSION} — attaches interactively to a running Raven proxy.`,
         "",
         "Options:",
         "  --url <url>    Proxy base URL (default: $RAVEN_PROXY_URL or http://127.0.0.1:7024)",
