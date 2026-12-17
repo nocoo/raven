@@ -12,7 +12,6 @@ import {
   formatTimeHms,
   formatUptime,
   padTrunc,
-  renderBigNumber,
 } from "../src/viewmodel/format.ts";
 import { THEME } from "../src/viewmodel/theme.ts";
 
@@ -58,17 +57,6 @@ describe("formatters and helpers", () => {
     expect(bar.empty).toBe("▫▫▫▫▫");
     expect(bar.fg).toBe(THEME.accent);
     expect(computeSegmentedBar(0.1, 10, 0.2).fg).toBe(THEME.warn);
-
-    const [top, mid, bot] = renderBigNumber("12.3M!");
-    expect(top.length).toBeGreaterThan(5);
-    expect(mid.length).toBe(top.length);
-    expect(bot.length).toBe(top.length);
-
-    const digitShapes = new Set("0123456789".split("").map((d) => renderBigNumber(d).join("\n")));
-    expect(digitShapes.size).toBe(10);
-
-    const [kTop, kMid, kBot] = renderBigNumber("1.2k");
-    expect([kTop.length, kMid.length, kBot.length]).toEqual([12, 12, 12]);
 
     expect(padTrunc("abcdef", 4)).toBe("abc…");
     expect(padTrunc("ab", 4, "right")).toBe("  ab");

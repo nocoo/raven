@@ -206,51 +206,6 @@ export function buildSetupGuide(
   ].join("\n");
 }
 
-// 3-row tall crisp rounded vector numerals using box-drawing strokes
-const BIG_GLYPHS: Record<string, [string, string, string]> = {
-  "0": ["╭─╮", "│ │", "╰─╯"],
-  "1": [" ╮ ", " │ ", "╶┴╴"],
-  "2": ["╭─╮", "╭─╯", "╰──"],
-  "3": ["╭─╮", " ─┤", "╰─╯"],
-  "4": ["╷ ╷", "╰─┤", "  ╵"],
-  "5": ["╭──", "╰─╮", "──╯"],
-  "6": ["╭──", "├─╮", "╰─╯"],
-  "7": ["──╮", "  │", "  ╵"],
-  "8": ["╭─╮", "├─┤", "╰─╯"],
-  "9": ["╭─╮", "╰─┤", "──╯"],
-  ".": [" ", " ", "▪"],
-  ",": [" ", " ", ","],
-  "/": ["  ╱", " ╱ ", "╱  "],
-  "-": ["   ", "───", "   "],
-  "—": ["   ", "───", "   "],
-  " ": [" ", " ", " "],
-  k: ["│ ", "├╱", "│╲"],
-  M: ["│╲╱│", "│  │", "╵  ╵"],
-  B: ["┌─╮", "├─┤", "└─╯"],
-  "%": ["°╱", "╱ ", "╱°"],
-  s: ["   ", "╭─ ", "─╯ "],
-  m: ["   ", "╭┬╮", "╵╵╵"],
-};
-
-export function renderBigNumber(text: string): [string, string, string] {
-  const r0: string[] = [];
-  const r1: string[] = [];
-  const r2: string[] = [];
-  for (const ch of text) {
-    const triple = BIG_GLYPHS[ch];
-    if (triple) {
-      r0.push(triple[0]);
-      r1.push(triple[1]);
-      r2.push(triple[2]);
-    } else {
-      r0.push(" ");
-      r1.push(ch);
-      r2.push(" ");
-    }
-  }
-  return [r0.join(" "), r1.join(" "), r2.join(" ")];
-}
-
 export function padTrunc(value: string, width: number, align: "left" | "right" = "left"): string {
   const safeW = Math.max(1, Math.floor(width));
   const clipped = value.length > safeW ? `${value.slice(0, Math.max(1, safeW - 1))}…` : value;

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import type React from "react";
 import type { BrailleRow } from "../../viewmodel/braille.ts";
-import { computeSegmentedBar, renderBigNumber } from "../../viewmodel/format.ts";
+import { computeSegmentedBar } from "../../viewmodel/format.ts";
 import { THEME } from "../../viewmodel/theme.ts";
 
 export function SolidPill({
@@ -113,7 +113,6 @@ export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiI
   return (
     <box flexShrink={0} flexDirection="row" width="100%" marginY={0}>
       {items.map((item, idx) => {
-        const [topLine, midLine, botLine] = renderBigNumber(item.value);
         const color = item.fg ?? THEME.pillBg;
         return (
           <box
@@ -138,13 +137,7 @@ export function BigKpiStrip({ items }: { items: readonly [KpiItem, KpiItem, KpiI
               {item.label}
             </text>
             <text fg={color} wrapMode="none">
-              {topLine}
-            </text>
-            <text fg={color} wrapMode="none">
-              {midLine}
-            </text>
-            <text fg={color} wrapMode="none">
-              {botLine}
+              <strong>{item.value}</strong>
             </text>
           </box>
         );
