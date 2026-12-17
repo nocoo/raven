@@ -68,7 +68,7 @@
     "packages/tui": {
       "name": "@raven/tui",
       "dependencies": {
-        "@opentui/core": "0.9.17",
+        "@opentui/core": "0.9.18",
         "@opentui/react": "0.9.17",
         "react": "19.3.1",
       },
@@ -82,6 +82,7 @@
   },
   "overrides": {
     "@babel/core": ">=7.29.6",
+    "@opentui/core": "0.9.18",
     "brace-expansion": ">=5.0.5",
     "browserslist": ">=4.28.7",
     "flatted": ">=3.4.2",
@@ -253,23 +254,23 @@
 
     "@nocoo/basalt": ["@nocoo/basalt@3.6.3", "", { "dependencies": { "@radix-ui/react-accordion": "1.3.1", "@radix-ui/react-alert-dialog": "1.2.1", "@radix-ui/react-avatar": "1.3.1", "@radix-ui/react-checkbox": "1.4.1", "@radix-ui/react-collapsible": "1.2.1", "@radix-ui/react-context-menu": "2.4.1", "@radix-ui/react-dialog": "1.3.1", "@radix-ui/react-dropdown-menu": "2.2.1", "@radix-ui/react-hover-card": "1.2.1", "@radix-ui/react-label": "2.1.17", "@radix-ui/react-popover": "1.3.1", "@radix-ui/react-progress": "1.2.1", "@radix-ui/react-radio-group": "1.5.1", "@radix-ui/react-scroll-area": "1.4.0", "@radix-ui/react-select": "2.4.1", "@radix-ui/react-separator": "1.2.0", "@radix-ui/react-slider": "1.6.1", "@radix-ui/react-slot": "1.5.0", "@radix-ui/react-switch": "1.4.1", "@radix-ui/react-tabs": "1.2.1", "@radix-ui/react-toggle": "1.2.1", "@radix-ui/react-toggle-group": "1.2.1", "@radix-ui/react-tooltip": "1.4.1", "class-variance-authority": "^0.7.1", "clsx": "^2.1.1", "cmdk": "^1.1.1", "lucide-react": "^1.70.0", "sonner": "2.0.8", "tailwind-merge": "3.7.1" }, "peerDependencies": { "@tanstack/react-table": "^9", "react": "^19", "react-day-picker": "^10", "react-dom": "^19", "tailwindcss": "^4" }, "optionalPeers": ["@tanstack/react-table", "react-day-picker", "tailwindcss"] }, "sha512-NhdOS41AvjWNS/y8ocRuacAYAzT4q2PaNi6iYwI6X3Qzg5JwckdWlPVFkRaGwCpIM7DYhLR1w/Bv8MiRo09Orw=="],
 
-    "@opentui/core": ["@opentui/core@0.9.17", "", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "string-width": "7.2.0" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.9.17", "@opentui/core-darwin-x64": "0.9.17", "@opentui/core-linux-arm64": "0.9.17", "@opentui/core-linux-arm64-musl": "0.9.17", "@opentui/core-linux-x64": "0.9.17", "@opentui/core-linux-x64-musl": "0.9.17", "@opentui/core-win32-arm64": "0.9.17", "@opentui/core-win32-x64": "0.9.17" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-utniPS7Qs+ObLycIvEltkGzCulV7JOcHOAVEEcRPdxt2qVVqZe5JlIi58lfKPf1hPF3NIPrmpQ1VUKv2o0wCoA=="],
+    "@opentui/core": ["@opentui/core@0.9.18", "", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "string-width": "7.2.0" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.9.18", "@opentui/core-darwin-x64": "0.9.18", "@opentui/core-linux-arm64": "0.9.18", "@opentui/core-linux-arm64-musl": "0.9.18", "@opentui/core-linux-x64": "0.9.18", "@opentui/core-linux-x64-musl": "0.9.18", "@opentui/core-win32-arm64": "0.9.18", "@opentui/core-win32-x64": "0.9.18" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-PNobMLT9hRgZdVfQA5+tPX6+65c85dikrcFmHvS78+hXnuYMTAJWbmEFBDK8YXTiMwtLze0Sq7uuqh6i65nbJw=="],
 
-    "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@0.9.17", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Cl5yrgIVTvRcFSllLhtAcDgwWcvNBs3+5ukkBXWnZGhx2vYK/umXEZJ0GSIJQzK35+yuJ4B9gchbQNZipKTnDg=="],
+    "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@0.9.18", "", { "os": "darwin", "cpu": "arm64" }, "sha512-vH+Lyc1TJAOW/thgE4Jm78CvOYlfkBYEsgI2JUjjAFUmTlxQyh7aNRwSGQwW/rkF5fc6LxYNa9o3hxx42Gui/g=="],
 
-    "@opentui/core-darwin-x64": ["@opentui/core-darwin-x64@0.9.17", "", { "os": "darwin", "cpu": "x64" }, "sha512-+pBJuwLtTOniRIJjghxUCxDA+3lLuKplIiKwxjfz/FpQog1BNATBAmjgr5hoskIqwDRZWh+ze0Ha22dGIRS/Lg=="],
+    "@opentui/core-darwin-x64": ["@opentui/core-darwin-x64@0.9.18", "", { "os": "darwin", "cpu": "x64" }, "sha512-j1maZ/VZr5/ncJ8tc4Eg1WGX0vR6yb1o5VomcFdxzEqmfFgb2tcFAzQ6JlreQsia8BkQPcHm/spWZMvqdf4CTQ=="],
 
-    "@opentui/core-linux-arm64": ["@opentui/core-linux-arm64@0.9.17", "", { "os": "linux", "cpu": "arm64" }, "sha512-0ZIheQr5H4D9gVwswgLih0eYLnzNbLV44ZEAyifxjND2HIoG582jTYb/VkTEtWCjoAGhm6eVTHCtqybhQ7IRUA=="],
+    "@opentui/core-linux-arm64": ["@opentui/core-linux-arm64@0.9.18", "", { "os": "linux", "cpu": "arm64" }, "sha512-+Ag9DE722CFeCz/9TPSgafTmEDs4LnLcuvSYbnHTI0Cj4r6ASQwOBlzRSE4R4JpzYuJzu9XBqBSTR16KQ098Gg=="],
 
-    "@opentui/core-linux-arm64-musl": ["@opentui/core-linux-arm64-musl@0.9.17", "", { "os": "linux", "cpu": "arm64" }, "sha512-lnqChGslvSlP+wmAJ3NAOaUQn94qxR6VhUqWCIoTaCxoy7+Qr9TXY2htXLU58NoZ7QZ1cPiaSO63HC7MLxMbkw=="],
+    "@opentui/core-linux-arm64-musl": ["@opentui/core-linux-arm64-musl@0.9.18", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-QqMlOyO1/E5+6NCywZM6yKstQkfF+T3eb/krGoCXtnTOr6xlJbbwhU5GyOVTslGXwdv3hgecOFg1VqujPiw6PQ=="],
 
-    "@opentui/core-linux-x64": ["@opentui/core-linux-x64@0.9.17", "", { "os": "linux", "cpu": "x64" }, "sha512-2jzIAeVdRPQdbflHalt1fTA/p69CWgwwpWNGEeg/LGnDtfIyzIH12hGaPZzHaQZWjW61LfCdM7VjFpVeuTCnKg=="],
+    "@opentui/core-linux-x64": ["@opentui/core-linux-x64@0.9.18", "", { "os": "linux", "cpu": "x64" }, "sha512-dA/6GEyF/lUEu6vcDO0gCOfG3mbVKc7eA+bt8FPTCnmkjBmJgbnVJfjvGyOfRvcrhHtmj4h2vUML827cmP0tYA=="],
 
-    "@opentui/core-linux-x64-musl": ["@opentui/core-linux-x64-musl@0.9.17", "", { "os": "linux", "cpu": "x64" }, "sha512-aKMZJmiIkimOYXA0nw0l+T4scN8D0BDiuLgJ9ASUAc8ppLFQrCt6WKtwLxoB5ascgQbMCD7ugjxXxkWFUWE4AQ=="],
+    "@opentui/core-linux-x64-musl": ["@opentui/core-linux-x64-musl@0.9.18", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-CMOVhszH7k6+gAKzoEV3e783V8eC47h+ndV4zYKghGmGaIGs+ItK3jfOyLxiQRHVRLAyYbV1rD1TviSnQsKr6g=="],
 
-    "@opentui/core-win32-arm64": ["@opentui/core-win32-arm64@0.9.17", "", { "os": "win32", "cpu": "arm64" }, "sha512-yi0J8tuZ4caeoFQ13MfNrhr5CpQSrHC6QLeZfxhIHcQ4WYUryQWCS5Sf4HHbYvtxUvTRwkIv9xaBMp82xuj7jw=="],
+    "@opentui/core-win32-arm64": ["@opentui/core-win32-arm64@0.9.18", "", { "os": "win32", "cpu": "arm64" }, "sha512-f//y5hnxjbdeXStdRg7Idu2A6I91Dr/VCJfQ2ZY7dxt8AcnWBrSsf4VoCpu5K8X7XpSbtvgCUComwiRkTPSN6Q=="],
 
-    "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.9.17", "", { "os": "win32", "cpu": "x64" }, "sha512-r9CluV+Z3zBMhHAtd3brR/pvzwU+aF7GoXlQMcklmFYDs3hukcTRe3sbThYtXfeI99yv2EzzihkH3IX2ZjFdjQ=="],
+    "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.9.18", "", { "os": "win32", "cpu": "x64" }, "sha512-6s23F7N7TvXk95xEfuIuTymF3o/azUtl8ae1tPWARfC/deVIHa/dbmYsf1E+j3CryVPgAERQnf/Lx38b7gzJlQ=="],
 
     "@opentui/react": ["@opentui/react@0.9.17", "", { "dependencies": { "@opentui/core": "0.9.17", "react-reconciler": "^0.33.0" }, "peerDependencies": { "react": ">=19.2.0", "react-devtools-core": "^7.0.1", "ws": "^8.18.0" } }, "sha512-PZDSSuxGcfvao732UUj5LdReuixUbazjt3hIs21/SttCE0oR0xr4INZrp/vaTc5j5m4vz+RC3KvAutovg7/8TQ=="],
 
