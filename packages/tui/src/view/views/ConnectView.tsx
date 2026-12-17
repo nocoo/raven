@@ -48,8 +48,9 @@ export function ConnectView({
   const baseUrl = info?.base_url ?? "http://localhost:7024";
 
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       <box
+        flexShrink={0}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
@@ -57,7 +58,7 @@ export function ConnectView({
         borderStyle="single"
         borderColor={THEME.hairline}
       >
-        <box flexDirection="row" gap={1}>
+        <box flexShrink={0} flexDirection="row" gap={1}>
           <ChipButton
             label="[k] API Keys & IP Policies"
             tone={state.connectSubTab === "keys" ? "primary" : "default"}
@@ -69,19 +70,19 @@ export function ConnectView({
             onClick={() => onSelectSubTab("snippets")}
           />
         </box>
-        <text fg={THEME.fgDim}>
+        <text fg={THEME.fgDim} wrapMode="none">
           {activeCount} active keys · {baseUrl}
         </text>
       </box>
 
       {state.connectSubTab === "keys" ? (
-        <box flexDirection="column" flexGrow={1} gap={1}>
+        <box flexDirection="column" flexGrow={1} minHeight={0}>
           <SectionHeader
             index="00"
             title="API KEYS MANAGEMENT"
             right={
-              <box flexDirection="row" gap={1} alignItems="center">
-                <text fg={gp?.enabled ? THEME.accent : THEME.fgDim}>
+              <box flexShrink={0} flexDirection="row" gap={1} alignItems="center">
+                <text fg={gp?.enabled ? THEME.accent : THEME.fgDim} wrapMode="none">
                   Global IP: {gp?.enabled ? `Whitelist (${gp.ranges.length})` : "Unrestricted"}
                 </text>
                 <ChipButton label="[g] Global IP" onClick={onOpenGlobalIP} />
@@ -89,10 +90,13 @@ export function ConnectView({
               </box>
             }
           />
-          <text fg={THEME.fgMuted} wrapMode="none">
-            {padTrunc("NAME", 20)} {padTrunc("PREFIX", 14)} {padTrunc("CREATED", 12)}{" "}
-            {padTrunc("LAST USED", 12)} {padTrunc("STATUS", 9)} {padTrunc("IP POLICY", 16)} ACTIONS
-          </text>
+          <box flexShrink={0}>
+            <text fg={THEME.fgMuted} wrapMode="none">
+              {padTrunc("NAME", 20)} {padTrunc("PREFIX", 14)} {padTrunc("CREATED", 12)}{" "}
+              {padTrunc("LAST USED", 12)} {padTrunc("STATUS", 9)} {padTrunc("IP POLICY", 16)}{" "}
+              ACTIONS
+            </text>
+          </box>
           <scrollbox flexGrow={1} scrollY>
             {state.keys.length === 0 ? (
               <text fg={THEME.fgMuted}>No API keys yet. Press [n] to create one.</text>
@@ -109,6 +113,7 @@ export function ConnectView({
                 return (
                   <box
                     key={k.id}
+                    flexShrink={0}
                     flexDirection="row"
                     justifyContent="space-between"
                     alignItems="center"
@@ -153,46 +158,65 @@ export function ConnectView({
           </scrollbox>
         </box>
       ) : (
-        <box flexDirection="column" flexGrow={1} gap={1}>
-          <box flexDirection="row" gap={3}>
+        <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+          <box flexShrink={0} flexDirection="row" gap={3}>
             {/* 00 / ENDPOINTS */}
-            <box flexGrow={1} flexDirection="column">
+            <box flexGrow={2} flexBasis={0} minWidth={0} flexShrink={0} flexDirection="column">
               <SectionHeader index="00" title="ENDPOINTS" right="Click Copy" />
               {(
                 [
-                  ["Base URL", baseUrl],
+                  ["Base URL", baseUrl, baseUrl],
                   [
                     "Chat",
+                    info?.endpoints.chat_completions ?? "/v1/chat/completions",
                     `${baseUrl}${info?.endpoints.chat_completions ?? "/v1/chat/completions"}`,
                   ],
-                  ["Responses", `${baseUrl}${info?.endpoints.responses ?? "/v1/responses"}`],
-                  ["Messages", `${baseUrl}${info?.endpoints.messages ?? "/v1/messages"}`],
-                  ["Models", `${baseUrl}${info?.endpoints.models ?? "/v1/models"}`],
-                  ["Embeddings", `${baseUrl}${info?.endpoints.embeddings ?? "/v1/embeddings"}`],
+                  [
+                    "Responses",
+                    info?.endpoints.responses ?? "/v1/responses",
+                    `${baseUrl}${info?.endpoints.responses ?? "/v1/responses"}`,
+                  ],
+                  [
+                    "Messages",
+                    info?.endpoints.messages ?? "/v1/messages",
+                    `${baseUrl}${info?.endpoints.messages ?? "/v1/messages"}`,
+                  ],
+                  [
+                    "Models",
+                    info?.endpoints.models ?? "/v1/models",
+                    `${baseUrl}${info?.endpoints.models ?? "/v1/models"}`,
+                  ],
+                  [
+                    "Embeddings",
+                    info?.endpoints.embeddings ?? "/v1/embeddings",
+                    `${baseUrl}${info?.endpoints.embeddings ?? "/v1/embeddings"}`,
+                  ],
                 ] as const
-              ).map(([lbl, url]) => (
+              ).map(([lbl, display, copyTarget]) => (
                 <box
                   key={lbl}
+                  flexShrink={0}
                   flexDirection="row"
                   justifyContent="space-between"
                   alignItems="center"
+                  gap={1}
                 >
-                  <text>
+                  <text wrapMode="none">
                     <span fg={THEME.fgDim}>{padTrunc(lbl, 11)} </span>
-                    <span fg={THEME.fg}>{url}</span>
+                    <span fg={THEME.fg}>{display}</span>
                   </text>
-                  <ChipButton label="Copy" onClick={() => onCopy(url, lbl)} />
+                  <ChipButton label="Copy" onClick={() => onCopy(copyTarget, lbl)} />
                 </box>
               ))}
             </box>
 
             {/* 01 / CODE EXAMPLES */}
-            <box flexGrow={1} flexDirection="column">
+            <box flexGrow={3} flexBasis={0} minWidth={0} flexShrink={0} flexDirection="column">
               <SectionHeader
                 index="01"
                 title={`CODE (${state.snippetModel})`}
                 right={
-                  <box flexDirection="row" gap={1}>
+                  <box flexShrink={0} flexDirection="row" gap={1}>
                     {(["curl", "python", "typescript"] as const).map((l) => (
                       <ChipButton
                         key={l}
@@ -214,6 +238,7 @@ export function ConnectView({
                 }
               />
               <box
+                flexShrink={0}
                 backgroundColor="#0c0a14"
                 border
                 borderStyle="single"
@@ -228,12 +253,12 @@ export function ConnectView({
           </box>
 
           {/* 02 / CLIENT SETUP GUIDES */}
-          <box flexDirection="column">
+          <box flexDirection="column" flexGrow={1} minHeight={0}>
             <SectionHeader
               index="02"
               title="CLIENT SETUP GUIDES"
               right={
-                <box flexDirection="row" gap={1}>
+                <box flexShrink={0} flexDirection="row" gap={1}>
                   {(
                     [
                       ["claude-code", "Claude Code"],
@@ -261,15 +286,19 @@ export function ConnectView({
               }
             />
             <box
+              flexGrow={1}
+              minHeight={0}
               backgroundColor="#0c0a14"
               border
               borderStyle="single"
               borderColor={THEME.track}
-              padding={1}
+              paddingX={1}
             >
-              <text fg={THEME.fg}>
-                {buildSetupGuide(state.setupGuide, baseUrl, state.snippetModel)}
-              </text>
+              <scrollbox flexGrow={1} scrollY>
+                <text fg={THEME.fg}>
+                  {buildSetupGuide(state.setupGuide, baseUrl, state.snippetModel)}
+                </text>
+              </scrollbox>
             </box>
           </box>
         </box>

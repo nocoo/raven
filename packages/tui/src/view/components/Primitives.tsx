@@ -231,6 +231,7 @@ export function ModalShell({
         flexDirection="column"
       >
         <box
+          flexShrink={0}
           flexDirection="row"
           justifyContent="space-between"
           backgroundColor={THEME.surfaceSel}
@@ -239,18 +240,21 @@ export function ModalShell({
           borderStyle="single"
           borderColor={THEME.hairline}
         >
-          <text fg={THEME.fg}>
+          <text fg={THEME.fg} wrapMode="none">
             <strong>{title}</strong>
           </text>
-          <box onMouseDown={onClose}>
-            <text fg={THEME.fgDim}>[Esc] ✕</text>
+          <box flexShrink={0} onMouseDown={onClose}>
+            <text fg={THEME.fgDim} wrapMode="none">
+              [Esc] ✕
+            </text>
           </box>
         </box>
-        <box flexDirection="column" padding={1} gap={1} flexGrow={1}>
+        <box flexDirection="column" padding={1} gap={1} flexGrow={1} minHeight={0}>
           {children}
         </box>
         {footer && (
           <box
+            flexShrink={0}
             flexDirection="row"
             justifyContent="flex-end"
             gap={1}

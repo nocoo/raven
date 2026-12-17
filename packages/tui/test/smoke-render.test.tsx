@@ -1,10 +1,16 @@
 /** @jsxImportSource @opentui/react */
 import os from "node:os";
 import { testRender } from "@opentui/react/test-utils";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { BreakdownEntry, TuiDataSource } from "../src/model/types.ts";
 import { App } from "../src/view/App.tsx";
+import { AnalyticsView } from "../src/view/views/AnalyticsView.tsx";
+import { ConnectView } from "../src/view/views/ConnectView.tsx";
+import { CopilotView } from "../src/view/views/CopilotView.tsx";
+import { LogsView } from "../src/view/views/LogsView.tsx";
+import { SettingsView } from "../src/view/views/SettingsView.tsx";
+import { createInitialState } from "../src/viewmodel/store.ts";
 
 function makeBreakdown(key: string, count: number, accountName?: string): BreakdownEntry {
   return {
@@ -302,5 +308,298 @@ describe("OpenTUI App smoke render", () => {
     } finally {
       cpuSpy.mockRestore();
     }
+  });
+
+  it("renders secondary tabs at 136x33 without overlaps, crushed headers, or clipped endpoints", async () => {
+    const state = createInitialState();
+    state.copilotUser = {
+      login: "nocoli_microsoft",
+      copilot_plan: "business",
+      quota_reset_date: "2026-12-31",
+      chat_enabled: true,
+      is_mcp_enabled: true,
+      copilotignore_enabled: true,
+      quota_snapshots: {
+        chat: {
+          entitlement: 0,
+          remaining: 0,
+          unlimited: true,
+          percent_remaining: 100,
+          overage_count: 0,
+        },
+        completions: {
+          entitlement: 0,
+          remaining: 0,
+          unlimited: true,
+          percent_remaining: 100,
+          overage_count: 0,
+        },
+        premium_interactions: {
+          entitlement: 300,
+          remaining: 240,
+          unlimited: false,
+          percent_remaining: 80,
+          overage_count: 0,
+        },
+      },
+    };
+    state.sentinel = {
+      active: true,
+      hasInflight: false,
+      cooldownRemainingMs: 0,
+      lastSuccessAt: Date.now() - 30_000,
+      counters: {
+        refreshSucceededTokenUpdated: 4,
+        llm401TokenExpired: 1,
+        llm401Other: 0,
+        cacheModels401: 0,
+        refreshFailed: 0,
+        refreshUpstreamCalls: 4,
+      },
+    };
+    state.copilotModels = Array.from({ length: 16 }, (_, i) => ({
+      id: `claude-model-${i + 1}`,
+      name: `Claude Model ${i + 1}`,
+      vendor: i % 2 === 0 ? "Anthropic" : "OpenAI",
+      model_picker_enabled: true,
+      capabilities: {
+        type: "chat",
+        limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+      },
+    }));
+    state.keys = Array.from({ length: 6 }, (_, i) => ({
+      id: `k_${i}`,
+      name: `client-key-${i}`,
+      key_prefix: `rk-abc${i}`,
+      created_at: Date.now() - 86_400_000,
+      last_used_at: Date.now() - 60_000,
+      revoked_at: null,
+    }));
+    state.allModelsBreakdown = [makeBreakdown("claude-model-1", 500)];
+    state.selectedModelKey = "claude-model-1";
+    state.allKeysBreakdown = [makeBreakdown("k_0", 400, "client-key-0")];
+    state.selectedKeyId = "k_0";
+    state.keyIpBreakdown = [{ key: "127.0.0.1", count: 320 } as BreakdownEntry];
+    state.latPercentiles = {
+      p50: 1400,
+      p75: 2000,
+      p90: 2800,
+      p95: 3400,
+      p99: 4500,
+      min: 200,
+      max: 5200,
+      count: 10,
+    };
+    state.analyticsRequests = Array.from({ length: 8 }, (_, i) => ({
+      id: `req_${i}`,
+      timestamp: Date.now() - i * 5000,
+      status: "success",
+      status_code: 200,
+      model: "claude-opus-4-6",
+      account_name: "cli-primary",
+      protocol_mode: "native",
+      strategy: "direct",
+      path: "/v1/messages",
+      client_name: "claude-code",
+      input_tokens: 1200,
+      output_tokens: 300,
+      latency_ms: 800 + i * 200,
+      ttft_ms: 200,
+      tool_call_count: 0,
+      server_tools_used: 0,
+    })) as typeof state.analyticsRequests;
+    state.analyticsRequestsTotal = 8;
+    state.logs = Array.from({ length: 10 }, (_, i) => ({
+      ts: Date.now() - i * 1500,
+      level: i % 3 === 0 ? "error" : "info",
+      type: "request_end",
+      msg: `POST /v1/messages 200 req=${i}`,
+      requestId: `req_00000${i}`,
+    }));
+    state.settings = {
+      history_retention_days: 30,
+      vscode_version: { effective: "1.150.0", source: "aur", override: null },
+      copilot_chat_version: { effective: "0.45.1", source: "fallback", override: null },
+      optimizations: {
+        sanitize_orphaned_tool_results: { enabled: true, key: "sanitize_orphaned_tool_results" },
+        reorder_tool_results: { enabled: false, key: "reorder_tool_results" },
+        tool_call_debug: { enabled: false, key: "tool_call_debug" },
+      },
+      debug: {
+        tool_call_debug: { enabled: false, key: "tool_call_debug" },
+      },
+      ip_whitelist: { enabled: false, trusted_proxies: [], ranges: [] },
+      cors: { enabled: false, allowed_origins: [] },
+      server_tools: { web_search: { enabled: true, has_api_key: true } },
+    };
+
+    const renderBox = async (el: ReactNode) => {
+      const tr = await testRender(
+        <box width={136} height={33} flexDirection="column">
+          {el}
+        </box>,
+        { width: 136, height: 33 },
+      );
+      try {
+        await act(async () => {
+          await tr.renderOnce();
+        });
+        return tr.captureCharFrame();
+      } finally {
+        await act(async () => {
+          tr.renderer.destroy();
+        });
+      }
+    };
+
+    const copilotFrame = await renderBox(
+      <CopilotView
+        state={state}
+        onRefreshAccount={() => {}}
+        onRefreshCatalog={() => {}}
+        onSelectVendor={() => {}}
+        onSelectModel={() => {}}
+        onCopyModel={() => {}}
+      />,
+    );
+    expect(copilotFrame).not.toContain("[Chat:");
+    expect(copilotFrame).toContain("Premium");
+    expect(copilotFrame).toContain("Chat");
+    expect(copilotFrame).toContain("Completions");
+    expect(copilotFrame).toContain("Features");
+    expect(copilotFrame).toContain("● Chat ON");
+    expect(copilotFrame).toContain("Tokens Updated");
+    expect(copilotFrame).toContain("MODEL ID");
+
+    const connectKeysFrame = await renderBox(
+      <ConnectView
+        state={{ ...state, connectSubTab: "keys" }}
+        onSelectSubTab={() => {}}
+        onSelectKey={() => {}}
+        onOpenCreateKey={() => {}}
+        onOpenGlobalIP={() => {}}
+        onOpenKeyIP={() => {}}
+        onJumpKeyActivity={() => {}}
+        onRevokeKey={() => {}}
+        onDeleteKey={() => {}}
+        onSelectSnippetLang={() => {}}
+        onSelectGuide={() => {}}
+        onCopy={() => {}}
+      />,
+    );
+    const keyHeaderLine = connectKeysFrame.split("\n").find((l) => l.includes("PREFIX"));
+    expect(keyHeaderLine).toContain("NAME");
+    expect(keyHeaderLine).toContain("STATUS");
+    expect(keyHeaderLine).toContain("IP POLICY");
+
+    const connectSnippetsFrame = await renderBox(
+      <ConnectView
+        state={{ ...state, connectSubTab: "snippets" }}
+        onSelectSubTab={() => {}}
+        onSelectKey={() => {}}
+        onOpenCreateKey={() => {}}
+        onOpenGlobalIP={() => {}}
+        onOpenKeyIP={() => {}}
+        onJumpKeyActivity={() => {}}
+        onRevokeKey={() => {}}
+        onDeleteKey={() => {}}
+        onSelectSnippetLang={() => {}}
+        onSelectGuide={() => {}}
+        onCopy={() => {}}
+      />,
+    );
+    const snipLines = connectSnippetsFrame.split("\n");
+    expect(snipLines.some((l) => l.includes("Chat") && l.includes("/v1/chat/completions"))).toBe(
+      true,
+    );
+    expect(snipLines.some((l) => l.includes("Embeddings") && l.includes("/v1/embeddings"))).toBe(
+      true,
+    );
+
+    const analyticsModelsFrame = await renderBox(
+      <AnalyticsView
+        state={{ ...state, analyticsSubTab: "models" }}
+        width={140}
+        height={42}
+        onSelectSubTab={() => {}}
+        onSelectModel={() => {}}
+        onSelectKey={() => {}}
+        onInspectRequest={() => {}}
+        onSelectRequest={() => {}}
+        onLookupIP={() => {}}
+        onEditKeyIP={() => {}}
+        onChangePage={() => {}}
+        onFilterRequestsByModel={() => {}}
+      />,
+    );
+    expect(analyticsModelsFrame).toContain("01 / CLAUDE-MODEL-1");
+    expect(analyticsModelsFrame).toContain("Avg TTFT / Latency");
+
+    const analyticsKeysFrame = await renderBox(
+      <AnalyticsView
+        state={{ ...state, analyticsSubTab: "keys" }}
+        width={140}
+        height={42}
+        onSelectSubTab={() => {}}
+        onSelectModel={() => {}}
+        onSelectKey={() => {}}
+        onInspectRequest={() => {}}
+        onSelectRequest={() => {}}
+        onLookupIP={() => {}}
+        onEditKeyIP={() => {}}
+        onChangePage={() => {}}
+        onFilterRequestsByModel={() => {}}
+      />,
+    );
+    expect(analyticsKeysFrame).toContain("02 / KEY THROUGHPUT");
+
+    const analyticsReqFrame = await renderBox(
+      <AnalyticsView
+        state={{ ...state, analyticsSubTab: "requests" }}
+        width={140}
+        height={42}
+        onSelectSubTab={() => {}}
+        onSelectModel={() => {}}
+        onSelectKey={() => {}}
+        onInspectRequest={() => {}}
+        onSelectRequest={() => {}}
+        onLookupIP={() => {}}
+        onEditKeyIP={() => {}}
+        onChangePage={() => {}}
+        onFilterRequestsByModel={() => {}}
+      />,
+    );
+    const reqHdr = analyticsReqFrame.split("\n").find((l) => l.includes("Δ P50"));
+    expect(reqHdr).toContain("TIME");
+    expect(reqHdr).toContain("MODEL");
+    expect(reqHdr).toContain("Faster");
+
+    const logsFrame = await renderBox(
+      <LogsView
+        state={state}
+        width={140}
+        height={42}
+        onSelectLevel={() => {}}
+        onClearRequestFilter={() => {}}
+        onTogglePause={() => {}}
+        onClearLogs={() => {}}
+        onInspectGroup={() => {}}
+      />,
+    );
+    const logLines = logsFrame.split("\n");
+    expect(logsFrame).toContain("01 / STREAM RATE");
+    expect(logsFrame).toContain("02 / LEVEL MIX");
+    expect(logsFrame).toContain("03 / IN-FLIGHT");
+    const infoIdx = logLines.findIndex((l) => l.includes("INFO") && /[▪▫]/.test(l));
+    expect(infoIdx).toBeGreaterThan(-1);
+    expect(logLines[infoIdx + 1]).toContain("DEBUG");
+    expect(logLines[infoIdx + 2]).toContain("WARN");
+    expect(logLines[infoIdx + 3]).toContain("ERROR");
+
+    const settingsFrame = await renderBox(
+      <SettingsView state={state} onActivateRow={() => {}} onResetVersion={() => {}} />,
+    );
+    expect(settingsFrame).toContain("00 / GENERAL & VERSIONS");
+    expect(settingsFrame).toContain("History Retention");
   });
 });

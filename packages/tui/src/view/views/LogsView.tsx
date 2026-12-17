@@ -52,19 +52,16 @@ export function LogsView({
     }
   }
   const maxLvlCnt = Math.max(1, ...Object.values(counts));
-  const rateChart = renderBrailleAreaChart(
-    buckets,
-    Math.max(20, Math.floor(layout.innerWidth * 0.24)),
-    6,
-    {
-      minMax: 5,
-    },
-  );
+  const sideCols = Math.max(26, Math.min(34, Math.floor(layout.innerWidth * 0.25)));
+  const rateChart = renderBrailleAreaChart(buckets, sideCols, 6, {
+    minMax: 5,
+  });
   const inFlightList = Object.values(state.inFlight);
 
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       <box
+        flexShrink={0}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
@@ -72,7 +69,7 @@ export function LogsView({
         borderStyle="single"
         borderColor={THEME.hairline}
       >
-        <box flexDirection="row" gap={1} alignItems="center">
+        <box flexShrink={0} flexDirection="row" gap={1} alignItems="center">
           {LEVELS.map((l) => (
             <ChipButton
               key={l}
@@ -81,7 +78,11 @@ export function LogsView({
               onClick={() => onSelectLevel(l)}
             />
           ))}
-          {state.logSearch && <text fg={THEME.accent}>Search: "{state.logSearch}"</text>}
+          {state.logSearch && (
+            <text fg={THEME.accent} wrapMode="none">
+              Search: "{state.logSearch}"
+            </text>
+          )}
           {state.logRequestIdFilter && (
             <ChipButton
               label={`req:${state.logRequestIdFilter.slice(0, 12)} ✕`}
@@ -90,7 +91,7 @@ export function LogsView({
             />
           )}
         </box>
-        <box flexDirection="row" gap={1}>
+        <box flexShrink={0} flexDirection="row" gap={1}>
           <ChipButton
             label={state.paused ? "Paused" : "Pause"}
             tone={state.paused ? "warn" : "default"}
@@ -100,13 +101,13 @@ export function LogsView({
         </box>
       </box>
 
-      <box flexDirection="row" gap={3} flexGrow={1}>
-        <box flexGrow={3} flexDirection="column">
+      <box flexDirection="row" gap={3} flexGrow={1} minHeight={0}>
+        <box flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column" minHeight={0}>
           <SectionHeader
             index="00"
             title="LIVE EVENT STREAM"
             right={
-              <text>
+              <text wrapMode="none">
                 <span fg={state.logsConnected ? THEME.ok : THEME.err}>
                   {state.logsConnected ? "● Connected" : "● Reconnecting"}
                 </span>
@@ -134,17 +135,31 @@ export function LogsView({
                 return (
                   <box
                     key={g.key}
+                    flexShrink={0}
                     flexDirection="column"
                     backgroundColor={bg}
                     onMouseDown={() => onInspectGroup(g.key)}
                   >
-                    <box flexDirection="row" justifyContent="space-between" backgroundColor={bg}>
-                      <text wrapMode="none" bg={bg}>
-                        <span fg={THEME.fgMuted}>{formatTimeHms(g.ts)} </span>
-                        <span fg={lvlFg}>[{g.maxLevel.toUpperCase()}] </span>
-                        <span fg={THEME.fg}>{padTrunc(head.msg, 64)}</span>
-                      </text>
-                      <text fg={THEME.fgMuted} bg={bg}>
+                    <box
+                      flexDirection="row"
+                      justifyContent="space-between"
+                      gap={1}
+                      backgroundColor={bg}
+                    >
+                      <box
+                        flexGrow={1}
+                        flexBasis={0}
+                        minWidth={0}
+                        overflow="hidden"
+                        backgroundColor={bg}
+                      >
+                        <text wrapMode="none" bg={bg}>
+                          <span fg={THEME.fgMuted}>{formatTimeHms(g.ts)} </span>
+                          <span fg={lvlFg}>[{g.maxLevel.toUpperCase()}] </span>
+                          <span fg={THEME.fg}>{padTrunc(head.msg, 64)}</span>
+                        </text>
+                      </box>
+                      <text flexShrink={0} wrapMode="none" fg={THEME.fgMuted} bg={bg}>
                         {g.requestId ? padTrunc(g.requestId, 16) : "system"} ({g.events.length})
                       </text>
                     </box>
@@ -161,36 +176,53 @@ export function LogsView({
           </scrollbox>
         </box>
 
-        <box flexGrow={1} flexDirection="column" gap={1}>
-          <SectionHeader index="01" title="STREAM RATE" />
-          <BrailleCanvas rows={rateChart} />
+        <box width={sideCols} flexShrink={0} flexDirection="column" gap={1} minHeight={0}>
+          <box flexShrink={0} flexDirection="column">
+            <SectionHeader index="01" title="STREAM RATE" />
+            <BrailleCanvas rows={rateChart} />
+          </box>
 
-          <SectionHeader index="02" title="LEVEL MIX" />
-          {(["info", "debug", "warn", "error"] as const).map((l) => (
-            <box key={l} flexShrink={0} flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim} wrapMode="none">
-                {padTrunc(l.toUpperCase(), 5)}
-              </text>
-              <box flexShrink={0} flexDirection="row" gap={1}>
-                <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
-                <text fg={THEME.fg} wrapMode="none">
-                  {padTrunc(String(counts[l]), 4, "right")}
+          <box flexShrink={0} flexDirection="column">
+            <SectionHeader index="02" title="LEVEL MIX" />
+            {(["info", "debug", "warn", "error"] as const).map((l) => (
+              <box key={l} flexShrink={0} flexDirection="row" justifyContent="space-between">
+                <text fg={THEME.fgDim} wrapMode="none">
+                  {padTrunc(l.toUpperCase(), 5)}
                 </text>
+                <box flexShrink={0} flexDirection="row" gap={1}>
+                  <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
+                  <text fg={THEME.fg} wrapMode="none">
+                    {padTrunc(String(counts[l]), 4, "right")}
+                  </text>
+                </box>
               </box>
-            </box>
-          ))}
+            ))}
+          </box>
 
-          <SectionHeader index="03" title={`IN-FLIGHT (${inFlightList.length})`} />
-          {inFlightList.length === 0 ? (
-            <text fg={THEME.fgMuted}>No active requests</text>
-          ) : (
-            inFlightList.slice(0, 6).map((req) => (
-              <box key={req.requestId} flexDirection="row" justifyContent="space-between">
-                <text fg={THEME.fg}>{padTrunc(req.model, 16)}</text>
-                <text fg={THEME.accent}>{formatAge(req.startedAt)}</text>
-              </box>
-            ))
-          )}
+          <box flexDirection="column" flexGrow={1} minHeight={0}>
+            <SectionHeader index="03" title={`IN-FLIGHT (${inFlightList.length})`} />
+            {inFlightList.length === 0 ? (
+              <text fg={THEME.fgMuted} wrapMode="none">
+                No active requests
+              </text>
+            ) : (
+              inFlightList.slice(0, 6).map((req) => (
+                <box
+                  key={req.requestId}
+                  flexShrink={0}
+                  flexDirection="row"
+                  justifyContent="space-between"
+                >
+                  <text fg={THEME.fg} wrapMode="none">
+                    {padTrunc(req.model, 16)}
+                  </text>
+                  <text fg={THEME.accent} wrapMode="none">
+                    {formatAge(req.startedAt)}
+                  </text>
+                </box>
+              ))
+            )}
+          </box>
         </box>
       </box>
     </box>

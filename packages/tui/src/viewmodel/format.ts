@@ -211,3 +211,36 @@ export function padTrunc(value: string, width: number, align: "left" | "right" =
   const clipped = value.length > safeW ? `${value.slice(0, Math.max(1, safeW - 1))}…` : value;
   return align === "right" ? clipped.padStart(safeW, " ") : clipped.padEnd(safeW, " ");
 }
+
+const QUOTA_LABELS: Record<string, string> = {
+  premium_interactions: "Premium",
+  chat: "Chat",
+  completions: "Completions",
+};
+
+const QUOTA_ORDER: Record<string, number> = {
+  premium_interactions: 0,
+  chat: 1,
+  completions: 2,
+};
+
+export function formatQuotaLabel(key: string): string {
+  const known = QUOTA_LABELS[key];
+  if (known) return known;
+  const words = key
+    .split("_")
+    .filter(Boolean)
+    .map((part) => (part[0] ? part[0].toUpperCase() + part.slice(1) : part));
+  return words.length > 0 ? words.join(" ") : key;
+}
+
+export function sortQuotaEntries<T>(
+  entries: ReadonlyArray<readonly [string, T]>,
+): Array<readonly [string, T]> {
+  return [...entries].sort(([a], [b]) => {
+    const oa = QUOTA_ORDER[a] ?? Number.MAX_SAFE_INTEGER;
+    const ob = QUOTA_ORDER[b] ?? Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return a.localeCompare(b);
+  });
+}

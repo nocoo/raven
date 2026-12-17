@@ -1,5 +1,11 @@
 /** @jsxImportSource @opentui/react */
-import { formatAge, formatCompact, padTrunc } from "../../viewmodel/format.ts";
+import {
+  formatAge,
+  formatCompact,
+  formatQuotaLabel,
+  padTrunc,
+  sortQuotaEntries,
+} from "../../viewmodel/format.ts";
 import { filterCopilotModels, type TuiState } from "../../viewmodel/store.ts";
 import { THEME } from "../../viewmodel/theme.ts";
 import { BigKpiStrip, ChipButton, SectionHeader, SegmentedBar } from "../components/Primitives.tsx";
@@ -41,34 +47,34 @@ export function CopilotView({
     ? counters.llm401TokenExpired + counters.llm401Other + counters.cacheModels401
     : 0;
 
+  const quotaEntries = sortQuotaEntries(Object.entries(user?.quota_snapshots ?? {}));
+
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
-      <box flexDirection="row" gap={3}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+      <box flexShrink={0} flexDirection="row" gap={3}>
         {/* 00 / ACCOUNT & QUOTA */}
-        <box flexGrow={1} flexDirection="column">
+        <box flexGrow={3} flexBasis={0} minWidth={0} flexShrink={0} flexDirection="column">
           <SectionHeader
             index="00"
             title="ACCOUNT & QUOTA"
             right={<ChipButton label="[r] Refresh Account" onClick={onRefreshAccount} />}
           />
-          <box flexDirection="row" justifyContent="space-between">
-            <text>
-              <span fg={THEME.fgDim}>Login </span>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text wrapMode="none">
+              <span fg={THEME.fgDim}>Account </span>
               <span fg={THEME.accent}>
                 <strong>{user?.login ?? "—"}</strong>
               </span>
-            </text>
-            <text>
-              <span fg={THEME.fgDim}>Plan </span>
+              <span fg={THEME.fgMuted}> · </span>
               <span fg={THEME.fg}>{user?.copilot_plan ?? "—"}</span>
             </text>
-            <text>
+            <text wrapMode="none">
               <span fg={THEME.fgDim}>Reset </span>
               <span fg={THEME.fg}>{user?.quota_reset_date ?? "—"}</span>
             </text>
           </box>
-          <box flexDirection="column" marginTop={0}>
-            {Object.entries(user?.quota_snapshots ?? {}).map(([k, q]) => {
+          <box flexShrink={0} flexDirection="column">
+            {quotaEntries.map(([k, q]) => {
               const ratio = q.unlimited ? 1 : q.percent_remaining / 100;
               const quotaLabel = q.unlimited
                 ? "∞ Unlimited"
@@ -76,7 +82,7 @@ export function CopilotView({
               return (
                 <box key={k} flexShrink={0} flexDirection="row" justifyContent="space-between">
                   <text fg={THEME.fgDim} wrapMode="none">
-                    {padTrunc(k, 22)}
+                    {padTrunc(formatQuotaLabel(k), 14)}
                   </text>
                   <box flexShrink={0} flexDirection="row" gap={1}>
                     <SegmentedBar ratio={ratio} slots={20} warnBelow={0.2} />
@@ -88,26 +94,33 @@ export function CopilotView({
               );
             })}
           </box>
-          <box flexDirection="row" gap={1} marginTop={0}>
-            <text fg={user?.chat_enabled ? THEME.ok : THEME.fgMuted}>
-              [Chat:{user?.chat_enabled ? "ON" : "OFF"}]
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text fg={THEME.fgDim} wrapMode="none">
+              Features
             </text>
-            <text fg={user?.is_mcp_enabled ? THEME.ok : THEME.fgMuted}>
-              [MCP:{user?.is_mcp_enabled ? "ON" : "OFF"}]
-            </text>
-            <text fg={user?.copilotignore_enabled ? THEME.ok : THEME.fgMuted}>
-              [Ignore:{user?.copilotignore_enabled ? "ON" : "OFF"}]
+            <text wrapMode="none">
+              <span fg={user?.chat_enabled ? THEME.ok : THEME.fgMuted}>
+                {user?.chat_enabled ? "● Chat ON" : "○ Chat OFF"}
+              </span>
+              <span fg={THEME.fgMuted}>{"  ·  "}</span>
+              <span fg={user?.is_mcp_enabled ? THEME.ok : THEME.fgMuted}>
+                {user?.is_mcp_enabled ? "● MCP ON" : "○ MCP OFF"}
+              </span>
+              <span fg={THEME.fgMuted}>{"  ·  "}</span>
+              <span fg={user?.copilotignore_enabled ? THEME.ok : THEME.fgMuted}>
+                {user?.copilotignore_enabled ? "● Ignore ON" : "○ Ignore OFF"}
+              </span>
             </text>
           </box>
         </box>
 
         {/* 01 / TOKEN SENTINEL */}
-        <box flexGrow={1} flexDirection="column">
+        <box flexGrow={2} flexBasis={0} minWidth={0} flexShrink={0} flexDirection="column">
           <SectionHeader
             index="01"
             title="TOKEN SENTINEL"
             right={
-              <text fg={inCooldown ? THEME.warn : THEME.ok}>
+              <text fg={inCooldown ? THEME.warn : THEME.ok} wrapMode="none">
                 <strong>
                   {inCooldown
                     ? `COOLDOWN ${Math.ceil((sentinel?.cooldownRemainingMs ?? 0) / 1000)}s`
@@ -119,46 +132,62 @@ export function CopilotView({
             }
           />
           {inCooldown && (
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.warn}>Backoff</text>
+            <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+              <text fg={THEME.warn} wrapMode="none">
+                Backoff
+              </text>
               <SegmentedBar
                 ratio={(sentinel?.cooldownRemainingMs ?? 0) / 300_000}
-                slots={26}
+                slots={20}
                 warnBelow={1}
               />
             </box>
           )}
-          <box flexDirection="row" justifyContent="space-between">
-            <text fg={THEME.fgDim}>Last Refresh</text>
-            <text fg={THEME.fg}>{formatAge(sentinel?.lastSuccessAt)}</text>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text fg={THEME.fgDim} wrapMode="none">
+              Last Refresh
+            </text>
+            <text fg={THEME.fg} wrapMode="none">
+              {formatAge(sentinel?.lastSuccessAt)}
+            </text>
           </box>
-          <box flexDirection="row" justifyContent="space-between">
-            <text fg={THEME.fgDim}>Tokens Updated</text>
-            <text fg={THEME.fg}>{counters?.refreshSucceededTokenUpdated ?? 0}</text>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text fg={THEME.fgDim} wrapMode="none">
+              Tokens Updated
+            </text>
+            <text fg={THEME.fg} wrapMode="none">
+              {counters?.refreshSucceededTokenUpdated ?? 0}
+            </text>
           </box>
-          <box flexDirection="row" justifyContent="space-between">
-            <text fg={THEME.fgDim}>401 Handled / Failures</text>
-            <text>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text fg={THEME.fgDim} wrapMode="none">
+              401 Handled / Failures
+            </text>
+            <text wrapMode="none">
               <span fg={THEME.fg}>{total401} / </span>
               <span fg={(counters?.refreshFailed ?? 0) > 0 ? THEME.err : THEME.ok}>
                 {counters?.refreshFailed ?? 0}
               </span>
             </text>
           </box>
-          <box flexDirection="row" justifyContent="space-between">
-            <text fg={THEME.fgDim}>Upstream Refresh Calls</text>
-            <text fg={THEME.fg}>{counters?.refreshUpstreamCalls ?? 0}</text>
+          <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+            <text fg={THEME.fgDim} wrapMode="none">
+              Upstream Refresh Calls
+            </text>
+            <text fg={THEME.fg} wrapMode="none">
+              {counters?.refreshUpstreamCalls ?? 0}
+            </text>
           </box>
         </box>
       </box>
 
       {/* 02 / COPILOT MODEL CATALOG */}
-      <box flexDirection="column" flexGrow={1}>
+      <box flexDirection="column" flexGrow={1} minHeight={0}>
         <SectionHeader
           index="02"
           title="COPILOT MODEL CATALOG"
           right={
-            <box flexDirection="row" gap={1} alignItems="center">
+            <box flexShrink={0} flexDirection="row" gap={1} alignItems="center">
               {vendors.map((v) => (
                 <ChipButton
                   key={v}
@@ -180,15 +209,19 @@ export function CopilotView({
           ]}
         />
         {state.copilotSearch && (
-          <text fg={THEME.accent}>
-            Search: "{state.copilotSearch}" ({filteredModels.length})
-          </text>
+          <box flexShrink={0}>
+            <text fg={THEME.accent} wrapMode="none">
+              Search: "{state.copilotSearch}" ({filteredModels.length})
+            </text>
+          </box>
         )}
-        <text fg={THEME.fgMuted} wrapMode="none">
-          {padTrunc("MODEL ID", 28)} {padTrunc("NAME", 24)} {padTrunc("VENDOR", 12)}{" "}
-          {padTrunc("TYPE", 12)} {padTrunc("CONTEXT", 10, "right")}{" "}
-          {padTrunc("MAX OUT", 9, "right")} {padTrunc("PICK", 5)} {padTrunc("STATE", 14)}
-        </text>
+        <box flexShrink={0} marginTop={1}>
+          <text fg={THEME.fgMuted} wrapMode="none">
+            {padTrunc("MODEL ID", 28)} {padTrunc("NAME", 24)} {padTrunc("VENDOR", 12)}{" "}
+            {padTrunc("TYPE", 12)} {padTrunc("CONTEXT", 10, "right")}{" "}
+            {padTrunc("MAX OUT", 9, "right")} {padTrunc("PICK", 5)} {padTrunc("STATE", 14)}
+          </text>
+        </box>
         <scrollbox flexGrow={1} scrollY>
           {filteredModels.map((m) => {
             const sel = state.selectedCopilotModelId === m.id;
@@ -196,6 +229,7 @@ export function CopilotView({
             return (
               <box
                 key={m.id}
+                flexShrink={0}
                 backgroundColor={bg}
                 onMouseDown={() => {
                   onSelectModel(m.id);

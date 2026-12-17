@@ -49,15 +49,11 @@ export function AnalyticsView({
   onFilterRequestsByModel: (model: string) => void;
 }) {
   const layout = computeLayoutMetrics(width, height);
+  const sideCols = Math.max(36, Math.min(54, Math.floor(layout.innerWidth * 0.36)));
   const waveValues = state.drillTimeseries.map((b) => b.count);
-  const chartRows = renderBrailleAreaChart(
-    waveValues,
-    Math.max(32, Math.floor(layout.innerWidth * 0.36)),
-    7,
-    {
-      minMax: 5,
-    },
-  );
+  const chartRows = renderBrailleAreaChart(waveValues, sideCols, 7, {
+    minMax: 5,
+  });
 
   const subTabs: ReadonlyArray<[AnalyticsSubTab, string, string]> = [
     ["models", "m", "Models"],
@@ -66,8 +62,9 @@ export function AnalyticsView({
   ];
 
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       <box
+        flexShrink={0}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
@@ -75,7 +72,7 @@ export function AnalyticsView({
         borderStyle="single"
         borderColor={THEME.hairline}
       >
-        <box flexDirection="row" gap={1}>
+        <box flexShrink={0} flexDirection="row" gap={1}>
           {subTabs.map(([id, key, label]) => (
             <ChipButton
               key={id}
@@ -85,22 +82,26 @@ export function AnalyticsView({
             />
           ))}
         </box>
-        <text fg={THEME.fgDim}>Window: {state.timeRange.toUpperCase()}</text>
+        <text fg={THEME.fgDim} wrapMode="none">
+          Window: {state.timeRange.toUpperCase()}
+        </text>
       </box>
 
       {state.analyticsSubTab === "models" && (
-        <box flexDirection="row" gap={3} flexGrow={1}>
-          <box flexGrow={3} flexDirection="column">
+        <box flexDirection="row" gap={3} flexGrow={1} minHeight={0}>
+          <box flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column" minHeight={0}>
             <SectionHeader
               index="00"
               title="MODEL WORKLOAD"
               right={`${state.allModelsBreakdown.length} active models`}
             />
-            <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("MODEL", 24)} {padTrunc("REQS", 7, "right")} {padTrunc("SHARE", 12)}{" "}
-              {padTrunc("TOKENS", 8, "right")} {padTrunc("P95", 7, "right")}{" "}
-              {padTrunc("ERR", 5, "right")}
-            </text>
+            <box flexShrink={0}>
+              <text fg={THEME.fgMuted} wrapMode="none">
+                {padTrunc("MODEL", 24)} {padTrunc("REQS", 7, "right")} {padTrunc("SHARE", 12)}{" "}
+                {padTrunc("TOKENS", 8, "right")} {padTrunc("P95", 7, "right")}{" "}
+                {padTrunc("ERR", 5, "right")}
+              </text>
+            </box>
             <scrollbox flexGrow={1} scrollY>
               {(() => {
                 const maxCnt = Math.max(1, ...state.allModelsBreakdown.map((m) => m.count));
@@ -110,6 +111,7 @@ export function AnalyticsView({
                   return (
                     <box
                       key={m.key}
+                      flexShrink={0}
                       flexDirection="row"
                       gap={1}
                       backgroundColor={bg}
@@ -141,10 +143,13 @@ export function AnalyticsView({
             </scrollbox>
           </box>
 
-          <box flexGrow={2} flexDirection="column" gap={1}>
+          <box width={sideCols} flexShrink={0} flexDirection="column" gap={1} minHeight={0}>
             <SectionHeader
               index="01"
-              title={(state.selectedModelKey ?? "SELECT MODEL").toUpperCase()}
+              title={padTrunc(
+                (state.selectedModelKey ?? "SELECT MODEL").toUpperCase(),
+                Math.max(10, sideCols - 22),
+              ).trimEnd()}
               right={
                 state.selectedModelKey ? (
                   <ChipButton
@@ -154,7 +159,9 @@ export function AnalyticsView({
                 ) : undefined
               }
             />
-            <BrailleCanvas rows={chartRows} />
+            <box flexShrink={0}>
+              <BrailleCanvas rows={chartRows} />
+            </box>
             {(() => {
               const entry = state.allModelsBreakdown.find((m) => m.key === state.selectedModelKey);
               if (!entry) return null;
@@ -164,16 +171,20 @@ export function AnalyticsView({
                   : 0;
               const nativePct = entry.count > 0 ? (entry.native_count / entry.count) * 100 : 0;
               return (
-                <box flexDirection="column">
-                  <box flexDirection="row" justifyContent="space-between">
-                    <text fg={THEME.fgDim}>Avg TTFT / Latency</text>
-                    <text fg={THEME.fg}>
+                <box flexShrink={0} flexDirection="column">
+                  <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+                    <text fg={THEME.fgDim} wrapMode="none">
+                      Avg TTFT / Latency
+                    </text>
+                    <text fg={THEME.fg} wrapMode="none">
                       {formatLatency(entry.avg_ttft_ms)} / {formatLatency(entry.avg_latency_ms)}
                     </text>
                   </box>
-                  <box flexDirection="row" justifyContent="space-between">
-                    <text fg={THEME.fgDim}>Cache Hit / Native</text>
-                    <text fg={THEME.accent}>
+                  <box flexShrink={0} flexDirection="row" justifyContent="space-between">
+                    <text fg={THEME.fgDim} wrapMode="none">
+                      Cache Hit / Native
+                    </text>
+                    <text fg={THEME.accent} wrapMode="none">
                       {hitPct.toFixed(1)}% / {nativePct.toFixed(0)}%
                     </text>
                   </box>
@@ -185,17 +196,19 @@ export function AnalyticsView({
       )}
 
       {state.analyticsSubTab === "keys" && (
-        <box flexDirection="row" gap={3} flexGrow={1}>
-          <box flexGrow={3} flexDirection="column">
+        <box flexDirection="row" gap={3} flexGrow={1} minHeight={0}>
+          <box flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column" minHeight={0}>
             <SectionHeader
               index="00"
               title="KEY USAGE ANALYTICS"
               right={`${state.allKeysBreakdown.length} keys`}
             />
-            <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("KEY NAME", 20)} {padTrunc("REQS", 7, "right")} {padTrunc("ACTIVITY", 12)}{" "}
-              {padTrunc("TOKENS", 8, "right")} {padTrunc("LAST", 8, "right")}
-            </text>
+            <box flexShrink={0}>
+              <text fg={THEME.fgMuted} wrapMode="none">
+                {padTrunc("KEY NAME", 20)} {padTrunc("REQS", 7, "right")} {padTrunc("ACTIVITY", 12)}{" "}
+                {padTrunc("TOKENS", 8, "right")} {padTrunc("LAST", 8, "right")}
+              </text>
+            </box>
             <scrollbox flexGrow={1} scrollY>
               {(() => {
                 const maxCnt = Math.max(1, ...state.allKeysBreakdown.map((k) => k.count));
@@ -206,6 +219,7 @@ export function AnalyticsView({
                   return (
                     <box
                       key={k.key}
+                      flexShrink={0}
                       flexDirection="row"
                       gap={1}
                       backgroundColor={bg}
@@ -234,87 +248,120 @@ export function AnalyticsView({
             </scrollbox>
           </box>
 
-          <box flexGrow={2} flexDirection="column" gap={1}>
-            <SectionHeader
-              index="01"
-              title="KEY IP ACTIVITY"
-              right={
-                state.selectedKeyId ? (
-                  <ChipButton
-                    label="[i] IP Policy"
-                    onClick={() => {
-                      const entry = state.allKeysBreakdown.find(
-                        (k) => k.key === state.selectedKeyId,
-                      );
-                      onEditKeyIP(
-                        state.selectedKeyId ?? "",
-                        entry?.account_name ?? state.selectedKeyId ?? "",
-                      );
-                    }}
-                  />
-                ) : undefined
-              }
-            />
-            <scrollbox height={10} scrollY>
-              {state.keyIpBreakdown.length === 0 ? (
-                <text fg={THEME.fgMuted}>No IP records in selected window.</text>
-              ) : (
-                state.keyIpBreakdown.map((ipEntry) => {
-                  const ip = ipEntry.key || "unknown";
-                  const geo = state.ipLocations[ip];
-                  const isPriv = isPrivateOrLoopbackIP(ip);
-                  return (
-                    <box key={ip} flexDirection="row" justifyContent="space-between" gap={1}>
-                      <text fg={THEME.fg}>{padTrunc(ip, 18)}</text>
-                      <text fg={THEME.fgDim}>{ipEntry.count} hits</text>
-                      {isPriv ? (
-                        <text fg={THEME.fgMuted}>Local/Priv</text>
-                      ) : geo?.location ? (
-                        <text fg={THEME.accent}>
-                          {padTrunc(
-                            [geo.location.city, geo.location.country].filter(Boolean).join(", "),
-                            20,
-                          )}
+          <box width={sideCols} flexShrink={0} flexDirection="column" gap={1} minHeight={0}>
+            <box flexDirection="column" flexGrow={1} minHeight={0}>
+              <SectionHeader
+                index="01"
+                title="KEY IP ACTIVITY"
+                right={
+                  state.selectedKeyId ? (
+                    <ChipButton
+                      label="[i] IP Policy"
+                      onClick={() => {
+                        const entry = state.allKeysBreakdown.find(
+                          (k) => k.key === state.selectedKeyId,
+                        );
+                        onEditKeyIP(
+                          state.selectedKeyId ?? "",
+                          entry?.account_name ?? state.selectedKeyId ?? "",
+                        );
+                      }}
+                    />
+                  ) : undefined
+                }
+              />
+              <scrollbox flexGrow={1} scrollY>
+                {state.keyIpBreakdown.length === 0 ? (
+                  <text fg={THEME.fgMuted}>No IP records in selected window.</text>
+                ) : (
+                  state.keyIpBreakdown.map((ipEntry) => {
+                    const ip = ipEntry.key || "unknown";
+                    const geo = state.ipLocations[ip];
+                    const isPriv = isPrivateOrLoopbackIP(ip);
+                    return (
+                      <box
+                        key={ip}
+                        flexShrink={0}
+                        flexDirection="row"
+                        justifyContent="space-between"
+                        gap={1}
+                      >
+                        <text fg={THEME.fg} wrapMode="none">
+                          {padTrunc(ip, 16)}
                         </text>
-                      ) : (
-                        <ChipButton label="Locate" onClick={() => onLookupIP(ip)} />
-                      )}
-                    </box>
-                  );
-                })
-              )}
-            </scrollbox>
-            <SectionHeader index="02" title="KEY THROUGHPUT" />
-            <BrailleCanvas rows={chartRows} />
+                        <text fg={THEME.fgDim} wrapMode="none">
+                          {ipEntry.count} hits
+                        </text>
+                        {isPriv ? (
+                          <text fg={THEME.fgMuted} wrapMode="none">
+                            Local/Priv
+                          </text>
+                        ) : geo?.location ? (
+                          <text fg={THEME.accent} wrapMode="none">
+                            {padTrunc(
+                              [geo.location.city, geo.location.country].filter(Boolean).join(", "),
+                              18,
+                            )}
+                          </text>
+                        ) : (
+                          <ChipButton label="Locate" onClick={() => onLookupIP(ip)} />
+                        )}
+                      </box>
+                    );
+                  })
+                )}
+              </scrollbox>
+            </box>
+            <box flexShrink={0} flexDirection="column">
+              <SectionHeader index="02" title="KEY THROUGHPUT" />
+              <BrailleCanvas rows={chartRows} />
+            </box>
           </box>
         </box>
       )}
 
       {state.analyticsSubTab === "requests" && (
-        <box flexDirection="column" flexGrow={1} gap={1}>
-          <box flexDirection="row" justifyContent="space-between" alignItems="center">
-            <text fg={THEME.fgDim}>
+        <box flexDirection="column" flexGrow={1} minHeight={0}>
+          <box
+            flexShrink={0}
+            flexDirection="row"
+            justifyContent="space-between"
+            alignItems="center"
+            marginBottom={1}
+          >
+            <text fg={THEME.fgDim} wrapMode="none">
               {state.analyticsModelFilter ? `Model: ${state.analyticsModelFilter} · ` : ""}
               {state.analyticsKeyFilter ? `Key: ${state.analyticsKeyFilter} · ` : ""}
               Total {state.analyticsRequestsTotal.toLocaleString()} · Page {state.analyticsPage + 1}
             </text>
-            <box flexDirection="row" gap={1}>
+            <box flexShrink={0} flexDirection="row" gap={1}>
               <ChipButton label="Prev" onClick={() => onChangePage(-1)} />
               <ChipButton label="Next" onClick={() => onChangePage(1)} />
             </box>
           </box>
-          <box flexDirection="row" gap={2}>
-            <box flexGrow={1}>
+          <box flexShrink={0} flexDirection="row" gap={2}>
+            <box flexGrow={1} flexBasis={0} minWidth={0}>
               <text fg={THEME.fgMuted} wrapMode="none">
                 {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", 22)}{" "}
                 {padTrunc("KEY", 14)} {padTrunc("TOKENS", 7, "right")}{" "}
                 {padTrunc("TOTAL", 7, "right")} {padTrunc("Δ P50", 8, "right")}
               </text>
             </box>
-            <box width={layout.curveCols} flexDirection="row" justifyContent="space-between">
-              <text fg={THEME.fgDim}>Faster</text>
-              <text fg={THEME.fg}>0</text>
-              <text fg={THEME.fgDim}>Slower</text>
+            <box
+              width={layout.curveCols}
+              flexShrink={0}
+              flexDirection="row"
+              justifyContent="space-between"
+            >
+              <text fg={THEME.fgDim} wrapMode="none">
+                Faster
+              </text>
+              <text fg={THEME.fg} wrapMode="none">
+                0
+              </text>
+              <text fg={THEME.fgDim} wrapMode="none">
+                Slower
+              </text>
             </box>
           </box>
           <scrollbox flexGrow={1} scrollY>
@@ -333,6 +380,7 @@ export function AnalyticsView({
                 return (
                   <box
                     key={r.id}
+                    flexShrink={0}
                     flexDirection="row"
                     gap={2}
                     backgroundColor={bg}
@@ -341,7 +389,7 @@ export function AnalyticsView({
                       onInspectRequest(r.id);
                     }}
                   >
-                    <box flexGrow={1} backgroundColor={bg}>
+                    <box flexGrow={1} flexBasis={0} minWidth={0} backgroundColor={bg}>
                       <text wrapMode="none" bg={bg}>
                         <span fg={THEME.fgDim}>{padTrunc(formatTimeHms(r.timestamp), 9)} </span>
                         <span fg={r.status === "error" ? THEME.err : THEME.fgDim}>

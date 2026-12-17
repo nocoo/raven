@@ -174,9 +174,9 @@ export function SettingsView({
   let lastSection = "";
 
   return (
-    <box flexDirection="column" flexGrow={1} gap={1}>
-      <box flexDirection="row" justifyContent="space-between" alignItems="center">
-        <text fg={THEME.fgDim}>
+    <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
+      <box flexShrink={0} flexDirection="row" justifyContent="space-between" alignItems="center">
+        <text fg={THEME.fgDim} wrapMode="none">
           Use ↑↓ to select row, Enter to edit/toggle, R to reset version override, t to test SOCKS5.
         </text>
         <BoxQuickReset st={st} onResetVersion={onResetVersion} />
@@ -191,24 +191,25 @@ export function SettingsView({
           const val = valueFor(row.id);
 
           return (
-            <box key={row.id} flexDirection="column">
+            <box key={row.id} flexShrink={0} flexDirection="column">
               {showHeader && (
-                <box marginTop={idx === 0 ? 0 : 1}>
+                <box flexShrink={0} marginTop={idx === 0 ? 0 : 1}>
                   <SectionHeader index={secIdx} title={secTitle} />
                 </box>
               )}
               <box
+                flexShrink={0}
                 flexDirection="row"
                 justifyContent="space-between"
                 backgroundColor={bg}
                 paddingX={1}
                 onMouseDown={() => onActivateRow(row.id)}
               >
-                <text fg={selected ? THEME.fg : THEME.fgDim} bg={bg}>
+                <text fg={selected ? THEME.fg : THEME.fgDim} bg={bg} wrapMode="none">
                   {selected ? "▸ " : "  "}
                   {row.label}
                 </text>
-                <text fg={val.fg} bg={bg}>
+                <text fg={val.fg} bg={bg} wrapMode="none">
                   {val.text}
                 </text>
               </box>

@@ -9,9 +9,11 @@ import {
   formatDateYmd,
   formatDeltaP50,
   formatLatency,
+  formatQuotaLabel,
   formatTimeHms,
   formatUptime,
   padTrunc,
+  sortQuotaEntries,
 } from "../src/viewmodel/format.ts";
 import { THEME } from "../src/viewmodel/theme.ts";
 
@@ -85,5 +87,28 @@ describe("formatters and helpers", () => {
       "OPENAI_BASE_URL",
     );
     expect(buildSetupGuide("cc-switch", "http://127.0.0.1:7024", "gpt-5.4")).toContain("cc-switch");
+  });
+
+  it("formats and sorts quota keys cleanly", () => {
+    expect(formatQuotaLabel("premium_interactions")).toBe("Premium");
+    expect(formatQuotaLabel("chat")).toBe("Chat");
+    expect(formatQuotaLabel("completions")).toBe("Completions");
+    expect(formatQuotaLabel("custom_agent_pool")).toBe("Custom Agent Pool");
+    expect(formatQuotaLabel("")).toBe("");
+
+    const sorted = sortQuotaEntries([
+      ["zebra_pool", 1],
+      ["completions", 2],
+      ["alpha_pool", 3],
+      ["premium_interactions", 4],
+      ["chat", 5],
+    ]);
+    expect(sorted.map(([k]) => k)).toEqual([
+      "premium_interactions",
+      "chat",
+      "completions",
+      "alpha_pool",
+      "zebra_pool",
+    ]);
   });
 });
