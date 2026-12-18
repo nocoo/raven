@@ -492,12 +492,12 @@ describe("OpenTUI App smoke render", () => {
       server_tools: { web_search: { enabled: true, has_api_key: true } },
     };
 
-    const renderBox = async (el: ReactNode) => {
+    const renderBox = async (el: ReactNode, w = 136, h = 33) => {
       const tr = await testRender(
-        <box width={136} height={33} flexDirection="column">
+        <box width={w} height={h} flexDirection="column">
           {el}
         </box>,
-        { width: 136, height: 33 },
+        { width: w, height: h },
       );
       try {
         await act(async () => {
@@ -514,6 +514,7 @@ describe("OpenTUI App smoke render", () => {
     const copilotFrame = await renderBox(
       <CopilotView
         state={state}
+        width={140}
         onRefreshAccount={() => {}}
         onRefreshCatalog={() => {}}
         onSelectVendor={() => {}}
@@ -533,6 +534,7 @@ describe("OpenTUI App smoke render", () => {
     const connectKeysFrame = await renderBox(
       <ConnectView
         state={{ ...state, connectSubTab: "keys" }}
+        width={140}
         onSelectSubTab={() => {}}
         onSelectKey={() => {}}
         onOpenCreateKey={() => {}}
@@ -554,6 +556,7 @@ describe("OpenTUI App smoke render", () => {
     const connectSnippetsFrame = await renderBox(
       <ConnectView
         state={{ ...state, connectSubTab: "snippets" }}
+        width={140}
         onSelectSubTab={() => {}}
         onSelectKey={() => {}}
         onOpenCreateKey={() => {}}
@@ -695,5 +698,98 @@ describe("OpenTUI App smoke render", () => {
     );
     expect(settingsFrame).toContain("00 / GENERAL & VERSIONS");
     expect(settingsFrame).toContain("History Retention");
+
+    // Narrow viewports progressively drop lower-priority columns while keeping core data crisp
+    const narrowLogsFrame = await renderBox(
+      <LogsView
+        state={state}
+        width={88}
+        height={30}
+        onSelectLevel={() => {}}
+        onClearRequestFilter={() => {}}
+        onTogglePause={() => {}}
+        onClearLogs={() => {}}
+        onInspectGroup={() => {}}
+      />,
+      84,
+      24,
+    );
+    const narrowLogHdr = narrowLogsFrame.split("\n").find((l) => l.includes("LATENCY"));
+    expect(narrowLogHdr).toContain("STATUS");
+    expect(narrowLogHdr).toContain("MODEL");
+    expect(narrowLogHdr).toContain("IN TOK");
+    expect(narrowLogHdr).toContain("ENDPOINT");
+    expect(narrowLogHdr).not.toContain("TTFT");
+    expect(narrowLogHdr).not.toContain("KEY");
+    expect(narrowLogsFrame).not.toContain("01 / STREAM RATE");
+
+    const narrowCopilotFrame = await renderBox(
+      <CopilotView
+        state={state}
+        width={88}
+        onRefreshAccount={() => {}}
+        onRefreshCatalog={() => {}}
+        onSelectVendor={() => {}}
+        onSelectModel={() => {}}
+        onCopyModel={() => {}}
+      />,
+      84,
+      24,
+    );
+    const narrowCatHdr = narrowCopilotFrame.split("\n").find((l) => l.includes("MODEL ID"));
+    expect(narrowCatHdr).toContain("VENDOR");
+    expect(narrowCatHdr).toContain("CONTEXT");
+    expect(narrowCatHdr).toContain("STATE");
+    expect(narrowCatHdr).not.toContain("PICK");
+    expect(narrowCatHdr).not.toContain("TYPE");
+
+    const narrowConnectFrame = await renderBox(
+      <ConnectView
+        state={{ ...state, connectSubTab: "keys" }}
+        width={88}
+        onSelectSubTab={() => {}}
+        onSelectKey={() => {}}
+        onOpenCreateKey={() => {}}
+        onOpenGlobalIP={() => {}}
+        onOpenKeyIP={() => {}}
+        onJumpKeyActivity={() => {}}
+        onRevokeKey={() => {}}
+        onDeleteKey={() => {}}
+        onSelectSnippetLang={() => {}}
+        onSelectGuide={() => {}}
+        onCopy={() => {}}
+      />,
+      84,
+      24,
+    );
+    const narrowKeyHdr = narrowConnectFrame.split("\n").find((l) => l.includes("STATUS"));
+    expect(narrowKeyHdr).toContain("NAME");
+    expect(narrowKeyHdr).toContain("PREFIX");
+    expect(narrowKeyHdr).not.toContain("CREATED");
+    expect(narrowKeyHdr).not.toContain("LAST USED");
+
+    const compactAnalyticsModelsFrame = await renderBox(
+      <AnalyticsView
+        state={{ ...state, analyticsSubTab: "models" }}
+        width={106}
+        height={30}
+        onSelectSubTab={() => {}}
+        onSelectModel={() => {}}
+        onSelectKey={() => {}}
+        onInspectRequest={() => {}}
+        onSelectRequest={() => {}}
+        onLookupIP={() => {}}
+        onEditKeyIP={() => {}}
+        onChangePage={() => {}}
+        onFilterRequestsByModel={() => {}}
+      />,
+      102,
+      24,
+    );
+    const compactModelHdr = compactAnalyticsModelsFrame.split("\n").find((l) => l.includes("REQS"));
+    expect(compactModelHdr).toContain("MODEL");
+    expect(compactModelHdr).toContain("ERR");
+    expect(compactModelHdr).not.toContain("SHARE");
+    expect(compactAnalyticsModelsFrame).toContain("01 / CLAUDE-MODEL-1");
   });
 });

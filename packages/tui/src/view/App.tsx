@@ -1184,6 +1184,7 @@ export function App({
         {state.activeTab === "copilot" && (
           <CopilotView
             state={state}
+            width={width}
             onRefreshAccount={() => {
               void source
                 .getCopilotUser(true)
@@ -1221,6 +1222,7 @@ export function App({
         {state.activeTab === "connect" && (
           <ConnectView
             state={state}
+            width={width}
             onSelectSubTab={(sub) => dispatch({ type: "SET_CONNECT_SUB", sub })}
             onSelectKey={(id) => dispatch({ type: "SELECT_CONNECT_KEY", id })}
             onOpenCreateKey={() =>

@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import { useMemo } from "react";
 import { renderBrailleAreaChart, renderDivergingCurve } from "../../viewmodel/braille.ts";
+import { computeOverviewReqColumns } from "../../viewmodel/columns.ts";
 import {
   computeRangeWindow,
   formatCompact,
@@ -174,6 +175,7 @@ export function OverviewView({
   const keyLabelWidth = Math.max(6, layout.stripCardWidths[3] - 13);
   const modelLabelWidth = Math.max(8, layout.stripCardWidths[4] - 15);
   const hostBarSlots = Math.max(10, Math.min(20, layout.leftCols - 23));
+  const reqCols = computeOverviewReqColumns(Math.max(48, layout.innerWidth - layout.curveCols - 2));
 
   return (
     <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
@@ -630,18 +632,31 @@ export function OverviewView({
 
         {/* Table + Curve Header */}
         <box flexShrink={0} flexDirection="row" gap={2}>
-          <box flexGrow={1}>
+          <box flexGrow={1} flexBasis={0} minWidth={0} overflow="hidden">
             <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", 22)}{" "}
-              {padTrunc("KEY", 14)} {padTrunc("FMT", 6)} {padTrunc("TOKENS", 7, "right")}{" "}
-              {padTrunc("TTFT", 6, "right")} {padTrunc("TOTAL", 7, "right")}{" "}
-              {padTrunc("Δ P50", 8, "right")}
+              {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", reqCols.modelCols)}{" "}
+              {reqCols.showKey ? `${padTrunc("KEY", 14)} ` : ""}
+              {reqCols.showFmt ? `${padTrunc("FMT", 6)} ` : ""}
+              {reqCols.showTokens ? `${padTrunc("TOKENS", 7, "right")} ` : ""}
+              {reqCols.showTtft ? `${padTrunc("TTFT", 6, "right")} ` : ""}
+              {padTrunc("TOTAL", 7, "right")} {padTrunc("Δ P50", 8, "right")}
             </text>
           </box>
-          <box width={layout.curveCols} flexDirection="row" justifyContent="space-between">
-            <text fg={THEME.fgDim}>Faster</text>
-            <text fg={THEME.fg}>0</text>
-            <text fg={THEME.fgDim}>Slower</text>
+          <box
+            width={layout.curveCols}
+            flexShrink={0}
+            flexDirection="row"
+            justifyContent="space-between"
+          >
+            <text fg={THEME.fgDim} wrapMode="none">
+              Faster
+            </text>
+            <text fg={THEME.fg} wrapMode="none">
+              0
+            </text>
+            <text fg={THEME.fgDim} wrapMode="none">
+              Slower
+            </text>
           </box>
         </box>
 
@@ -661,6 +676,7 @@ export function OverviewView({
               return (
                 <box
                   key={r.id}
+                  flexShrink={0}
                   flexDirection="row"
                   gap={2}
                   backgroundColor={bg}
@@ -669,24 +685,38 @@ export function OverviewView({
                     onInspectRequest(r.id);
                   }}
                 >
-                  <box flexGrow={1} backgroundColor={bg}>
+                  <box
+                    flexGrow={1}
+                    flexBasis={0}
+                    minWidth={0}
+                    overflow="hidden"
+                    backgroundColor={bg}
+                  >
                     <text wrapMode="none" bg={bg}>
                       <span fg={THEME.fgDim}>{padTrunc(formatTimeHms(r.timestamp), 9)} </span>
                       <span fg={statFg}>{padTrunc(String(r.status_code), 5)} </span>
-                      <span fg={THEME.fg}>{padTrunc(r.model, 22)} </span>
-                      <span fg={THEME.fgDim}>{padTrunc(r.account_name, 14)} </span>
-                      <span fg={THEME.fgMuted}>{padTrunc(r.client_format.slice(0, 5), 6)} </span>
-                      <span fg={THEME.fgDim}>{padTrunc(formatCompact(tokens), 7, "right")} </span>
-                      <span fg={THEME.fgMuted}>
-                        {padTrunc(formatLatency(r.ttft_ms), 6, "right")}{" "}
-                      </span>
+                      <span fg={THEME.fg}>{padTrunc(r.model, reqCols.modelCols)} </span>
+                      {reqCols.showKey && (
+                        <span fg={THEME.fgDim}>{padTrunc(r.account_name, 14)} </span>
+                      )}
+                      {reqCols.showFmt && (
+                        <span fg={THEME.fgMuted}>{padTrunc(r.client_format.slice(0, 5), 6)} </span>
+                      )}
+                      {reqCols.showTokens && (
+                        <span fg={THEME.fgDim}>{padTrunc(formatCompact(tokens), 7, "right")} </span>
+                      )}
+                      {reqCols.showTtft && (
+                        <span fg={THEME.fgMuted}>
+                          {padTrunc(formatLatency(r.ttft_ms), 6, "right")}{" "}
+                        </span>
+                      )}
                       <span fg={THEME.fg}>
                         {padTrunc(formatLatency(r.latency_ms), 7, "right")}{" "}
                       </span>
                       <span fg={delta.fg}>{padTrunc(delta.text, 8, "right")}</span>
                     </text>
                   </box>
-                  <box width={layout.curveCols}>
+                  <box width={layout.curveCols} flexShrink={0}>
                     <text wrapMode="none">
                       {curveRow.map((run, rIdx) => (
                         <span key={rIdx} fg={run.fg}>

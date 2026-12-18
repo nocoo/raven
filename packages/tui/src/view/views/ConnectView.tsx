@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/react */
+import { computeConnectKeysColumns } from "../../viewmodel/columns.ts";
 import {
   buildCodeSnippet,
   buildSetupGuide,
@@ -17,6 +18,7 @@ import { ChipButton, SectionHeader } from "../components/Primitives.tsx";
 
 export function ConnectView({
   state,
+  width,
   onSelectSubTab,
   onSelectKey,
   onOpenCreateKey,
@@ -30,6 +32,7 @@ export function ConnectView({
   onCopy,
 }: {
   state: TuiState;
+  width: number;
   onSelectSubTab: (sub: ConnectSubTab) => void;
   onSelectKey: (id: string) => void;
   onOpenCreateKey: () => void;
@@ -42,6 +45,7 @@ export function ConnectView({
   onSelectGuide: (guide: SetupGuideClient) => void;
   onCopy: (text: string, label: string) => void;
 }) {
+  const keyCols = computeConnectKeysColumns(Math.max(60, width - 4));
   const activeCount = state.keys.filter((k) => !k.revoked_at).length;
   const gp = state.globalIpPolicy;
   const info = state.connectionInfo;
@@ -90,10 +94,21 @@ export function ConnectView({
               </box>
             }
           />
-          <box flexShrink={0}>
+          <box
+            flexShrink={0}
+            flexDirection="row"
+            justifyContent="space-between"
+            alignItems="center"
+          >
             <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("NAME", 20)} {padTrunc("PREFIX", 14)} {padTrunc("CREATED", 12)}{" "}
-              {padTrunc("LAST USED", 12)} {padTrunc("STATUS", 9)} {padTrunc("IP POLICY", 16)}{" "}
+              {padTrunc("NAME", keyCols.nameCols)}{" "}
+              {keyCols.showPrefix ? `${padTrunc("PREFIX", 14)} ` : ""}
+              {keyCols.showCreated ? `${padTrunc("CREATED", 11)} ` : ""}
+              {keyCols.showLastUsed ? `${padTrunc("LAST USED", 11)} ` : ""}
+              {padTrunc("STATUS", 9)}
+              {keyCols.showIpPolicy ? ` ${padTrunc("IP POLICY", 15)}` : ""}
+            </text>
+            <text fg={THEME.fgMuted} wrapMode="none">
               ACTIONS
             </text>
           </box>
@@ -121,18 +136,27 @@ export function ConnectView({
                     onMouseDown={() => onSelectKey(k.id)}
                   >
                     <text wrapMode="none" bg={bg}>
-                      <span fg={THEME.fg}>{padTrunc(k.name, 20)} </span>
-                      <span fg={THEME.fgDim}>{padTrunc(`${k.key_prefix}...`, 14)} </span>
-                      <span fg={THEME.fgMuted}>{padTrunc(formatDateYmd(k.created_at), 12)} </span>
-                      <span fg={THEME.fgDim}>
-                        {padTrunc(k.last_used_at ? formatAge(k.last_used_at) : "Never", 12)}{" "}
-                      </span>
+                      <span fg={THEME.fg}>{padTrunc(k.name, keyCols.nameCols)} </span>
+                      {keyCols.showPrefix && (
+                        <span fg={THEME.fgDim}>{padTrunc(`${k.key_prefix}...`, 14)} </span>
+                      )}
+                      {keyCols.showCreated && (
+                        <span fg={THEME.fgMuted}>{padTrunc(formatDateYmd(k.created_at), 11)} </span>
+                      )}
+                      {keyCols.showLastUsed && (
+                        <span fg={THEME.fgDim}>
+                          {padTrunc(k.last_used_at ? formatAge(k.last_used_at) : "Never", 11)}{" "}
+                        </span>
+                      )}
                       <span fg={k.revoked_at ? THEME.err : THEME.ok}>
-                        {padTrunc(k.revoked_at ? "REVOKED" : "ACTIVE", 9)}{" "}
+                        {padTrunc(k.revoked_at ? "REVOKED" : "ACTIVE", 9)}
                       </span>
-                      <span fg={kp?.enabled ? THEME.accent : THEME.fgDim}>
-                        {padTrunc(ipLabel, 16)}
-                      </span>
+                      {keyCols.showIpPolicy && (
+                        <span fg={kp?.enabled ? THEME.accent : THEME.fgDim}>
+                          {" "}
+                          {padTrunc(ipLabel, 15)}
+                        </span>
+                      )}
                     </text>
                     <box flexDirection="row" gap={1}>
                       <ChipButton label="[i] IP" onClick={() => onOpenKeyIP(k.id, k.name)} />

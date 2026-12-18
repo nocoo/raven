@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/react */
+import { computeCopilotCatalogColumns } from "../../viewmodel/columns.ts";
 import {
   formatAge,
   formatCompact,
@@ -12,6 +13,7 @@ import { BigKpiStrip, ChipButton, SectionHeader, SegmentedBar } from "../compone
 
 export function CopilotView({
   state,
+  width,
   onRefreshAccount,
   onRefreshCatalog,
   onSelectVendor,
@@ -19,12 +21,14 @@ export function CopilotView({
   onCopyModel,
 }: {
   state: TuiState;
+  width: number;
   onRefreshAccount: () => void;
   onRefreshCatalog: () => void;
   onSelectVendor: (vendor: string) => void;
   onSelectModel: (id: string) => void;
   onCopyModel: (id: string) => void;
 }) {
+  const catCols = computeCopilotCatalogColumns(Math.max(60, width - 4));
   const user = state.copilotUser;
   const sentinel = state.sentinel;
   const counters = sentinel?.counters;
@@ -217,9 +221,13 @@ export function CopilotView({
         )}
         <box flexShrink={0} marginTop={1}>
           <text fg={THEME.fgMuted} wrapMode="none">
-            {padTrunc("MODEL ID", 28)} {padTrunc("NAME", 24)} {padTrunc("VENDOR", 12)}{" "}
-            {padTrunc("TYPE", 12)} {padTrunc("CONTEXT", 10, "right")}{" "}
-            {padTrunc("MAX OUT", 9, "right")} {padTrunc("PICK", 5)} {padTrunc("STATE", 14)}
+            {padTrunc("MODEL ID", catCols.idCols)}{" "}
+            {catCols.showName ? `${padTrunc("NAME", catCols.nameCols)} ` : ""}
+            {padTrunc("VENDOR", 12)} {catCols.showType ? `${padTrunc("TYPE", 10)} ` : ""}
+            {padTrunc("CONTEXT", 10, "right")}{" "}
+            {catCols.showMaxOut ? `${padTrunc("MAX OUT", 9, "right")} ` : ""}
+            {catCols.showPick ? `${padTrunc("PICK", 5)} ` : ""}
+            {padTrunc("STATE", 12)}
           </text>
         </box>
         <scrollbox flexGrow={1} scrollY>
@@ -237,10 +245,14 @@ export function CopilotView({
                 }}
               >
                 <text wrapMode="none" bg={bg}>
-                  <span fg={THEME.accent}>{padTrunc(m.id, 28)} </span>
-                  <span fg={THEME.fg}>{padTrunc(m.name ?? "—", 24)} </span>
+                  <span fg={THEME.accent}>{padTrunc(m.id, catCols.idCols)} </span>
+                  {catCols.showName && (
+                    <span fg={THEME.fg}>{padTrunc(m.name ?? "—", catCols.nameCols)} </span>
+                  )}
                   <span fg={THEME.fgDim}>{padTrunc(m.vendor ?? "—", 12)} </span>
-                  <span fg={THEME.fgMuted}>{padTrunc(m.capabilities?.type ?? "—", 12)} </span>
+                  {catCols.showType && (
+                    <span fg={THEME.fgMuted}>{padTrunc(m.capabilities?.type ?? "—", 10)} </span>
+                  )}
                   <span fg={THEME.fg}>
                     {padTrunc(
                       m.capabilities?.limits?.max_context_window_tokens?.toLocaleString() ?? "—",
@@ -248,18 +260,22 @@ export function CopilotView({
                       "right",
                     )}{" "}
                   </span>
-                  <span fg={THEME.fgDim}>
-                    {padTrunc(
-                      m.capabilities?.limits?.max_output_tokens?.toLocaleString() ?? "—",
-                      9,
-                      "right",
-                    )}{" "}
-                  </span>
-                  <span fg={m.model_picker_enabled ? THEME.ok : THEME.fgMuted}>
-                    {padTrunc(m.model_picker_enabled ? "Yes" : "No", 5)}{" "}
-                  </span>
+                  {catCols.showMaxOut && (
+                    <span fg={THEME.fgDim}>
+                      {padTrunc(
+                        m.capabilities?.limits?.max_output_tokens?.toLocaleString() ?? "—",
+                        9,
+                        "right",
+                      )}{" "}
+                    </span>
+                  )}
+                  {catCols.showPick && (
+                    <span fg={m.model_picker_enabled ? THEME.ok : THEME.fgMuted}>
+                      {padTrunc(m.model_picker_enabled ? "Yes" : "No", 5)}{" "}
+                    </span>
+                  )}
                   <span fg={m.preview_state ? THEME.accent : THEME.fgMuted}>
-                    {padTrunc(m.preview_state ?? "ga", 14)}
+                    {padTrunc(m.preview_state ?? "ga", 12)}
                   </span>
                 </text>
               </box>

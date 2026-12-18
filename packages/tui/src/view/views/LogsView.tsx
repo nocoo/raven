@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/react */
 import type { LogLevel } from "../../model/types.ts";
 import { renderBrailleAreaChart } from "../../viewmodel/braille.ts";
+import { computeLogsColumns } from "../../viewmodel/columns.ts";
 import { formatLatency, formatTimeHms, padTrunc } from "../../viewmodel/format.ts";
 import {
   groupLogEvents,
@@ -79,13 +80,10 @@ export function LogsView({
     }
   }
   const maxLvlCnt = Math.max(1, ...Object.values(counts));
-  const sideCols = Math.max(26, Math.min(30, Math.floor(layout.innerWidth * 0.22)));
-  const mainCols = Math.max(60, layout.innerWidth - sideCols - 3);
-  const modelCols = mainCols >= 120 ? 20 : 18;
-  const showTtft = mainCols >= 96;
-  const rateChart = renderBrailleAreaChart(buckets, sideCols, 6, {
-    minMax: 5,
-  });
+  const cols = computeLogsColumns(layout.innerWidth);
+  const rateChart = cols.showSidebar
+    ? renderBrailleAreaChart(buckets, cols.sideCols, 6, { minMax: 5 })
+    : [];
   const inFlightList = Object.values(state.inFlight);
   const errGroupCount = groups.filter((g) => g.maxLevel === "error").length;
 
@@ -149,11 +147,18 @@ export function LogsView({
           />
           <box flexShrink={0}>
             <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("TIME", 8)} {padTrunc("STATUS", 6)} {padTrunc("MODEL", modelCols)}{" "}
-              {padTrunc("LATENCY", 7, "right")} {showTtft ? `${padTrunc("TTFT", 6, "right")} ` : ""}
-              {padTrunc("IN TOK", 6, "right")} {padTrunc("OUT TOK", 7, "right")}
-              {"  "}
-              {padTrunc("KEY", 12)} ENDPOINT
+              {padTrunc("TIME", 8)} {padTrunc("STATUS", 6)} {padTrunc("MODEL", cols.modelCols)}{" "}
+              {padTrunc("LATENCY", 7, "right")}
+              {cols.showTtft ? ` ${padTrunc("TTFT", 6, "right")}` : ""}
+              {cols.showTokens
+                ? ` ${padTrunc("IN TOK", 6, "right")} ${padTrunc("OUT TOK", 7, "right")}`
+                : ""}
+              {cols.showKey
+                ? `  ${padTrunc("KEY", 12)}`
+                : cols.showTokens && cols.showEndpoint
+                  ? " "
+                  : ""}
+              {cols.showEndpoint ? " ENDPOINT" : ""}
             </text>
           </box>
           <scrollbox flexGrow={1} scrollY>
@@ -185,7 +190,7 @@ export function LogsView({
                           <span fg={statusFg}>
                             <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
                           </span>
-                          <span fg={THEME.fgMuted}>{padTrunc("system", modelCols)}</span>
+                          <span fg={THEME.fgMuted}>{padTrunc("system", cols.modelCols)}</span>
                         </text>
                         <box
                           flexGrow={1}
@@ -200,45 +205,58 @@ export function LogsView({
                         </box>
                       </box>
                     ) : (
-                      <box flexDirection="row" gap={1} backgroundColor={bg}>
+                      <box flexDirection="row" gap={cols.showEndpoint ? 1 : 0} backgroundColor={bg}>
                         <text flexShrink={0} wrapMode="none" bg={bg}>
                           <span fg={THEME.fgMuted}>{padTrunc(formatTimeHms(g.ts), 8)} </span>
                           <span fg={statusFg}>
                             <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
                           </span>
                           <span fg={THEME.fg}>
-                            <strong>{padTrunc(s.model, modelCols)}</strong>{" "}
+                            <strong>{padTrunc(s.model, cols.modelCols)}</strong>{" "}
                           </span>
                           <span fg={latFg}>
-                            {s.latencyMs !== null ? <strong>{latPad}</strong> : latPad}{" "}
+                            {s.latencyMs !== null ? <strong>{latPad}</strong> : latPad}
                           </span>
-                          {showTtft && (
+                          {cols.showTtft && (
                             <span fg={s.ttftText === "—" ? THEME.fgMuted : THEME.fgDim}>
-                              {padTrunc(s.ttftText, 6, "right")}{" "}
+                              {" "}
+                              {padTrunc(s.ttftText, 6, "right")}
                             </span>
                           )}
-                          <span fg={s.inTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
-                            {padTrunc(s.inTokText, 6, "right")}{" "}
-                          </span>
-                          <span fg={s.outTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
-                            {padTrunc(s.outTokText, 7, "right")}
-                            {"  "}
-                          </span>
-                          <span fg={s.clientText === "—" ? THEME.fgMuted : THEME.fgDim}>
-                            {padTrunc(s.clientText, 12)}
-                          </span>
+                          {cols.showTokens && (
+                            <>
+                              <span fg={s.inTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                                {" "}
+                                {padTrunc(s.inTokText, 6, "right")}
+                              </span>
+                              <span fg={s.outTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                                {" "}
+                                {padTrunc(s.outTokText, 7, "right")}
+                              </span>
+                            </>
+                          )}
+                          {cols.showKey ? (
+                            <span fg={s.clientText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                              {"  "}
+                              {padTrunc(s.clientText, 12)}
+                            </span>
+                          ) : (
+                            cols.showTokens && cols.showEndpoint && " "
+                          )}
                         </text>
-                        <box
-                          flexGrow={1}
-                          flexBasis={0}
-                          minWidth={0}
-                          overflow="hidden"
-                          backgroundColor={bg}
-                        >
-                          <text fg={THEME.fgDim} bg={bg} wrapMode="none">
-                            {s.endpointText}
-                          </text>
-                        </box>
+                        {cols.showEndpoint && (
+                          <box
+                            flexGrow={1}
+                            flexBasis={0}
+                            minWidth={0}
+                            overflow="hidden"
+                            backgroundColor={bg}
+                          >
+                            <text fg={THEME.fgDim} bg={bg} wrapMode="none">
+                              {s.endpointText}
+                            </text>
+                          </box>
+                        )}
                       </box>
                     )}
                     {s.extraNote && (
@@ -260,54 +278,56 @@ export function LogsView({
           </scrollbox>
         </box>
 
-        <box width={sideCols} flexShrink={0} flexDirection="column" gap={1} minHeight={0}>
-          <box flexShrink={0} flexDirection="column">
-            <SectionHeader index="01" title="STREAM RATE" />
-            <BrailleCanvas rows={rateChart} />
-          </box>
+        {cols.showSidebar && (
+          <box width={cols.sideCols} flexShrink={0} flexDirection="column" gap={1} minHeight={0}>
+            <box flexShrink={0} flexDirection="column">
+              <SectionHeader index="01" title="STREAM RATE" />
+              <BrailleCanvas rows={rateChart} />
+            </box>
 
-          <box flexShrink={0} flexDirection="column">
-            <SectionHeader index="02" title="LEVEL MIX" />
-            {(["info", "debug", "warn", "error"] as const).map((l) => (
-              <box key={l} flexShrink={0} flexDirection="row" justifyContent="space-between">
-                <text fg={THEME.fgDim} wrapMode="none">
-                  {padTrunc(l.toUpperCase(), 5)}
+            <box flexShrink={0} flexDirection="column">
+              <SectionHeader index="02" title="LEVEL MIX" />
+              {(["info", "debug", "warn", "error"] as const).map((l) => (
+                <box key={l} flexShrink={0} flexDirection="row" justifyContent="space-between">
+                  <text fg={THEME.fgDim} wrapMode="none">
+                    {padTrunc(l.toUpperCase(), 5)}
+                  </text>
+                  <box flexShrink={0} flexDirection="row" gap={1}>
+                    <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
+                    <text fg={THEME.fg} wrapMode="none">
+                      {padTrunc(String(counts[l]), 4, "right")}
+                    </text>
+                  </box>
+                </box>
+              ))}
+            </box>
+
+            <box flexDirection="column" flexGrow={1} minHeight={0}>
+              <SectionHeader index="03" title={`IN-FLIGHT (${inFlightList.length})`} />
+              {inFlightList.length === 0 ? (
+                <text fg={THEME.fgMuted} wrapMode="none">
+                  No active requests
                 </text>
-                <box flexShrink={0} flexDirection="row" gap={1}>
-                  <SegmentedBar ratio={counts[l] / maxLvlCnt} slots={10} />
-                  <text fg={THEME.fg} wrapMode="none">
-                    {padTrunc(String(counts[l]), 4, "right")}
-                  </text>
-                </box>
-              </box>
-            ))}
+              ) : (
+                inFlightList.slice(0, 6).map((req) => (
+                  <box
+                    key={req.requestId}
+                    flexShrink={0}
+                    flexDirection="row"
+                    justifyContent="space-between"
+                  >
+                    <text fg={THEME.fg} wrapMode="none">
+                      <strong>{padTrunc(req.model, Math.max(10, cols.sideCols - 9))}</strong>
+                    </text>
+                    <text fg={THEME.accent} wrapMode="none">
+                      <strong>{formatLatency(Math.max(0, now - req.startedAt))}</strong>
+                    </text>
+                  </box>
+                ))
+              )}
+            </box>
           </box>
-
-          <box flexDirection="column" flexGrow={1} minHeight={0}>
-            <SectionHeader index="03" title={`IN-FLIGHT (${inFlightList.length})`} />
-            {inFlightList.length === 0 ? (
-              <text fg={THEME.fgMuted} wrapMode="none">
-                No active requests
-              </text>
-            ) : (
-              inFlightList.slice(0, 6).map((req) => (
-                <box
-                  key={req.requestId}
-                  flexShrink={0}
-                  flexDirection="row"
-                  justifyContent="space-between"
-                >
-                  <text fg={THEME.fg} wrapMode="none">
-                    <strong>{padTrunc(req.model, Math.max(10, sideCols - 9))}</strong>
-                  </text>
-                  <text fg={THEME.accent} wrapMode="none">
-                    <strong>{formatLatency(Math.max(0, now - req.startedAt))}</strong>
-                  </text>
-                </box>
-              ))
-            )}
-          </box>
-        </box>
+        )}
       </box>
     </box>
   );
