@@ -61,7 +61,7 @@ describe("LoginPage", () => {
     expect(screen.getByText("v0.0.0")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "GitHub Copilot Proxy" })).toBeTruthy();
     expect(screen.getByText("Sign in to access the dashboard")).toBeTruthy();
-    expect(screen.getByText("Authenticated Access")).toBeTruthy();
+    expect(screen.getByText("Google OAuth")).toBeTruthy();
 
     const googleButton = screen.getByRole("button", { name: "Sign in with Google" });
     fireEvent.click(googleButton);

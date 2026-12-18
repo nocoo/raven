@@ -38,22 +38,7 @@ function LoginContent() {
   if (!hasError && !authEnabled) return <LoadingScreen label="Redirecting" mark={<LoginMark />} />;
 
   return (
-    <LoginScreen
-      actions={<HeaderActions />}
-      footer={
-        <>
-          Powered by{" "}
-          <a
-            href="https://github.com/nocoo/raven"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-basalt-primary hover:text-basalt-primary/80"
-          >
-            raven
-          </a>
-        </>
-      }
-    >
+    <LoginScreen actions={<HeaderActions />}>
       <LoginBadge
         brandName="raven"
         brandLogo={<Bird className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
@@ -63,7 +48,7 @@ function LoginContent() {
         title="GitHub Copilot Proxy"
         subtitle="Sign in to access the dashboard"
         error={errorMessage}
-        status="Authenticated Access"
+        status="Google OAuth"
         statusTone="success"
       >
         <LoginProviderButton
