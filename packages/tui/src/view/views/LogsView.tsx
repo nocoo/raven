@@ -79,7 +79,10 @@ export function LogsView({
     }
   }
   const maxLvlCnt = Math.max(1, ...Object.values(counts));
-  const sideCols = Math.max(26, Math.min(34, Math.floor(layout.innerWidth * 0.25)));
+  const sideCols = Math.max(26, Math.min(30, Math.floor(layout.innerWidth * 0.22)));
+  const mainCols = Math.max(60, layout.innerWidth - sideCols - 3);
+  const modelCols = mainCols >= 120 ? 20 : 18;
+  const showTtft = mainCols >= 96;
   const rateChart = renderBrailleAreaChart(buckets, sideCols, 6, {
     minMax: 5,
   });
@@ -146,8 +149,11 @@ export function LogsView({
           />
           <box flexShrink={0}>
             <text fg={THEME.fgMuted} wrapMode="none">
-              {padTrunc("TIME", 8)} {padTrunc("STATUS", 6)} {padTrunc("MODEL", 20)}{" "}
-              {padTrunc("LATENCY", 7, "right")} {padTrunc("TTFT", 6, "right")} DETAIL
+              {padTrunc("TIME", 8)} {padTrunc("STATUS", 6)} {padTrunc("MODEL", modelCols)}{" "}
+              {padTrunc("LATENCY", 7, "right")} {showTtft ? `${padTrunc("TTFT", 6, "right")} ` : ""}
+              {padTrunc("IN TOK", 6, "right")} {padTrunc("OUT TOK", 7, "right")}
+              {"  "}
+              {padTrunc("KEY", 12)} ENDPOINT
             </text>
           </box>
           <scrollbox flexGrow={1} scrollY>
@@ -172,42 +178,77 @@ export function LogsView({
                     backgroundColor={bg}
                     onMouseDown={() => onInspectGroup(g.key)}
                   >
-                    <box flexDirection="row" gap={1} backgroundColor={bg}>
-                      <text flexShrink={0} wrapMode="none" bg={bg}>
-                        <span fg={THEME.fgMuted}>{padTrunc(formatTimeHms(g.ts), 8)} </span>
-                        <span fg={statusFg}>
-                          <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
-                        </span>
-                        <span fg={s.kind === "request" ? THEME.fg : THEME.fgMuted}>
-                          {s.kind === "request" ? (
-                            <strong>{padTrunc(s.model, 20)}</strong>
-                          ) : (
-                            padTrunc(s.model, 20)
-                          )}{" "}
-                        </span>
-                        <span fg={latFg}>
-                          {s.latencyMs !== null ? <strong>{latPad}</strong> : latPad}{" "}
-                        </span>
-                        <span fg={s.ttftText === "—" ? THEME.fgMuted : THEME.fgDim}>
-                          {padTrunc(s.ttftText, 6, "right")}
-                        </span>
-                      </text>
-                      <box
-                        flexGrow={1}
-                        flexBasis={0}
-                        minWidth={0}
-                        overflow="hidden"
-                        backgroundColor={bg}
-                      >
-                        <text fg={detailFg} bg={bg} wrapMode="none">
-                          {s.detailText}
+                    {s.kind === "system" ? (
+                      <box flexDirection="row" gap={1} backgroundColor={bg}>
+                        <text flexShrink={0} wrapMode="none" bg={bg}>
+                          <span fg={THEME.fgMuted}>{padTrunc(formatTimeHms(g.ts), 8)} </span>
+                          <span fg={statusFg}>
+                            <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
+                          </span>
+                          <span fg={THEME.fgMuted}>{padTrunc("system", modelCols)}</span>
                         </text>
+                        <box
+                          flexGrow={1}
+                          flexBasis={0}
+                          minWidth={0}
+                          overflow="hidden"
+                          backgroundColor={bg}
+                        >
+                          <text fg={detailFg} bg={bg} wrapMode="none">
+                            {s.detailText}
+                          </text>
+                        </box>
                       </box>
-                    </box>
+                    ) : (
+                      <box flexDirection="row" gap={1} backgroundColor={bg}>
+                        <text flexShrink={0} wrapMode="none" bg={bg}>
+                          <span fg={THEME.fgMuted}>{padTrunc(formatTimeHms(g.ts), 8)} </span>
+                          <span fg={statusFg}>
+                            <strong>{padTrunc(s.statusText, 6)}</strong>{" "}
+                          </span>
+                          <span fg={THEME.fg}>
+                            <strong>{padTrunc(s.model, modelCols)}</strong>{" "}
+                          </span>
+                          <span fg={latFg}>
+                            {s.latencyMs !== null ? <strong>{latPad}</strong> : latPad}{" "}
+                          </span>
+                          {showTtft && (
+                            <span fg={s.ttftText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                              {padTrunc(s.ttftText, 6, "right")}{" "}
+                            </span>
+                          )}
+                          <span fg={s.inTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                            {padTrunc(s.inTokText, 6, "right")}{" "}
+                          </span>
+                          <span fg={s.outTokText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                            {padTrunc(s.outTokText, 7, "right")}
+                            {"  "}
+                          </span>
+                          <span fg={s.clientText === "—" ? THEME.fgMuted : THEME.fgDim}>
+                            {padTrunc(s.clientText, 12)}
+                          </span>
+                        </text>
+                        <box
+                          flexGrow={1}
+                          flexBasis={0}
+                          minWidth={0}
+                          overflow="hidden"
+                          backgroundColor={bg}
+                        >
+                          <text fg={THEME.fgDim} bg={bg} wrapMode="none">
+                            {s.endpointText}
+                          </text>
+                        </box>
+                      </box>
+                    )}
                     {s.extraNote && (
                       <box flexShrink={0} overflow="hidden" backgroundColor={bg}>
-                        <text fg={THEME.warn} bg={bg} wrapMode="none">
-                          {"          ↳ "}
+                        <text
+                          fg={s.extraTone === "err" ? THEME.err : THEME.warn}
+                          bg={bg}
+                          wrapMode="none"
+                        >
+                          {"         ↳ "}
                           {s.extraNote}
                         </text>
                       </box>

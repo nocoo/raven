@@ -690,9 +690,14 @@ export interface LogGroupSummary {
   latencyText: string;
   latencyTone: "warn" | "accent" | "fg" | "muted";
   ttftText: string;
+  inTokText: string;
+  outTokText: string;
+  clientText: string;
+  endpointText: string;
   detailText: string;
   detailTone: "err" | "warn" | "dim";
   extraNote: string | null;
+  extraTone: "err" | "warn";
 }
 
 function extractCleanError(raw: string): string {
@@ -787,9 +792,14 @@ export function summarizeLogGroup(
       latencyText: "—",
       latencyTone: "muted",
       ttftText: "—",
+      inTokText: "—",
+      outTokText: "—",
+      clientText: "—",
+      endpointText: "",
       detailText: head?.msg ?? "",
       detailTone: meta.detailTone,
       extraNote: null,
+      extraTone: "warn",
     };
   }
 
@@ -856,36 +866,38 @@ export function summarizeLogGroup(
             ? "accent"
             : "fg";
   const ttftText = ttftMs !== null ? formatLatency(ttftMs) : "—";
+  const inTokText = inTok !== null ? formatCompact(inTok) : "—";
+  const outTokText = outTok !== null ? formatCompact(outTok) : "—";
+  const clientText = client ?? "—";
 
-  let detailText = "";
-  let detailTone: LogGroupSummary["detailTone"] =
-    group.maxLevel === "error" ? "err" : group.maxLevel === "warn" ? "warn" : "dim";
-
-  if (errorMsg) {
-    detailText = [errorMsg, path, client].filter(Boolean).join(" · ");
-    detailTone = "err";
-  } else {
-    const tokPart =
-      inTok !== null || outTok !== null
-        ? `${formatCompact(inTok ?? 0)}→${formatCompact(outTok ?? 0)}`
-        : null;
-    const modePart = !endEv && stream !== null ? (stream ? "stream" : "sync") : null;
-    const parts = [tokPart, path, modePart, client].filter(Boolean);
-    if (parts.length > 0) {
-      detailText = parts.join(" · ");
-      if (group.events.length > 2) detailText += ` (${group.events.length})`;
-    } else {
-      detailText = head?.msg ?? "";
-    }
+  const modePart = !endEv && stream !== null ? (stream ? "stream" : "sync") : null;
+  const endpointParts = [path, modePart].filter(Boolean);
+  let endpointText = endpointParts.length > 0 ? endpointParts.join(" · ") : (head?.msg ?? "—");
+  if (endpointParts.length > 0 && group.events.length > 2) {
+    endpointText += ` (${group.events.length})`;
   }
 
+  const detailTone: LogGroupSummary["detailTone"] =
+    errorMsg || group.maxLevel === "error" ? "err" : group.maxLevel === "warn" ? "warn" : "dim";
+
   let extraNote: string | null = null;
-  for (const ev of group.events) {
-    if (ev.type !== "upstream_error" && ev.level !== "warn") continue;
-    const candidate = ev.data?.error ? extractCleanError(String(ev.data.error)) : ev.msg.trim();
-    if (candidate && !detailText.includes(candidate)) {
-      extraNote = candidate;
-      break;
+  let extraTone: LogGroupSummary["extraTone"] = "warn";
+  if (errorMsg) {
+    extraNote = errorMsg;
+    extraTone = "err";
+  } else {
+    for (const ev of group.events) {
+      if (ev.type !== "upstream_error" && ev.level !== "warn") continue;
+      const candidate = ev.data?.error ? extractCleanError(String(ev.data.error)) : ev.msg.trim();
+      if (
+        candidate &&
+        !endpointText.includes(candidate) &&
+        !(statusStr === "cancelled" && candidate.toLowerCase() === "cancelled")
+      ) {
+        extraNote = candidate;
+        extraTone = ev.type === "upstream_error" ? "err" : "warn";
+        break;
+      }
     }
   }
 
@@ -898,9 +910,14 @@ export function summarizeLogGroup(
     latencyText,
     latencyTone,
     ttftText,
-    detailText,
+    inTokText,
+    outTokText,
+    clientText,
+    endpointText,
+    detailText: endpointText,
     detailTone,
     extraNote,
+    extraTone,
   };
 }
 

@@ -646,26 +646,41 @@ describe("OpenTUI App smoke render", () => {
       />,
     );
     const logLines = logsFrame.split("\n");
+    expect(logsFrame).not.toContain("→");
     const logHdr = logLines.find((l) => l.includes("LATENCY"));
     expect(logHdr).toContain("TIME");
     expect(logHdr).toContain("STATUS");
     expect(logHdr).toContain("MODEL");
     expect(logHdr).toContain("TTFT");
-    expect(logHdr).toContain("DETAIL");
+    expect(logHdr).toContain("IN TOK");
+    expect(logHdr).toContain("OUT TOK");
+    expect(logHdr).toContain("KEY");
+    expect(logHdr).toContain("ENDPOINT");
 
     const okLine = logLines.find((l) => l.includes("claude-opus-4-6"));
     expect(okLine).toContain("● 200");
     expect(okLine).toContain("1.2s");
     expect(okLine).toContain("310ms");
+    expect(okLine).toContain("1.2k");
+    expect(okLine).toContain("340");
+    expect(okLine).toContain("cli-primary");
+    expect(okLine).toContain("/v1/messages");
 
-    const errLine = logLines.find((l) => l.includes("gpt-5.4"));
+    const errIdx = logLines.findIndex((l) => l.includes("gpt-5.4"));
+    expect(errIdx).toBeGreaterThan(-1);
+    const errLine = logLines[errIdx];
     expect(errLine).toContain("✗ 429");
     expect(errLine).toContain("420ms");
+    expect(errLine).toContain("ide-sub");
+    expect(errLine).toContain("/v1/responses");
+    expect(logLines[errIdx + 1]).toContain("↳ rate limit exceeded");
 
     const runLine = logLines.find((l) => l.includes("claude-sonnet-4"));
     expect(runLine).toContain("◌ RUN");
 
-    expect(logsFrame).toContain("· INF");
+    const sysLine = logLines.find((l) => l.includes("Copilot JWT acquired"));
+    expect(sysLine).toContain("· INF");
+    expect(sysLine).toContain("system");
     expect(logsFrame).toContain("01 / STREAM RATE");
     expect(logsFrame).toContain("02 / LEVEL MIX");
     expect(logsFrame).toContain("03 / IN-FLIGHT");

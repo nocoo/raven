@@ -624,7 +624,11 @@ describe("store reducer and pure helpers", () => {
     expect(okSum.latencyText).toBe("1.2s");
     expect(okSum.latencyTone).toBe("fg");
     expect(okSum.ttftText).toBe("310ms");
-    expect(okSum.detailText).toBe("1.2k→340 · /v1/messages · cli-primary (3)");
+    expect(okSum.inTokText).toBe("1.2k");
+    expect(okSum.outTokText).toBe("340");
+    expect(okSum.clientText).toBe("cli-primary");
+    expect(okSum.endpointText).toBe("/v1/messages (3)");
+    expect(okSum.detailText).toBe("/v1/messages (3)");
 
     const slowMod = summarizeLogGroup(
       {
@@ -699,7 +703,10 @@ describe("store reducer and pure helpers", () => {
     expect(errJson.statusText).toBe("✗ 429");
     expect(errJson.statusTone).toBe("err");
     expect(errJson.detailTone).toBe("err");
-    expect(errJson.detailText).toBe("rate limit exceeded · /v1/responses · ide");
+    expect(errJson.clientText).toBe("ide");
+    expect(errJson.endpointText).toBe("/v1/responses");
+    expect(errJson.extraNote).toBe("rate limit exceeded");
+    expect(errJson.extraTone).toBe("err");
 
     const errPlain = summarizeLogGroup(
       {
@@ -721,7 +728,9 @@ describe("store reducer and pure helpers", () => {
       {},
     );
     expect(errPlain.statusText).toBe("✗ ERR");
-    expect(errPlain.detailText).toBe("socket hang up {invalid json");
+    expect(errPlain.endpointText).toBe("upstream boom");
+    expect(errPlain.extraNote).toBe("socket hang up {invalid json");
+    expect(errPlain.extraTone).toBe("err");
 
     const cancelled = summarizeLogGroup(
       {
@@ -744,6 +753,7 @@ describe("store reducer and pure helpers", () => {
     );
     expect(cancelled.statusText).toBe("─ CAN");
     expect(cancelled.statusTone).toBe("warn");
+    expect(cancelled.extraNote).toBeNull();
 
     const running = summarizeLogGroup(
       {
@@ -811,6 +821,42 @@ describe("store reducer and pure helpers", () => {
       {},
     );
     expect(withExtra.extraNote).toBe("reasoning effort downgraded");
+    expect(withExtra.extraTone).toBe("warn");
+
+    const withUpstreamErr = summarizeLogGroup(
+      {
+        key: "r_up_err",
+        requestId: "r_up_err",
+        ts: 5000,
+        maxLevel: "error",
+        events: [
+          {
+            ts: 5100,
+            level: "info",
+            type: "request_end",
+            requestId: "r_up_err",
+            msg: "200",
+            data: {
+              statusCode: 200,
+              model: "claude-opus-4-6",
+              latencyMs: 900,
+              path: "/v1/messages",
+            },
+          },
+          {
+            ts: 5050,
+            level: "error",
+            type: "upstream_error",
+            requestId: "r_up_err",
+            msg: "stream interrupted",
+            data: { error: "upstream connection reset" },
+          },
+        ],
+      },
+      {},
+    );
+    expect(withUpstreamErr.extraNote).toBe("upstream connection reset");
+    expect(withUpstreamErr.extraTone).toBe("err");
 
     const bareFallback = summarizeLogGroup(
       {
