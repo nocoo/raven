@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.0.5
+
+### Security
+- Upgrade Node.js to 26.15.1 (CVE-2026-143945) and base-ci to v2026.27
+- Pin Docker Node base image digest
+
 ## v4.0.4
 
 ### Changed

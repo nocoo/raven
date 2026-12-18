@@ -35,7 +35,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy == true)
-    uses: nocoo/base-ci/.github/workflows/deploy-docker.yml@88a1b548af2b2243e4e5a6b0e9f083868a2f746f # v2026.26
+    uses: nocoo/base-ci/.github/workflows/deploy-docker.yml@a8a318475855b73cf5bdb642ddacb6d5dad5670c # v2026.27
     with:
       deploy-over-ssh: false
       environment: production
