@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.0.3
+
+### Changed
+- Adopt basalt login-badge component
+
 ## v4.0.2
 
 ### Added
