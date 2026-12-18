@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.0.2
+
+### Added
+- Highlight new copilot models for 7 days
+- Stretch tables to fill available width
+- Hide low-priority table columns
+- Expand logs detail into aligned columns
+
 ## v4.0.1
 
 ### Added
