@@ -13,7 +13,7 @@ describe("version", () => {
       ),
     ) as { version: string };
     expect(TUI_VERSION).toBe(rootPkg.version);
-    expect(TUI_VERSION).toBe("4.0.0");
+    expect(TUI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it("falls back cleanly when root manifest is missing and normalizes badges", () => {

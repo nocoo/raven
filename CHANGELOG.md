@@ -1,5 +1,17 @@
 # Changelog
 
+## v4.0.1
+
+### Added
+- Highlight status, model, and latency columns in the TUI Logs stream with structured request/system summaries and live in-flight duration
+
+### Changed
+- Upgrade dependencies (`vite` 8.4.4, `@opentui/core` & `@opentui/react` 0.9.18, `@biomejs/biome` 2.6.11, `@playwright/test` 1.66.0, `jsdom` 31.3.0, `dependency-cruiser` 18.9.1, `@types/node` 26.6.12, `@types/react` 19.3.4, `@testing-library/user-event` 14.6.15)
+- Mock host CPU in TUI smoke render test for deterministic Y-axis assertions
+
+### Fixed
+- Fix OpenTUI flex-shrink overlaps and layout collapses across Copilot, Connect, Analytics, Logs, Settings, and modals; normalize Copilot quota labels and feature status display
+
 ## v4.0.0
 
 ### Added

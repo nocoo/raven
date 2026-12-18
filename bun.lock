@@ -20,7 +20,7 @@
     },
     "packages/dashboard": {
       "name": "dashboard",
-      "version": "4.0.0",
+      "version": "4.0.1",
       "dependencies": {
         "@nocoo/basalt": "^3.6.3",
         "clsx": "^2.1.1",
