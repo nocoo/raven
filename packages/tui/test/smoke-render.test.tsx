@@ -9,6 +9,7 @@ import { AnalyticsView } from "../src/view/views/AnalyticsView.tsx";
 import { ConnectView } from "../src/view/views/ConnectView.tsx";
 import { CopilotView } from "../src/view/views/CopilotView.tsx";
 import { LogsView } from "../src/view/views/LogsView.tsx";
+import { OverviewView } from "../src/view/views/OverviewView.tsx";
 import { SettingsView } from "../src/view/views/SettingsView.tsx";
 import { createInitialState } from "../src/viewmodel/store.ts";
 
@@ -791,5 +792,45 @@ describe("OpenTUI App smoke render", () => {
     expect(compactModelHdr).toContain("ERR");
     expect(compactModelHdr).not.toContain("SHARE");
     expect(compactAnalyticsModelsFrame).toContain("01 / CLAUDE-MODEL-1");
+
+    // Wide viewports stretch tables edge-to-edge to use available terminal space
+    const wideOverviewFrame = await renderBox(
+      <OverviewView
+        state={state}
+        width={170}
+        height={36}
+        onToggleLeftChart={() => {}}
+        onSelectTrafficMetric={() => {}}
+        onSelectRequest={() => {}}
+        onInspectRequest={() => {}}
+        onJumpModel={() => {}}
+        onJumpKey={() => {}}
+        onCycleSort={() => {}}
+        onToggleErrors={() => {}}
+        onTogglePause={() => {}}
+      />,
+      166,
+      30,
+    );
+    const wideOvHdr = wideOverviewFrame.split("\n").find((l) => l.includes("Δ P50"));
+    expect(wideOvHdr).toBeDefined();
+    expect(wideOvHdr!.trimEnd().length).toBeGreaterThanOrEqual(160);
+
+    const wideCopilotFrame = await renderBox(
+      <CopilotView
+        state={state}
+        width={170}
+        onRefreshAccount={() => {}}
+        onRefreshCatalog={() => {}}
+        onSelectVendor={() => {}}
+        onSelectModel={() => {}}
+        onCopyModel={() => {}}
+      />,
+      166,
+      26,
+    );
+    const wideCatHdr = wideCopilotFrame.split("\n").find((l) => l.includes("MODEL ID"));
+    expect(wideCatHdr).toContain("PICK");
+    expect(wideCatHdr!.trimEnd().length).toBeGreaterThanOrEqual(155);
   });
 });

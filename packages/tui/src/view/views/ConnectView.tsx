@@ -106,7 +106,7 @@ export function ConnectView({
               {keyCols.showCreated ? `${padTrunc("CREATED", 11)} ` : ""}
               {keyCols.showLastUsed ? `${padTrunc("LAST USED", 11)} ` : ""}
               {padTrunc("STATUS", 9)}
-              {keyCols.showIpPolicy ? ` ${padTrunc("IP POLICY", 15)}` : ""}
+              {keyCols.showIpPolicy ? ` ${padTrunc("IP POLICY", keyCols.ipPolicyCols)}` : ""}
             </text>
             <text fg={THEME.fgMuted} wrapMode="none">
               ACTIONS
@@ -154,7 +154,7 @@ export function ConnectView({
                       {keyCols.showIpPolicy && (
                         <span fg={kp?.enabled ? THEME.accent : THEME.fgDim}>
                           {" "}
-                          {padTrunc(ipLabel, 15)}
+                          {padTrunc(ipLabel, keyCols.ipPolicyCols)}
                         </span>
                       )}
                     </text>

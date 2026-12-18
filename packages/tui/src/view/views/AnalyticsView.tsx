@@ -109,7 +109,7 @@ export function AnalyticsView({
             <box flexShrink={0}>
               <text fg={THEME.fgMuted} wrapMode="none">
                 {padTrunc("MODEL", modelsCols.modelCols)} {padTrunc("REQS", 7, "right")}
-                {modelsCols.showShare ? ` ${padTrunc("SHARE", 10)}` : ""}
+                {modelsCols.showShare ? ` ${padTrunc("SHARE", modelsCols.barSlots)}` : ""}
                 {modelsCols.showTokens ? ` ${padTrunc("TOKENS", 8, "right")}` : ""}
                 {modelsCols.showP95 ? ` ${padTrunc("P95", 7, "right")}` : ""}{" "}
                 {padTrunc("ERR", 5, "right")}
@@ -137,7 +137,9 @@ export function AnalyticsView({
                           {modelsCols.showShare ? " " : ""}
                         </span>
                       </text>
-                      {modelsCols.showShare && <SegmentedBar ratio={m.count / maxCnt} slots={10} />}
+                      {modelsCols.showShare && (
+                        <SegmentedBar ratio={m.count / maxCnt} slots={modelsCols.barSlots} />
+                      )}
                       <text wrapMode="none" bg={bg}>
                         {modelsCols.showTokens && (
                           <span fg={THEME.fgDim}>
@@ -236,7 +238,7 @@ export function AnalyticsView({
             <box flexShrink={0}>
               <text fg={THEME.fgMuted} wrapMode="none">
                 {padTrunc("KEY NAME", keysCols.keyCols)} {padTrunc("REQS", 7, "right")}
-                {keysCols.showActivity ? ` ${padTrunc("ACTIVITY", 10)}` : ""}
+                {keysCols.showActivity ? ` ${padTrunc("ACTIVITY", keysCols.barSlots)}` : ""}
                 {keysCols.showTokens ? ` ${padTrunc("TOKENS", 8, "right")}` : ""}
                 {keysCols.showLast ? ` ${padTrunc("LAST", 8, "right")}` : ""}
               </text>
@@ -265,7 +267,7 @@ export function AnalyticsView({
                         </span>
                       </text>
                       {keysCols.showActivity && (
-                        <SegmentedBar ratio={k.count / maxCnt} slots={10} />
+                        <SegmentedBar ratio={k.count / maxCnt} slots={keysCols.barSlots} />
                       )}
                       {(keysCols.showTokens || keysCols.showLast) && (
                         <text wrapMode="none" bg={bg}>
@@ -395,7 +397,7 @@ export function AnalyticsView({
             <box flexGrow={1} flexBasis={0} minWidth={0} overflow="hidden">
               <text fg={THEME.fgMuted} wrapMode="none">
                 {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", reqCols.modelCols)}{" "}
-                {reqCols.showKey ? `${padTrunc("KEY", 14)} ` : ""}
+                {reqCols.showKey ? `${padTrunc("KEY", reqCols.keyCols)} ` : ""}
                 {reqCols.showTokens ? `${padTrunc("TOKENS", 7, "right")} ` : ""}
                 {padTrunc("TOTAL", 7, "right")} {padTrunc("Δ P50", 8, "right")}
               </text>
@@ -456,7 +458,7 @@ export function AnalyticsView({
                         </span>
                         <span fg={THEME.fg}>{padTrunc(r.model, reqCols.modelCols)} </span>
                         {reqCols.showKey && (
-                          <span fg={THEME.fgDim}>{padTrunc(r.account_name, 14)} </span>
+                          <span fg={THEME.fgDim}>{padTrunc(r.account_name, reqCols.keyCols)} </span>
                         )}
                         {reqCols.showTokens && (
                           <span fg={THEME.fgDim}>

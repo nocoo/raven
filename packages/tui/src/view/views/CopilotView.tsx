@@ -223,7 +223,8 @@ export function CopilotView({
           <text fg={THEME.fgMuted} wrapMode="none">
             {padTrunc("MODEL ID", catCols.idCols)}{" "}
             {catCols.showName ? `${padTrunc("NAME", catCols.nameCols)} ` : ""}
-            {padTrunc("VENDOR", 12)} {catCols.showType ? `${padTrunc("TYPE", 10)} ` : ""}
+            {padTrunc("VENDOR", catCols.vendorCols)}{" "}
+            {catCols.showType ? `${padTrunc("TYPE", 10)} ` : ""}
             {padTrunc("CONTEXT", 10, "right")}{" "}
             {catCols.showMaxOut ? `${padTrunc("MAX OUT", 9, "right")} ` : ""}
             {catCols.showPick ? `${padTrunc("PICK", 5)} ` : ""}
@@ -249,7 +250,7 @@ export function CopilotView({
                   {catCols.showName && (
                     <span fg={THEME.fg}>{padTrunc(m.name ?? "—", catCols.nameCols)} </span>
                   )}
-                  <span fg={THEME.fgDim}>{padTrunc(m.vendor ?? "—", 12)} </span>
+                  <span fg={THEME.fgDim}>{padTrunc(m.vendor ?? "—", catCols.vendorCols)} </span>
                   {catCols.showType && (
                     <span fg={THEME.fgMuted}>{padTrunc(m.capabilities?.type ?? "—", 10)} </span>
                   )}

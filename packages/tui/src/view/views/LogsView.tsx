@@ -154,7 +154,7 @@ export function LogsView({
                 ? ` ${padTrunc("IN TOK", 6, "right")} ${padTrunc("OUT TOK", 7, "right")}`
                 : ""}
               {cols.showKey
-                ? `  ${padTrunc("KEY", 12)}`
+                ? `  ${padTrunc("KEY", cols.keyCols)}`
                 : cols.showTokens && cols.showEndpoint
                   ? " "
                   : ""}
@@ -238,7 +238,7 @@ export function LogsView({
                           {cols.showKey ? (
                             <span fg={s.clientText === "—" ? THEME.fgMuted : THEME.fgDim}>
                               {"  "}
-                              {padTrunc(s.clientText, 12)}
+                              {padTrunc(s.clientText, cols.keyCols)}
                             </span>
                           ) : (
                             cols.showTokens && cols.showEndpoint && " "

@@ -635,7 +635,7 @@ export function OverviewView({
           <box flexGrow={1} flexBasis={0} minWidth={0} overflow="hidden">
             <text fg={THEME.fgMuted} wrapMode="none">
               {padTrunc("TIME", 9)} {padTrunc("STAT", 5)} {padTrunc("MODEL", reqCols.modelCols)}{" "}
-              {reqCols.showKey ? `${padTrunc("KEY", 14)} ` : ""}
+              {reqCols.showKey ? `${padTrunc("KEY", reqCols.keyCols)} ` : ""}
               {reqCols.showFmt ? `${padTrunc("FMT", 6)} ` : ""}
               {reqCols.showTokens ? `${padTrunc("TOKENS", 7, "right")} ` : ""}
               {reqCols.showTtft ? `${padTrunc("TTFT", 6, "right")} ` : ""}
@@ -697,7 +697,7 @@ export function OverviewView({
                       <span fg={statFg}>{padTrunc(String(r.status_code), 5)} </span>
                       <span fg={THEME.fg}>{padTrunc(r.model, reqCols.modelCols)} </span>
                       {reqCols.showKey && (
-                        <span fg={THEME.fgDim}>{padTrunc(r.account_name, 14)} </span>
+                        <span fg={THEME.fgDim}>{padTrunc(r.account_name, reqCols.keyCols)} </span>
                       )}
                       {reqCols.showFmt && (
                         <span fg={THEME.fgMuted}>{padTrunc(r.client_format.slice(0, 5), 6)} </span>
