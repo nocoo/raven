@@ -624,19 +624,34 @@ export function filterRequests(
   });
 }
 
+export const NEW_MODEL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isNewModel(firstSeenAt: number | null | undefined, now = Date.now()): boolean {
+  return (
+    typeof firstSeenAt === "number" &&
+    Number.isFinite(firstSeenAt) &&
+    firstSeenAt > 0 &&
+    now - firstSeenAt < NEW_MODEL_WINDOW_MS
+  );
+}
+
 export function filterCopilotModels(
   models: readonly CopilotModel[],
   vendor: string,
   search: string,
+  now = Date.now(),
 ): CopilotModel[] {
   const q = search.trim().toLowerCase();
-  return models.filter((m) => {
+  const filtered = models.filter((m) => {
     if (vendor !== "all" && (m.vendor ?? "Unknown") !== vendor) return false;
     if (!q) return true;
     const hay =
       `${m.id} ${m.name ?? ""} ${m.vendor ?? ""} ${m.capabilities?.family ?? ""}`.toLowerCase();
     return hay.includes(q);
   });
+  return filtered.sort(
+    (a, b) => Number(isNewModel(b.first_seen_at, now)) - Number(isNewModel(a.first_seen_at, now)),
+  );
 }
 
 export function groupLogEvents(

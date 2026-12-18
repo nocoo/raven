@@ -86,8 +86,9 @@ export async function runDashboardBrowser(options: BrowserOptions) {
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     expect((await okRefresh).status()).toBe(200);
     await expect(page.getByText("claude-sonnet-4", { exact: true })).toBeVisible();
+    await expect(page.getByText("NEW", { exact: true }).first()).toBeVisible();
     expect(inspect().catalogCalls).toBe(2);
-    checkpoint("Copilot Models refreshes cached catalog cleanly and handles upstream errors");
+    checkpoint("Copilot Models refreshes cached catalog cleanly and highlights new models");
 
     // 3. Connect API keys (no rule_id / no auto) + real HTTP proxy auth
     await page.goto(`${dashboardUrl}/connect`);

@@ -206,6 +206,7 @@ export interface CopilotModel {
   version?: string;
   model_picker_enabled?: boolean;
   preview_state?: string | null;
+  first_seen_at?: number;
   capabilities?: {
     type?: string;
     family?: string;

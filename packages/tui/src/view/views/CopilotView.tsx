@@ -7,13 +7,14 @@ import {
   padTrunc,
   sortQuotaEntries,
 } from "../../viewmodel/format.ts";
-import { filterCopilotModels, type TuiState } from "../../viewmodel/store.ts";
+import { filterCopilotModels, isNewModel, type TuiState } from "../../viewmodel/store.ts";
 import { THEME } from "../../viewmodel/theme.ts";
 import { BigKpiStrip, ChipButton, SectionHeader, SegmentedBar } from "../components/Primitives.tsx";
 
 export function CopilotView({
   state,
   width,
+  now = Date.now(),
   onRefreshAccount,
   onRefreshCatalog,
   onSelectVendor,
@@ -22,6 +23,7 @@ export function CopilotView({
 }: {
   state: TuiState;
   width: number;
+  now?: number;
   onRefreshAccount: () => void;
   onRefreshCatalog: () => void;
   onSelectVendor: (vendor: string) => void;
@@ -38,7 +40,9 @@ export function CopilotView({
     state.copilotModels,
     state.copilotVendorFilter,
     state.copilotSearch,
+    now,
   );
+  const newCount = state.copilotModels.filter((m) => isNewModel(m.first_seen_at, now)).length;
   const maxCtx = state.copilotModels.reduce(
     (mx, m) => Math.max(mx, m.capabilities?.limits?.max_context_window_tokens ?? 0),
     0,
@@ -206,7 +210,14 @@ export function CopilotView({
         />
         <BigKpiStrip
           items={[
-            { label: "MODELS", value: String(state.copilotModels.length) },
+            {
+              label: "MODELS",
+              value:
+                newCount > 0
+                  ? `${state.copilotModels.length} (+${newCount} NEW)`
+                  : String(state.copilotModels.length),
+              ...(newCount > 0 ? { fg: THEME.warn } : {}),
+            },
             { label: "VENDORS", value: String(Math.max(0, vendors.length - 1)) },
             { label: "MAX CONTEXT", value: maxCtx > 0 ? formatCompact(maxCtx) : "—" },
             { label: "PICKER / PREV", value: `${pickerCount}/${previewCount}` },
@@ -246,7 +257,19 @@ export function CopilotView({
                 }}
               >
                 <text wrapMode="none" bg={bg}>
-                  <span fg={THEME.accent}>{padTrunc(m.id, catCols.idCols)} </span>
+                  {isNewModel(m.first_seen_at, now) ? (
+                    <>
+                      <span bg={THEME.warn} fg={THEME.bg}>
+                        <strong> NEW </strong>
+                      </span>
+                      <span fg={THEME.accent}>
+                        {" "}
+                        {padTrunc(m.id, Math.max(8, catCols.idCols - 6))}{" "}
+                      </span>
+                    </>
+                  ) : (
+                    <span fg={THEME.accent}>{padTrunc(m.id, catCols.idCols)} </span>
+                  )}
                   {catCols.showName && (
                     <span fg={THEME.fg}>{padTrunc(m.name ?? "—", catCols.nameCols)} </span>
                   )}

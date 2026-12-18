@@ -19,11 +19,12 @@ import { SectionIcon } from "@/components/section-icon";
 import { StatCard } from "@/components/stats/stat-card";
 import { formatCompact } from "@/lib/chart-config";
 import { apiRequest } from "@/lib/api-client";
+import { isNewModel } from "@/lib/model-new";
 import type { CopilotModel } from "@/lib/types";
 
 const modelType = (m: CopilotModel) => m.capabilities?.type ?? "Unknown";
 
-export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
+export function CopilotModelsContent({ data, now }: { data: CopilotModel[]; now: number }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -39,14 +40,21 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
       map.set(v, list);
     }
     return [...map.entries()]
-      .map(([vendor, models]) => ({
-        vendor,
-        models: models.sort(
-          (a, b) => modelType(a).localeCompare(modelType(b)) || a.id.localeCompare(b.id),
-        ),
-      }))
+      .map(([vendor, models]) => {
+        const sorted = models.sort(
+          (a, b) =>
+            Number(isNewModel(b.first_seen_at, now)) - Number(isNewModel(a.first_seen_at, now)) ||
+            modelType(a).localeCompare(modelType(b)) ||
+            a.id.localeCompare(b.id),
+        );
+        return {
+          vendor,
+          models: sorted,
+          newCount: sorted.filter((m) => isNewModel(m.first_seen_at, now)).length,
+        };
+      })
       .sort((a, b) => a.vendor.localeCompare(b.vendor));
-  }, [data]);
+  }, [data, now]);
 
   const maxContext = data.reduce(
     (m, x) => Math.max(m, x.capabilities?.limits?.max_context_window_tokens ?? 0),
@@ -54,6 +62,7 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
   );
   const pickerCount = data.filter((m) => m.model_picker_enabled).length;
   const previewCount = data.filter((m) => Boolean(m.preview_state)).length;
+  const newCount = data.filter((m) => isNewModel(m.first_seen_at, now)).length;
 
   async function handleRefresh() {
     setIsRefreshing(true);
@@ -79,6 +88,15 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
               {data.length} model{data.length !== 1 ? "s" : ""} across {groups.length} vendor
               {groups.length !== 1 ? "s" : ""}.
             </span>
+            {newCount > 0 && (
+              <Badge
+                tone="warning"
+                variant="solid"
+                className="ml-1.5 px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide align-middle"
+              >
+                {newCount} NEW
+              </Badge>
+            )}
           </>
         }
         actions={
@@ -105,13 +123,24 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
         />
       </div>
 
-      {groups.map(({ vendor, models }) => (
+      {groups.map(({ vendor, models, newCount: vendorNewCount }) => (
         <LayerCard key={vendor} padding="none" className="overflow-hidden">
           <LayerCard.Header className="items-center">
             <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
               <SectionIcon icon={Boxes} tone="purple" /> {vendor}
             </h2>
-            <Badge tone="neutral">{models.length}</Badge>
+            <div className="flex items-center gap-1.5">
+              {vendorNewCount > 0 && (
+                <Badge
+                  tone="warning"
+                  variant="solid"
+                  className="px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide"
+                >
+                  {vendorNewCount} NEW
+                </Badge>
+              )}
+              <Badge tone="neutral">{models.length}</Badge>
+            </div>
           </LayerCard.Header>
           <div className="overflow-x-auto">
             <Table className="table-fixed">
@@ -135,6 +164,17 @@ export function CopilotModelsContent({ data }: { data: CopilotModel[] }) {
                   <TableRow key={m.id}>
                     <TableCell className="truncate">
                       <span className="inline-flex items-center gap-1.5 max-w-full">
+                        {isNewModel(m.first_seen_at, now) &&
+                          typeof m.first_seen_at === "number" && (
+                            <Badge
+                              tone="warning"
+                              variant="solid"
+                              title={`First seen ${new Date(m.first_seen_at).toISOString().slice(0, 10)}`}
+                              className="shrink-0 px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide"
+                            >
+                              NEW
+                            </Badge>
+                          )}
                         <span className="font-mono text-xs truncate">{m.id}</span>
                         <CopyButton value={m.id} ariaLabel={`Copy ${m.id}`} className="h-5 w-5" />
                       </span>

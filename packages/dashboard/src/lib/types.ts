@@ -44,6 +44,7 @@ export interface CopilotModel {
   is_custom_model?: boolean;
   model_picker_enabled?: boolean;
   preview_state?: string;
+  first_seen_at?: number;
   supported_endpoints?: string[];
   capabilities?: CopilotModelCapabilities;
   policy?: { type: string; terms?: string };

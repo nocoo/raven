@@ -18,9 +18,11 @@ export default async function CopilotModelsPage() {
     );
   }
 
+  const now = Date.now();
+
   return (
     <div className="space-y-4">
-      <CopilotModelsContent data={result.data.data} />
+      <CopilotModelsContent data={result.data.data} now={now} />
     </div>
   );
 }

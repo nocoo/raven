@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { refreshCopilotCatalog } from "../composition/catalog";
-import { getCopilotCatalog, projectCopilotModels } from "../db/copilot-catalog";
+import {
+  enrichCopilotModelsWithFirstSeen,
+  getCopilotCatalog,
+  projectCopilotModels,
+} from "../db/copilot-catalog";
 import {
   readGlobalIPPolicy,
   readIPPolicy,
@@ -132,12 +136,17 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   });
 
   // --- Copilot info ---
-  route.get("/copilot/models", (c) =>
-    c.json(state.models ?? { object: "list", data: getCopilotCatalog(db).models }),
-  );
+  const copilotModelsResponse = () => {
+    const data: ReadonlyArray<{ id: string }> = state.models?.data ?? getCopilotCatalog(db).models;
+    return {
+      object: state.models?.object ?? "list",
+      data: enrichCopilotModelsWithFirstSeen(db, data),
+    };
+  };
+  route.get("/copilot/models", (c) => c.json(copilotModelsResponse()));
   route.post("/copilot/models/refresh", async (c) => {
     await refreshCopilotCatalog(db);
-    return c.json(state.models ?? { object: "list", data: getCopilotCatalog(db).models });
+    return c.json(copilotModelsResponse());
   });
   route.get("/copilot/user", async (c) => {
     try {

@@ -6,6 +6,9 @@ import { deleteSetting, getSetting, setSetting } from "./settings";
 const CATALOG_KEY = "copilot_catalog";
 const REFRESHED_AT_KEY = "copilot_catalog_refreshed_at";
 const ERROR_KEY = "copilot_catalog_error";
+const FIRST_SEEN_KEY = "copilot_catalog_first_seen";
+
+export const NEW_MODEL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface CopilotCatalogSnapshot {
   models: CatalogModel[];
@@ -31,6 +34,46 @@ export function getCopilotCatalog(db: Database): CopilotCatalogSnapshot {
   return { models, last_refreshed_at, last_refresh_error };
 }
 
+function readFirstSeenMap(db: Database): Record<string, number> | null {
+  const raw = getSetting(db, FIRST_SEEN_KEY);
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, number> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+        out[id] = val;
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function getCopilotModelFirstSeen(db: Database): Record<string, number> {
+  return readFirstSeenMap(db) ?? {};
+}
+
+export function enrichCopilotModelsWithFirstSeen<T extends { id: string }>(
+  db: Database,
+  models: readonly T[],
+): Array<T & { first_seen_at?: number }> {
+  const firstSeen = getCopilotModelFirstSeen(db);
+  return models.map((model) => {
+    const seenAt = Object.hasOwn(firstSeen, model.id) ? firstSeen[model.id] : undefined;
+    if (typeof seenAt === "number" && seenAt > 0) {
+      return { ...model, first_seen_at: seenAt };
+    }
+    if ("first_seen_at" in model) {
+      const { first_seen_at: _, ...rest } = model as T & { first_seen_at?: unknown };
+      return rest as T & { first_seen_at?: number };
+    }
+    return model;
+  });
+}
+
 export function replaceCopilotCatalog<T extends { id: string }>(
   db: Database,
   models: readonly T[],
@@ -44,6 +87,28 @@ export function replaceCopilotCatalog<T extends { id: string }>(
   }
   const unique = [...new Map(models.map((model) => [model.id, model])).values()];
   db.transaction(() => {
+    const existing = readFirstSeenMap(db);
+    if (existing !== null) {
+      const next: Record<string, number> = { ...existing };
+      for (const model of unique) {
+        if (!Object.hasOwn(next, model.id)) next[model.id] = now;
+      }
+      setSetting(db, FIRST_SEEN_KEY, JSON.stringify(next));
+    } else {
+      const prevModels = getCopilotCatalog(db).models;
+      if (prevModels.length > 0) {
+        const next: Record<string, number> = {};
+        for (const model of prevModels) next[model.id] = 0;
+        for (const model of unique) {
+          if (!Object.hasOwn(next, model.id)) next[model.id] = now;
+        }
+        setSetting(db, FIRST_SEEN_KEY, JSON.stringify(next));
+      } else if (unique.length > 0) {
+        const next: Record<string, number> = {};
+        for (const model of unique) next[model.id] = 0;
+        setSetting(db, FIRST_SEEN_KEY, JSON.stringify(next));
+      }
+    }
     setSetting(db, CATALOG_KEY, JSON.stringify(unique));
     setSetting(db, REFRESHED_AT_KEY, String(now));
     deleteSetting(db, ERROR_KEY);

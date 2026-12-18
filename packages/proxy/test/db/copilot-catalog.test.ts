@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  enrichCopilotModelsWithFirstSeen,
   getCopilotCatalog,
+  getCopilotModelFirstSeen,
   projectCopilotModels,
   recordCopilotCatalogError,
   replaceCopilotCatalog,
@@ -125,5 +127,66 @@ describe("durable Copilot model catalog", () => {
       models: [],
       last_refreshed_at: null,
     });
+  });
+
+  test("tracks first-seen timestamps across refreshes with baseline suppression and upgrade recovery", () => {
+    // Empty initial snapshot does not lock baseline prematurely
+    replaceCopilotCatalog(db, [], NOW);
+    expect(getCopilotModelFirstSeen(db)).toEqual({});
+
+    // First non-empty snapshot seeds baseline models with 0 (not new)
+    replaceCopilotCatalog(db, [{ id: "base-a" }, { id: "base-b" }], NOW + 100);
+    expect(getCopilotModelFirstSeen(db)).toEqual({ "base-a": 0, "base-b": 0 });
+    expect(
+      enrichCopilotModelsWithFirstSeen(db, [
+        { id: "base-a", first_seen_at: 999999 },
+        { id: "base-b" },
+      ]),
+    ).toEqual([{ id: "base-a" }, { id: "base-b" }]);
+
+    // Subsequent refresh records discovery time only for brand new models
+    const tNew = NOW + 5000;
+    replaceCopilotCatalog(db, [{ id: "base-a" }, { id: "new-m1" }], tNew);
+    expect(getCopilotModelFirstSeen(db)).toEqual({
+      "base-a": 0,
+      "base-b": 0,
+      "new-m1": tNew,
+    });
+    expect(enrichCopilotModelsWithFirstSeen(db, getCopilotCatalog(db).models)).toEqual([
+      { id: "base-a" },
+      { id: "new-m1", first_seen_at: tNew },
+    ]);
+
+    // Existing timestamp is never overwritten; vanished baseline model reappearing stays baseline
+    replaceCopilotCatalog(db, [{ id: "base-a" }, { id: "base-b" }, { id: "new-m1" }], NOW + 9000);
+    expect(getCopilotModelFirstSeen(db)).toEqual({
+      "base-a": 0,
+      "base-b": 0,
+      "new-m1": tNew,
+    });
+    // Client-facing projectCopilotModels stays clean without first_seen_at
+    expect(projectCopilotModels(db).every((m) => !("first_seen_at" in m))).toBe(true);
+
+    // Upgrade recovery: missing or malformed first_seen map treats prior catalog as baseline
+    setSetting(db, "copilot_catalog_first_seen", "{corrupt");
+    replaceCopilotCatalog(
+      db,
+      [{ id: "base-a" }, { id: "base-b" }, { id: "upgraded-new" }],
+      NOW + 20_000,
+    );
+    expect(getCopilotModelFirstSeen(db)).toEqual({
+      "base-a": 0,
+      "base-b": 0,
+      "new-m1": 0,
+      "upgraded-new": NOW + 20_000,
+    });
+
+    // Reopen persistence check
+    db = fixture.reopen();
+    expect(getCopilotModelFirstSeen(db)["upgraded-new"]).toBe(NOW + 20_000);
+
+    // Non-object first_seen map is ignored cleanly
+    setSetting(db, "copilot_catalog_first_seen", '["invalid"]');
+    expect(getCopilotModelFirstSeen(db)).toEqual({});
   });
 });

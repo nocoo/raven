@@ -142,6 +142,29 @@ describe("management routes: live, connection-info, copilot, sentinel, ip-lookup
       data: [{ id: "refreshed-model" }],
     });
 
+    // Second refresh adding a new model attaches first_seen_at to newly discovered model only
+    fetchSpy.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "refreshed-model" }, { id: "brand-new-model" }] }),
+    );
+    const secondRefresh = await app.request("/copilot/models/refresh", { method: "POST" });
+    expect(secondRefresh.status).toBe(200);
+    const secondBody = (await secondRefresh.json()) as {
+      data: Array<{ id: string; first_seen_at?: number }>;
+    };
+    expect(secondBody.data.find((m) => m.id === "refreshed-model")?.first_seen_at).toBeUndefined();
+    expect(typeof secondBody.data.find((m) => m.id === "brand-new-model")?.first_seen_at).toBe(
+      "number",
+    );
+    const fetchedModels = (await (await app.request("/copilot/models")).json()) as {
+      data: Array<{ id: string; first_seen_at?: number }>;
+    };
+    expect(
+      fetchedModels.data.find((m) => m.id === "refreshed-model")?.first_seen_at,
+    ).toBeUndefined();
+    expect(typeof fetchedModels.data.find((m) => m.id === "brand-new-model")?.first_seen_at).toBe(
+      "number",
+    );
+
     fetchSpy.mockRejectedValueOnce(new Error("copilot unreachable"));
     const refreshErr = await app.request("/copilot/models/refresh", { method: "POST" });
     expect(refreshErr.status).toBe(503);

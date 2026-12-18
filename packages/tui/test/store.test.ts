@@ -5,7 +5,9 @@ import {
   filterCopilotModels,
   filterRequests,
   groupLogEvents,
+  isNewModel,
   isPrivateOrLoopbackIP,
+  NEW_MODEL_WINDOW_MS,
   parseNonEmptyLines,
   reduceState,
   shouldAcceptTuiLogEvent,
@@ -209,6 +211,26 @@ describe("store reducer and pure helpers", () => {
     expect(filterCopilotModels(models, "Anthropic", "nomatch")).toHaveLength(0);
     expect(filterCopilotModels([{ id: "bare" }], "Unknown", "bare")).toHaveLength(1);
     expect(filterCopilotModels(models, "all", "")).toHaveLength(2);
+
+    const now = 1_800_000_000_000;
+    expect(isNewModel(now - 1000, now)).toBe(true);
+    expect(isNewModel(now - NEW_MODEL_WINDOW_MS + 1, now)).toBe(true);
+    expect(isNewModel(now - NEW_MODEL_WINDOW_MS, now)).toBe(false);
+    expect(isNewModel(now - NEW_MODEL_WINDOW_MS - 1, now)).toBe(false);
+    expect(isNewModel(0, now)).toBe(false);
+    expect(isNewModel(undefined, now)).toBe(false);
+    expect(isNewModel(Number.NaN, now)).toBe(false);
+    const ranked = filterCopilotModels(
+      [
+        { id: "old-a", vendor: "OpenAI", first_seen_at: now - NEW_MODEL_WINDOW_MS - 1 },
+        { id: "baseline-b", vendor: "Anthropic" },
+        { id: "new-c", vendor: "Anthropic", first_seen_at: now - 3600_000 },
+      ],
+      "all",
+      "",
+      now,
+    );
+    expect(ranked.map((m) => m.id)).toEqual(["new-c", "old-a", "baseline-b"]);
     expect(isPrivateOrLoopbackIP(null)).toBe(true);
     expect(isPrivateOrLoopbackIP("192.168.1.1")).toBe(true);
     expect(isPrivateOrLoopbackIP("10.0.0.1")).toBe(true);

@@ -832,5 +832,74 @@ describe("OpenTUI App smoke render", () => {
     const wideCatHdr = wideCopilotFrame.split("\n").find((l) => l.includes("MODEL ID"));
     expect(wideCatHdr).toContain("PICK");
     expect(wideCatHdr!.trimEnd().length).toBeGreaterThanOrEqual(155);
+
+    const fixedNow = 1_800_000_000_000;
+    const newModelsState = {
+      ...state,
+      copilotModels: [
+        {
+          id: "baseline-model",
+          name: "Baseline Model",
+          vendor: "OpenAI",
+          capabilities: { type: "chat", limits: { max_context_window_tokens: 128000 } },
+        },
+        {
+          id: "expired-model",
+          name: "Expired Model",
+          vendor: "OpenAI",
+          first_seen_at: fixedNow - 8 * 24 * 60 * 60 * 1000,
+          capabilities: { type: "chat", limits: { max_context_window_tokens: 128000 } },
+        },
+        {
+          id: "brand-new-model",
+          name: "Brand New Model",
+          vendor: "Anthropic",
+          first_seen_at: fixedNow - 24 * 60 * 60 * 1000,
+          capabilities: { type: "chat", limits: { max_context_window_tokens: 200000 } },
+        },
+      ],
+    };
+    const wideNewCopilotFrame = await renderBox(
+      <CopilotView
+        state={newModelsState}
+        width={170}
+        now={fixedNow}
+        onRefreshAccount={() => {}}
+        onRefreshCatalog={() => {}}
+        onSelectVendor={() => {}}
+        onSelectModel={() => {}}
+        onCopyModel={() => {}}
+      />,
+      166,
+      26,
+    );
+    expect(wideNewCopilotFrame).toContain("3 (+1 NEW)");
+    const wideLines = wideNewCopilotFrame.split("\n");
+    const newRow = wideLines.find((l) => l.includes("brand-new-model"));
+    const baselineRow = wideLines.find((l) => l.includes("baseline-model"));
+    const expiredRow = wideLines.find((l) => l.includes("expired-model"));
+    expect(newRow).toContain(" NEW ");
+    expect(baselineRow).not.toContain("NEW");
+    expect(expiredRow).not.toContain("NEW");
+    expect(wideLines.indexOf(newRow!)).toBeLessThan(wideLines.indexOf(baselineRow!));
+
+    const narrowNewCopilotFrame = await renderBox(
+      <CopilotView
+        state={newModelsState}
+        width={88}
+        now={fixedNow}
+        onRefreshAccount={() => {}}
+        onRefreshCatalog={() => {}}
+        onSelectVendor={() => {}}
+        onSelectModel={() => {}}
+        onCopyModel={() => {}}
+      />,
+      84,
+      24,
+    );
+    expect(narrowNewCopilotFrame).toContain("3 (+1 NEW)");
+    expect(narrowNewCopilotFrame.split("\n").find((l) => l.includes("brand-new-model"))).toContain(
+      " NEW ",
+    );
   });
 });
