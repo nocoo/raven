@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.0.4
+
+### Changed
+- Simplify login badge card
+
 ## v4.0.3
 
 ### Changed
