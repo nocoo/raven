@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.4-slim AS bun
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS bun
 FROM node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS build
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
