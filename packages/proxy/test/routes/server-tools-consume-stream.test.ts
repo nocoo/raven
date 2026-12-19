@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { consumeStreamToResponse } from "../../src/protocols/translate/consume-stream";
 import type { ServerSentEvent } from "../../src/util/sse";
 

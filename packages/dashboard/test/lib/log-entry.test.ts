@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "bun:test";
 import { logEntry, filterLogGroups } from "@/lib/log-entry";
 import type { LogEvent } from "@/hooks/use-log-stream";
 const events: LogEvent[] = [

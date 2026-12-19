@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 const { proxyUrl } = vi.hoisted(() => ({ proxyUrl: vi.fn() }));
 vi.mock("../../src/lib/socks5-bridge", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/lib/socks5-bridge")>()),

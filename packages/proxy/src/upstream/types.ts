@@ -89,11 +89,7 @@ export interface ChatCompletionsPayload {
   seed?: number | null;
   tools?: Array<Tool> | null;
   tool_choice?:
-    | "none"
-    | "auto"
-    | "required"
-    | { type: "function"; function: { name: string } }
-    | null;
+    "none" | "auto" | "required" | { type: "function"; function: { name: string } } | null;
   user?: string | null;
   reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 }

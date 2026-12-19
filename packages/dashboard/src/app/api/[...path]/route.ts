@@ -15,7 +15,7 @@ const ALLOWED_PREFIXES = new Set([
   "stats",
 ]);
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in path segments
+// eslint-disable-next-line no-control-regex -- reject ASCII control characters in path segments
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 function isPostOnlySubpath(segments: string[]): boolean {

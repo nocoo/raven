@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { checkRateLimit } from "../../src/lib/rate-limit";
 import type { State } from "../../src/lib/state";
 

@@ -1,7 +1,6 @@
-// @vitest-environment jsdom
 import { ThemeProvider, TooltipProvider } from "@nocoo/basalt";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import LoginPage from "@/app/login/page";
 
 const replaceMock = vi.fn();

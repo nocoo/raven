@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { redactUpstreamText } from "../../src/lib/redact";
 
 describe("redactUpstreamText", () => {

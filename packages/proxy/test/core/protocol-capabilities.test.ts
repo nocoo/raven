@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import type { CatalogModel } from "../../src/core/api-types";
 import {
   nativeCapabilities,

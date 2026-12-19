@@ -112,11 +112,13 @@ export interface LiveTelemetry {
 
 export function readLiveTelemetry(db: Database, clientName: string): LiveTelemetry | null {
   const rows = db
-    .query<LiveRequest, [string]>(`SELECT
+    .query<LiveRequest, [string]>(
+      `SELECT
     id, path, model, resolved_model, api_key_id, client_format, upstream, upstream_format,
     strategy, stream, status, status_code, upstream_status, error_message,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-    FROM requests WHERE client_name = ?`)
+    FROM requests WHERE client_name = ?`,
+    )
     .all(clientName);
   assert.ok(rows.length <= 1, "Multiple requests matched one live case correlation ID");
   if (!rows[0]) return null;

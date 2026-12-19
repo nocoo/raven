@@ -23,10 +23,7 @@ module.exports = {
       severity: "error",
       from: { path: "^packages/proxy/src/core/" },
       to: {
-        path: [
-          "^packages/proxy/src/strategies/",
-          "^packages/proxy/src/upstream/",
-        ],
+        path: ["^packages/proxy/src/strategies/", "^packages/proxy/src/upstream/"],
       },
     },
     {
@@ -38,10 +35,7 @@ module.exports = {
         path: "^packages/proxy/src/strategies/[^/]+\\.ts$",
       },
       to: {
-        path: [
-          "^packages/proxy/src/infra/state",
-          "^packages/proxy/src/lib/state",
-        ],
+        path: ["^packages/proxy/src/infra/state", "^packages/proxy/src/lib/state"],
       },
     },
     {
@@ -97,4 +91,4 @@ module.exports = {
       text: { highlightFocused: true },
     },
   },
-}
+};

@@ -118,13 +118,7 @@ export interface AnthropicResponse {
   content: Array<AnthropicAssistantContentBlock>;
   model: string;
   stop_reason:
-    | "end_turn"
-    | "max_tokens"
-    | "stop_sequence"
-    | "tool_use"
-    | "pause_turn"
-    | "refusal"
-    | null;
+    "end_turn" | "max_tokens" | "stop_sequence" | "tool_use" | "pause_turn" | "refusal" | null;
   stop_sequence: string | null;
   usage: {
     input_tokens: number;

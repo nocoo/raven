@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { monitorData, summary } from "../helpers/monitor-fixtures";
 
 const fetchResult = vi.hoisted(() => vi.fn());

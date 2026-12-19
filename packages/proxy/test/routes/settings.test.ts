@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 
 vi.mock("../../src/services/versions", () => ({
   getVSCodeVersion: () => Promise.resolve(undefined),

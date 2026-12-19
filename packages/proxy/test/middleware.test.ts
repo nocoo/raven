@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { getCopilotCatalog, replaceCopilotCatalog } from "../src/db/copilot-catalog.ts";
 import { createApiKey, revokeApiKey } from "../src/db/keys.ts";
 import { apiKeyAuth } from "../src/middleware.ts";

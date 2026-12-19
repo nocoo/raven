@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+command -v bun >/dev/null 2>&1 || {
+  echo "pre-push: bun is required" >&2
+  exit 1
+}
+
+repo=$(git rev-parse --show-toplevel)
+cd "$repo" || exit 1
+
+bun run gate:security
+bun run gate:arch
+bun run format
+bun run lint
+bun run gate:coverage

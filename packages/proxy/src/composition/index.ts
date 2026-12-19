@@ -354,8 +354,7 @@ export async function dispatch(
       const chat = resolvedPayload as ChatCompletionsPayload;
       const { max_tokens, ...rest } = chat;
       const caps = models.find((m) => m.id === decision.model)?.capabilities as
-        | { limits?: { max_output_tokens?: number } }
-        | undefined;
+        { limits?: { max_output_tokens?: number } } | undefined;
       const limit = chat.max_completion_tokens ?? max_tokens ?? caps?.limits?.max_output_tokens;
       prepared = { ...rest, ...(limit === undefined ? {} : { max_completion_tokens: limit }) };
     }

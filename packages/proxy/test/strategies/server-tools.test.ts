@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 
 const { search } = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock("../../src/lib/server-tools/tavily", async (importOriginal) => ({
@@ -312,7 +312,7 @@ describe("withServerToolInterception boundaries", () => {
   ])("skips search when no usable user query: %j", async ({ messages }) => {
     const ans = makeResp();
     const send = vi.fn().mockResolvedValue(ans);
-    expect(await withServerToolInterception(mk(messages), pureCtx, send, "f")).toBe(ans);
+    expect(await withServerToolInterception(mk([...messages]), pureCtx, send, "f")).toBe(ans);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ tools: null, tool_choice: null });
     expect(search).not.toHaveBeenCalled();
   });
@@ -365,7 +365,7 @@ describe("withServerToolInterception boundaries", () => {
 
     // Sparse mixed response skips tool loop
     const sparse = { id: "f", model: "m" };
-    expect(
+    expect<unknown>(
       await withServerToolInterception(
         mk([]),
         { ...pureCtx, allServerSide: false },

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { isNewModel, NEW_MODEL_WINDOW_MS } from "@/lib/model-new";
 
 describe("isNewModel", () => {

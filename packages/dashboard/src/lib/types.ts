@@ -1,3 +1,4 @@
+import type { RequestRecord } from "../../../proxy/src/core/api-types";
 import type { RetentionDays } from "../../../proxy/src/core/history-retention";
 
 export type {
@@ -20,7 +21,7 @@ export interface ProtocolCounts {
 }
 
 export interface PaginatedRequests {
-  data: import("../../../proxy/src/core/api-types").RequestRecord[];
+  data: RequestRecord[];
   next_cursor?: string;
   has_more: boolean;
   total?: number;

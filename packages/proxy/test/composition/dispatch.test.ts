@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { state } from "../../src/lib/state";
 import { type LogEvent, logEmitter } from "../../src/util/logger";
 import {
@@ -108,13 +108,13 @@ describe("generation composition", () => {
         stream,
         stream_options: { include_usage: includeUsage, extra: "preserved" },
       };
-      fetcher.mockImplementationOnce(async (_i, init) => {
+      fetcher.mockImplementationOnce((async (_i: URL | RequestInfo, init?: RequestInit) => {
         expect(JSON.parse(String(init?.body)).stream_options).toEqual({
           extra: "preserved",
           ...(includeUsage === undefined ? {} : { include_usage: includeUsage }),
         });
         return stream ? sseResponse(generationEvents("openai")) : jsonResponse(chatResponse());
-      });
+      }) as typeof fetch);
       const res = await h.request("/v1/chat/completions", payload);
       expect(res.status).toBe(200);
       expect(await res.text()).toContain("pong");
@@ -125,10 +125,10 @@ describe("generation composition", () => {
   test("translated Chat and converted Chat -> Responses / Messages handle stream usage", async () => {
     h.copilot([{ id: "chosen-model", supported_endpoints: ["/chat/completions"] }]);
     for (const proto of ["messages", "responses"] as const) {
-      fetcher.mockImplementationOnce(async (_i, init) => {
+      fetcher.mockImplementationOnce((async (_i: URL | RequestInfo, init?: RequestInit) => {
         expect(JSON.parse(String(init?.body)).stream_options).toBeUndefined();
         return sseResponse(generationEvents("openai"));
-      });
+      }) as typeof fetch);
       const res = await h.request(
         `/v1/${proto}`,
         proto === "messages"

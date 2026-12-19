@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { initDatabase } from "../../src/db/requests";
 import { initSettings, setSetting } from "../../src/db/settings";
 import { RETENTION_SETTING } from "../../src/core/history-retention";

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { deriveClientIdentity, parseUserAgent } from "../../src/util/client-identity";
 import { generateRequestId } from "../../src/util/id";
 

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as tavilyModule from "../../src/lib/server-tools/tavily";
 import { state } from "../../src/lib/state";
 import type { AnthropicResponse } from "../../src/protocols/anthropic/types";

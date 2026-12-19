@@ -1,6 +1,5 @@
-// @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { useAutoRefresh } from "@/hooks/use-auto-refresh";
 
 describe("useAutoRefresh", () => {

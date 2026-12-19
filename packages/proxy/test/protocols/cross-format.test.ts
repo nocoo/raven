@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import type { AnyStrategy } from "../../src/composition";
 import type { RequestContext } from "../../src/core/context";
 import { ClientInputError } from "../../src/lib/error";

@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "bun:test";
 import type { RequestContext } from "../../src/core/context";
 import { HTTPError } from "../../src/lib/error";
 import { makeNativeJsonStrategy } from "../../src/strategies/native-json";

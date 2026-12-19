@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { type ClientProtocol, declaredProtocols, pickStrategy } from "../../src/core/router";
 
 const protocols: ClientProtocol[] = ["anthropic", "openai", "responses"];

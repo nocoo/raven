@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import type { LogEvent } from "../../src/util/logger";
 import {
   formatDuration,

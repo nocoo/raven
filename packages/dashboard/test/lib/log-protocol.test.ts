@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { logProtocol } from "@/lib/log-protocol";
 
 describe("live log protocol classification", () => {

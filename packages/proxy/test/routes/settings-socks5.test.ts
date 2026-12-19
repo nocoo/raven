@@ -3,7 +3,7 @@ import { once } from "node:events";
 import net from "node:net";
 import { Hono } from "hono";
 import { SocksClient } from "socks";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { initSchema } from "../../src/db/schema";
 import { getSetting, initSettings, setSetting } from "../../src/db/settings";
 import * as socks5Bridge from "../../src/lib/socks5-bridge";

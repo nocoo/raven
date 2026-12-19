@@ -1,3 +1,0 @@
-#!/bin/sh
-# Pre-push gates — parallel via scripts/run-hooks.ts
-bun run scripts/run-hooks.ts pre-push

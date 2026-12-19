@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { SystemMonitor, type CpuSample, type OsProvider } from "../src/model/system-monitor.ts";
 
 function makeCpus(busy: number, idle: number, model = "Apple M4"): CpuSample[] {

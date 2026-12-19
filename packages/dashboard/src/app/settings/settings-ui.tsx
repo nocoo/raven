@@ -13,7 +13,7 @@ export function useSettingAction() {
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(
-    async <T = unknown>(
+    async <T = unknown,>(
       request: () => Promise<Response>,
       onOk?: (data: T) => void,
     ): Promise<boolean> => {

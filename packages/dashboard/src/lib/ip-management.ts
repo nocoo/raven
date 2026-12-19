@@ -1,5 +1,6 @@
 import { fillActivity } from "./monitor";
 import { apiRequest, jsonRequest } from "./api-client";
+import type { GroupedTimeseries } from "./types";
 
 export interface IPPolicy {
   enabled: boolean;
@@ -47,7 +48,7 @@ export const locateIP = (ip: string) =>
   apiRequest<IPLocation>(`/api/ip-lookup?ip=${encodeURIComponent(ip)}`);
 
 export function ipActivitySeries(
-  data: import("./types").GroupedTimeseries,
+  data: GroupedTimeseries,
   window: { from: number; to: number },
   intervalMs: number,
 ) {

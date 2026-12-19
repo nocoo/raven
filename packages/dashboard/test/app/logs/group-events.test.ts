@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { groupEvents } from "@/app/logs/group-events";
 import type { LogEvent } from "@/hooks/use-log-stream";
 

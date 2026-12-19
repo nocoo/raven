@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { getCopilotCatalog } from "../../src/db/copilot-catalog";
 import { validateApiKey } from "../../src/db/keys";
 import { initSchema, SCHEMA_VERSION } from "../../src/db/schema";

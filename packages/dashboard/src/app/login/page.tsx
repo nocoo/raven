@@ -12,7 +12,7 @@ import { APP_VERSION } from "@/lib/version";
 
 function LoginMark({ className = "h-10 w-10 object-contain" }: { className?: string }) {
   return (
-    // biome-ignore lint/performance/noImgElement: static local logo
+    // eslint-disable-next-line @next/next/no-img-element -- static local logo
     <img src="/logo-80.png" alt="Raven" width={80} height={80} className={className} />
   );
 }

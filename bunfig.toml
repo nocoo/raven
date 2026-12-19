@@ -1,0 +1,69 @@
+[fmt]
+useTabs = false
+tabWidth = 2
+printWidth = 100
+singleQuote = false
+semi = true
+sortImports = false
+ignorePatterns = [
+  "**/*.md",
+  "**/*.toml",
+  "**/*.yml",
+  "**/*.yaml",
+  "**/*.html",
+  "bun.lock",
+  ".github/workflows/**",
+  ".superset/**",
+  "assets/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/.next/**",
+  "**/coverage/**",
+  "**/data/**",
+  "**/*.min.js",
+]
+
+[lint]
+maxWarnings = 0
+
+[lint.rules]
+"bun:test/no-focused-tests" = "error"
+"bun:test/no-disabled-tests" = "error"
+"typescript/no-explicit-any" = "error"
+"typescript/consistent-type-imports" = "error"
+"typescript/no-non-null-assertion" = "error"
+"typescript/ban-ts-comment" = "error"
+"unicorn/prefer-node-protocol" = "error"
+"eslint/no-control-regex" = "error"
+"eslint/no-empty" = "error"
+"react/no-danger" = "error"
+"react/rules-of-hooks" = "error"
+"react/exhaustive-deps" = "error"
+"nextjs/no-img-element" = "error"
+
+[[lint.overrides]]
+files = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/test/**",
+  "**/__tests__/**",
+  "**/e2e/**",
+  "**/*.spec.ts",
+  "**/*.spec.tsx",
+]
+rules = { "typescript/no-explicit-any" = "off", "typescript/consistent-type-imports" = "off", "typescript/no-non-null-assertion" = "off", "eslint/no-empty" = "off" }
+
+[[lint.overrides]]
+files = ["packages/tui/src/view/**"]
+rules = { "jsx_a11y/no-static-element-interactions" = "off", "react/no-array-index-key" = "off" }
+
+[test]
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]
+coverageDir = "./coverage"
+coveragePathIgnorePatterns = [
+  "**/node_modules/**",
+  "**/*.d.ts",
+  "**/*.test.ts",
+  "**/*.test.tsx",
+]

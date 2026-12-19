@@ -78,7 +78,6 @@ export function LogsContent({
     ...(requestIdFilter ? { requestId: requestIdFilter } : {}),
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: eventSeq triggers scroll anchoring using refs/DOM
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;

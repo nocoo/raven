@@ -1,5 +1,5 @@
 // Unit tests for lib/chart-config.ts formatting + derived metrics.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
 import { cacheHitRate, formatPercent, formatCompact, formatLatency } from "@/lib/chart-config";
 

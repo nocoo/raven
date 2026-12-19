@@ -227,8 +227,7 @@ export function createHttpTuiSource(opts: HttpSourceOptions): TuiDataSource {
         ws.addEventListener("message", (msg) => {
           try {
             const parsed = JSON.parse(String(msg.data)) as
-              | LogEvent
-              | { type?: string; events?: LogEvent[] };
+              LogEvent | { type?: string; events?: LogEvent[] };
             if (
               parsed &&
               typeof parsed === "object" &&

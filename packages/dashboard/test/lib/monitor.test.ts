@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { cacheHitRate } from "@/lib/chart-config";
 import {
   bucketHref,
@@ -93,7 +93,7 @@ describe("monitor drilldown contract", () => {
     expect(api.get("protocol_mode")).toBe("translated");
     expect(filterLabel("key_id")).toBe("Key");
     expect(filterLabel("protocol_mode")).toBe("Protocol");
-    for (const mode of ["native", "unknown"])
+    for (const mode of ["native", "unknown"] as const)
       expect(
         searchParamsToFilters(new URLSearchParams({ protocol_mode: mode })).protocol_mode,
       ).toBe(mode);

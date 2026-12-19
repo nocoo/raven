@@ -46,12 +46,10 @@ export function readIPPolicy(db: Database, keyId: string): IPPolicy {
 export function writeIPPolicy(db: Database, keyId: string, value: unknown): IPPolicy {
   const policy = validateIPPolicy(value);
   readIPPolicy(db, keyId);
-  db.query(`INSERT INTO key_ip_policies (key_id, enabled, ranges) VALUES (?, ?, ?)
-    ON CONFLICT(key_id) DO UPDATE SET enabled = excluded.enabled, ranges = excluded.ranges`).run(
-    keyId,
-    Number(policy.enabled),
-    JSON.stringify(policy.ranges),
-  );
+  db.query(
+    `INSERT INTO key_ip_policies (key_id, enabled, ranges) VALUES (?, ?, ?)
+    ON CONFLICT(key_id) DO UPDATE SET enabled = excluded.enabled, ranges = excluded.ranges`,
+  ).run(keyId, Number(policy.enabled), JSON.stringify(policy.ranges));
   return policy;
 }
 

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { state } from "../../src/lib/state";
 import { handleCountTokens } from "../../src/routes/messages/count-tokens-handler";
 import type { Model, ModelsResponse } from "../../src/services/github";

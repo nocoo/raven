@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 import {
   adjustEffortInPayload,
@@ -69,7 +69,7 @@ describe("effort-fallback", () => {
       output_config: { effort: "max", other: "value" },
     } as unknown as AnthropicMessagesPayload;
     const adjusted = adjustEffortInPayload(base, "medium");
-    expect(adjusted.output_config).toEqual({ effort: "medium", other: "value" });
+    expect<unknown>(adjusted.output_config).toEqual({ effort: "medium", other: "value" });
     expect(base.output_config?.effort).toBe("max");
     expect(adjustEffortInPayload(base, null).output_config).toBeUndefined();
 

@@ -192,7 +192,7 @@ function useMinuteTick(): number {
 
 export function useConcurrencyTimeline(events: LogEvent[]): ConcurrencyBucket[] {
   const minuteTick = useMinuteTick();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: minuteTick forces periodic recomputation for in-progress timelines
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- minuteTick forces periodic recomputation for in-progress timelines
   return useMemo(() => computeConcurrencyTimeline(events), [events, minuteTick]);
 }
 

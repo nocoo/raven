@@ -10,7 +10,7 @@
  * to assert the normalization landed.
  */
 
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { state } from "../../src/lib/state";
 import { sendCopilotNative } from "../../src/upstream/transport";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
@@ -186,7 +186,7 @@ describe("copilot-native normalizeNativeThinkingPayload", () => {
         thinking: { type: "enabled", budget_tokens: 1024 },
       } as Partial<AnthropicMessagesPayload>),
     );
-    expect(captured[0]!.body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 });
+    expect<unknown>(captured[0]!.body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 });
   });
 
   test("thinking + adaptive + no model capabilities found: passes through", async () => {
@@ -196,7 +196,7 @@ describe("copilot-native normalizeNativeThinkingPayload", () => {
         thinking: { type: "enabled", budget_tokens: 1024 },
       } as Partial<AnthropicMessagesPayload>),
     );
-    expect(captured[0]!.body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 });
+    expect<unknown>(captured[0]!.body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 });
   });
 
   test("budget 0/null → effort 'high'; rewrites to adaptive", async () => {

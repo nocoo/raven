@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { copyToClipboard } from "../src/model/clipboard.ts";
 
 describe("copyToClipboard", () => {

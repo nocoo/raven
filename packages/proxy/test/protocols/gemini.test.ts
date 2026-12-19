@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { ClientInputError } from "../../src/lib/error";
 import { geminiSchema, geminiToChat, parseGeminiRequest } from "../../src/protocols/gemini/request";
 import {
@@ -335,7 +335,7 @@ test("Google schemas normalize recursively; JSON Schema passes through", () => {
   ).toEqual({ type: "json_object" });
 });
 
-test.each([
+for (const [index, schema] of [
   null,
   [],
   false,
@@ -345,9 +345,11 @@ test.each([
   { items: [] },
   { anyOf: "bad" },
   { oneOf: [null] },
-])("malformed schema %# is a client error", (schema) => {
-  expect(() => geminiSchema(schema)).toThrow(ClientInputError);
-});
+].entries()) {
+  test(`malformed schema ${index} is a client error`, () => {
+    expect(() => geminiSchema(schema)).toThrow(ClientInputError);
+  });
+}
 
 test.each([
   { generationConfig: { responseSchema: {}, responseJsonSchema: {} } },
@@ -387,7 +389,7 @@ test.each([
     tools: functions,
     toolConfig: { functionCallingConfig: choice },
   });
-  expect(payload.tool_choice).toEqual(expected);
+  expect<unknown>(payload.tool_choice).toEqual(expected);
   expect(payload.tools).toHaveLength(count as number);
   expect(payload.tools?.[0]?.function.parameters).toEqual({ type: "object", properties: {} });
 });
@@ -463,7 +465,7 @@ test("JSON generation preserves text, requested thoughts, function IDs and usage
   expect(geminiError(418, "message").error.status).toBe("UNKNOWN");
 });
 
-test.each([
+for (const [index, body] of [
   null,
   [],
   { error: {} },
@@ -480,9 +482,11 @@ test.each([
     ],
   },
   { choices: [{ index: 0, message: {}, finish_reason: "unknown" }] },
-])("malformed or failed upstream JSON %# never becomes a successful candidate", (body) => {
-  expect(() => chatToGemini(body, false)).toThrow(GeminiUpstreamError);
-});
+].entries()) {
+  test(`malformed or failed upstream JSON ${index} never becomes a successful candidate`, () => {
+    expect(() => chatToGemini(body, false)).toThrow(GeminiUpstreamError);
+  });
+}
 
 test.each([
   [null, "read", "{}"],

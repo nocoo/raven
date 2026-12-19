@@ -4,9 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const __dir =
-  typeof __dirname !== "undefined"
-    ? __dirname
-    : dirname(fileURLToPath(import.meta.url));
+  typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
 
 const require = createRequire(import.meta.url);
 const rootPkg = require("../../package.json") as { version: string };
@@ -23,10 +21,7 @@ const nextConfig: NextConfig = {
     // when building without env vars then running with them (VPS deployment).
     // See: docs/14-vps-deployment.md
   },
-  allowedDevOrigins: [
-    "localhost",
-    "raven.dev.hexly.ai",
-  ],
+  allowedDevOrigins: ["localhost", "raven.dev.hexly.ai"],
   images: {
     remotePatterns: [
       {

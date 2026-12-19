@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "bun:test";
 import type { RequestContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";
 import { makePassthroughStrategy } from "../../src/strategies/passthrough";

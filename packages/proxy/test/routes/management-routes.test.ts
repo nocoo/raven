@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { createApiKey, listApiKeys, revokeApiKey, validateApiKey } from "../../src/db/keys";
 import { state } from "../../src/lib/state";
 import { getSentinelStatus } from "../../src/lib/token-sentinel";

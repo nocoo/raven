@@ -2,7 +2,7 @@
 import os from "node:os";
 import { testRender } from "@opentui/react/test-utils";
 import { act, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import type { BreakdownEntry, TuiDataSource } from "../src/model/types.ts";
 import { App } from "../src/view/App.tsx";
 import { AnalyticsView } from "../src/view/views/AnalyticsView.tsx";

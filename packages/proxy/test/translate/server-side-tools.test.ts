@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { isServerSideTool, type AnthropicTool } from "../../src/protocols/anthropic/types";
 
 describe("isServerSideTool", () => {

@@ -27,7 +27,7 @@ for (const depStore of depStores) {
 
 const proc = spawnSync(
   "bunx",
-  ["depcruise", "--config", "dependency-cruiser.config.cjs", "packages/proxy/src"],
+  ["--bun", "depcruise", "--config", "dependency-cruiser.config.cjs", "packages/proxy/src"],
   { cwd: REPO_ROOT, stdio: ["inherit", "pipe", "inherit"] },
 );
 const output = proc.stdout?.toString() ?? "";

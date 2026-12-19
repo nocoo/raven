@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { initDatabase, insertRequest, type RequestRecord } from "../../src/db/requests.ts";
 import { createAnalyticsRoute } from "../../src/routes/analytics";
 

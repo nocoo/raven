@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { HTTPError } from "../../src/lib/error";
 import { state } from "../../src/lib/state";
 import type { TimerFactory } from "../../src/lib/token";
@@ -20,9 +20,8 @@ vi.mock("../../src/lib/paths", () => ({
   },
 }));
 
-const { setupGitHubToken, setupCopilotToken, stopCopilotTokenSentinel } = await import(
-  "../../src/lib/token"
-);
+const { setupGitHubToken, setupCopilotToken, stopCopilotTokenSentinel } =
+  await import("../../src/lib/token");
 
 let saved: typeof state;
 let fetchSpy: ReturnType<typeof vi.spyOn>;

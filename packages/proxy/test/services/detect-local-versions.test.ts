@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 
 const mocks = vi.hoisted(() => ({
   mockPlatform: "darwin",
@@ -22,9 +22,8 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   readFile: (path: string, enc: string) => mocks.readFileImpl(path, enc),
 }));
 
-const { detectLocalVSCodeVersion, detectLocalCopilotVersion } = await import(
-  "../../src/services/versions.ts"
-);
+const { detectLocalVSCodeVersion, detectLocalCopilotVersion } =
+  await import("../../src/services/versions.ts");
 
 beforeEach(() => {
   mocks.mockPlatform = "darwin";

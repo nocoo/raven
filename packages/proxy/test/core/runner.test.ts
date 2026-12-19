@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import type { SSEMessage } from "hono/streaming";
 import { buildContext, type RequestContext } from "../../src/core/context";
 import { execute } from "../../src/core/runner";

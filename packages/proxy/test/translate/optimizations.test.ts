@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import type { AnthropicMessagesPayload } from "../../src/protocols/anthropic/types";
 import { translateToOpenAI } from "../../src/protocols/translate/non-stream-translation";
 import {

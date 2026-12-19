@@ -5,11 +5,11 @@
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "NODE_ENV=production BUN_JSC_useDFGJIT=0 bun --smol run src/index.ts",
-    "test": "bunx --bun vitest run --coverage",
-    "test:l2": "bunx --bun vitest run test/routes/",
-    "test:watch": "bunx --bun vitest",
-    "lint": "biome check --no-errors-on-unmatched --error-on-warnings --max-diagnostics=500 src test",
-    "typecheck": "bunx tsc --noEmit"
+    "test": "bun test --parallel --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage",
+    "test:l2": "bun test --isolate test/routes/",
+    "test:watch": "bun test --watch",
+    "lint": "bun lint --no-script --max-warnings=0 src test",
+    "typecheck": "bun check --no-script"
   },
   "dependencies": {
     "@raven/tui": "workspace:*",
@@ -19,8 +19,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "1.4.5",
-    "@vitest/coverage-v8": "5.1.2",
-    "vitest": "5.1.2"
+    "@types/bun": "1.5.0"
   }
 }

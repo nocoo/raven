@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "bun:test";
 import { RequestCancelledError } from "../../src/lib/error";
 import type { AnthropicResponse } from "../../src/protocols/anthropic/types";
 import { streamAnthropicResponse } from "../../src/strategies/support/server-tools";

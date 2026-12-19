@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, vi } from "bun:test";
 import type { ServerWebSocket } from "bun";
 import type { LogEvent } from "../../src/util/logger.ts";
 import { logEmitter } from "../../src/util/logger.ts";

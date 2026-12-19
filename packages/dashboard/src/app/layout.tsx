@@ -44,7 +44,6 @@ export default function RootLayout({
         <Script
           id="theme-init"
           strategy="beforeInteractive"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: static inline theme-init script; content is a literal, no user input flows here
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var s=localStorage.getItem("theme");var d=window.matchMedia("(prefers-color-scheme:dark)").matches;var isDark=s==="dark"||(s!=="light"&&d);var root=document.documentElement;root.classList.toggle("dark",isDark);root.classList.toggle("light",!isDark);root.dataset.mode=isDark?"dark":"light"}catch(e){}})()`,
           }}

@@ -29,7 +29,7 @@ function exec(
     console.error(`❌ ${opts.die}${err ? `\n${err}` : ""}`);
     process.exit(1);
   }
-  return { code: proc.exitCode, out };
+  return { code: proc.exitCode ?? 1, out };
 }
 
 function nextVersion(current: string, arg: string): string {

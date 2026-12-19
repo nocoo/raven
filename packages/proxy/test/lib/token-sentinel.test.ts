@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { HTTPError } from "../../src/lib/error";
 import { state } from "../../src/lib/state";
 import type { TimerFactory } from "../../src/lib/token";

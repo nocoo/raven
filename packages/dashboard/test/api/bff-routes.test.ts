@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { DELETE, GET, POST, PUT } from "@/app/api/[...path]/route";
 
 const mockFetch = vi.fn();

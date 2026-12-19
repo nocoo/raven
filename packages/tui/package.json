@@ -8,9 +8,9 @@
   },
   "scripts": {
     "tui": "NODE_ENV=production BUN_JSC_useDFGJIT=0 bun --smol run src/cli.ts",
-    "test": "bunx --bun vitest run --coverage",
-    "lint": "biome check --no-errors-on-unmatched --error-on-warnings --max-diagnostics=500 src test",
-    "typecheck": "bunx tsc --noEmit"
+    "test": "bun test --parallel --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage",
+    "lint": "bun lint --no-script --max-warnings=0 src test",
+    "typecheck": "bun check --no-script"
   },
   "dependencies": {
     "@opentui/core": "0.9.18",
@@ -18,9 +18,7 @@
     "react": "19.3.1"
   },
   "devDependencies": {
-    "@types/bun": "1.4.5",
-    "@types/react": "19.3.4",
-    "@vitest/coverage-v8": "5.1.2",
-    "vitest": "5.1.2"
+    "@types/bun": "1.5.0",
+    "@types/react": "19.3.4"
   }
 }

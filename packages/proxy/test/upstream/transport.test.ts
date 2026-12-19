@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { HTTPError } from "../../src/lib/error";
 import * as socks5 from "../../src/lib/socks5-bridge";
 import { state } from "../../src/lib/state";
@@ -49,7 +49,7 @@ const jsonResp = (body: unknown, status = 200) =>
 
 describe("copilot-payloads helpers", () => {
   test("withStreamingUsage injects include_usage only when enabled and streaming", () => {
-    expect(withStreamingUsage({ stream: true }, true)).toEqual({
+    expect<unknown>(withStreamingUsage({ stream: true }, true)).toEqual({
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -132,7 +132,10 @@ describe("sendCopilot transport & 401 refresh", () => {
         }),
       );
 
-    const result = await sendCopilotEmbeddings({ model: "e", input: "hi" }, { fetch: fetcher });
+    const result = await sendCopilotEmbeddings(
+      { model: "e", input: "hi" },
+      { fetch: fetcher as unknown as typeof fetch },
+    );
     expect(result).toMatchObject({ model: "e" });
     expect(noteSpy).toHaveBeenCalledWith("token-expired");
     expect(refreshSpy).toHaveBeenCalledWith("llm-401", "tok-1");
@@ -148,7 +151,10 @@ describe("sendCopilot transport & 401 refresh", () => {
 
     const f1 = vi.fn<typeof fetch>().mockResolvedValue(new Response("bad perms", { status: 401 }));
     await expect(
-      sendCopilotOpenAI({ model: "m", messages: [{ role: "user", content: "hi" }] }, { fetch: f1 }),
+      sendCopilotOpenAI(
+        { model: "m", messages: [{ role: "user", content: "hi" }] },
+        { fetch: f1 as unknown as typeof fetch },
+      ),
     ).rejects.toBeInstanceOf(HTTPError);
     expect(noteSpy).toHaveBeenCalledWith("other-401");
     expect(refreshSpy).not.toHaveBeenCalled();
@@ -157,7 +163,7 @@ describe("sendCopilot transport & 401 refresh", () => {
       .fn<typeof fetch>()
       .mockResolvedValue(new Response("token expired", { status: 401 }));
     await expect(
-      sendCopilotResponses({ model: "m", input: "hi" }, { fetch: f2 }),
+      sendCopilotResponses({ model: "m", input: "hi" }, { fetch: f2 as unknown as typeof fetch }),
     ).rejects.toBeInstanceOf(HTTPError);
     expect(refreshSpy).toHaveBeenCalledTimes(1);
 
@@ -172,7 +178,7 @@ describe("sendCopilot transport & 401 refresh", () => {
           messages: [{ role: "user", content: "hi" }],
         } as AnthropicMessagesPayload,
         { copilotModel: "m" },
-        { fetch: f3, allowReplay: false },
+        { fetch: f3 as unknown as typeof fetch, allowReplay: false },
       ),
     ).rejects.toBeInstanceOf(HTTPError);
     expect(f3).toHaveBeenCalledTimes(1);
@@ -187,7 +193,7 @@ describe("sendCopilot transport & 401 refresh", () => {
     );
     const stream = await sendCopilotOpenAI(
       { model: "m", stream: true, messages: [{ role: "assistant", content: "hi" }] },
-      { fetch: fetcher, requestUsage: true },
+      { fetch: fetcher as unknown as typeof fetch, requestUsage: true },
     );
     const items = [];
     for await (const ev of stream as AsyncIterable<{ data: string }>) items.push(ev.data);
@@ -212,7 +218,11 @@ describe("sendCopilotNativeJson & sendCustom", () => {
 
     const fErr = vi.fn<typeof fetch>().mockRejectedValue(new Error("socket hangup"));
     await expect(
-      sendCopilotNativeJson("systemone", { model: "s" }, { config: { fetch: fErr } }),
+      sendCopilotNativeJson(
+        "systemone",
+        { model: "s" },
+        { config: { fetch: fErr as unknown as typeof fetch } },
+      ),
     ).rejects.toBeInstanceOf(SystemoneUpstreamError);
 
     const fSse = vi
@@ -221,7 +231,11 @@ describe("sendCopilotNativeJson & sendCustom", () => {
         new Response("", { status: 400, headers: { "content-type": "text/event-stream" } }),
       );
     await expect(
-      sendCopilotNativeJson("decisions", { model: "d" }, { config: { fetch: fSse } }),
+      sendCopilotNativeJson(
+        "decisions",
+        { model: "d" },
+        { config: { fetch: fSse as unknown as typeof fetch } },
+      ),
     ).rejects.toBeInstanceOf(HTTPError);
 
     const fReadFail = vi.fn<typeof fetch>().mockResolvedValue({
@@ -231,7 +245,11 @@ describe("sendCopilotNativeJson & sendCustom", () => {
       text: () => Promise.reject(new Error("read failed")),
     } as unknown as Response);
     await expect(
-      sendCopilotNativeJson("decisions", { model: "d" }, { config: { fetch: fReadFail } }),
+      sendCopilotNativeJson(
+        "decisions",
+        { model: "d" },
+        { config: { fetch: fReadFail as unknown as typeof fetch } },
+      ),
     ).rejects.toBeInstanceOf(CopilotNativeJsonUpstreamError);
 
     const fTextFail = vi.fn<typeof fetch>().mockResolvedValue(
@@ -243,7 +261,7 @@ describe("sendCopilotNativeJson & sendCustom", () => {
     const res = await sendCopilotNativeJson(
       "images",
       { model: "i" },
-      { config: { fetch: fTextFail } },
+      { config: { fetch: fTextFail as unknown as typeof fetch } },
     );
     expect(res.failed).toBe(true);
     expect(res.data).toBeNull();

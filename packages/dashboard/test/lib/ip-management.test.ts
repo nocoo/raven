@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "bun:test";
 import { policyPayload, ipPolicyPath, locateIP } from "@/lib/ip-management";
 afterEach(() => vi.restoreAllMocks());
 it("builds strict policy payloads and refuses an enabled empty whitelist", () => {
@@ -48,7 +48,7 @@ it("loads and saves global policies through the same management client", async (
   const policy = { enabled: false, ranges: [], trusted_proxies: [] };
   const fetcher = vi
     .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json(policy));
+    .mockImplementation((async () => Response.json(policy)) as unknown as typeof fetch);
   expect(await loadIPPolicy()).toEqual(policy);
   expect(await saveIPPolicy(policy)).toEqual(policy);
   expect(fetcher.mock.calls[1]?.[1]?.method).toBe("PUT");

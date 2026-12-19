@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { BRAILLE_LAYER_FG, computeLayoutMetrics, THEME } from "../src/viewmodel/theme.ts";
 
 describe("theme and responsive layout metrics", () => {

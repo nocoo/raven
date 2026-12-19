@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { startRequestSink } from "../../src/db/request-sink.ts";
 import { initDatabase, type RequestRecord } from "../../src/db/requests.ts";
 import { type LogEvent, logEmitter } from "../../src/util/logger.ts";

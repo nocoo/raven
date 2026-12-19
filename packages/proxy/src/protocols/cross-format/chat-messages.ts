@@ -66,14 +66,12 @@ export function chatRequestToMessages(chat: ChatCompletionsPayload): AnthropicMe
     top_p: chat.top_p ?? null,
     top_k: null,
     tools: chat.tools?.length
-      ? chat.tools.map(
-          (t): AnthropicTool => ({
-            name: t.function.name,
-            description: t.function.description ?? null,
-            input_schema: t.function.parameters ?? {},
-            type: "custom",
-          }),
-        )
+      ? chat.tools.map((t): AnthropicTool => ({
+          name: t.function.name,
+          description: t.function.description ?? null,
+          input_schema: t.function.parameters ?? {},
+          type: "custom",
+        }))
       : null,
     tool_choice: toAnthropicToolChoice(chat.tool_choice),
     thinking: null,

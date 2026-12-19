@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import { buildStrategy } from "../../src/composition";
 import { buildContext } from "../../src/core/context";
 import { type ClientProtocol, pickStrategy } from "../../src/core/router";
@@ -73,7 +73,7 @@ describe("strategy registry", () => {
           toolCallDebug: false,
           models,
           ...(anthropicBeta ? { anthropicBeta } : {}),
-          transport: { fetch: fetcher, allowReplay: false },
+          transport: { fetch: fetcher as unknown as typeof fetch, allowReplay: false },
         });
         const signal = new AbortController().signal;
         const app = new Hono().post("/chat", async (c) => {

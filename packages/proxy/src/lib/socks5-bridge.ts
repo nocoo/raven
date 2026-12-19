@@ -1,7 +1,8 @@
 import { createServer, type AddressInfo, type Server } from "node:net";
+import type { SocksClient } from "socks";
 import type { State } from "./state";
 
-let socksClientPromise: Promise<typeof import("socks").SocksClient> | null = null;
+let socksClientPromise: Promise<typeof SocksClient> | null = null;
 async function getSocksClient() {
   socksClientPromise ??= import("socks").then((m) => m.SocksClient);
   return socksClientPromise;

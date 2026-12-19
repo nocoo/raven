@@ -4,7 +4,7 @@
 import { auth, isAuthEnabled } from "@/auth";
 import { NextResponse } from "next/server";
 
-// biome-ignore lint/suspicious/noExplicitAny: NextAuth middleware wrapper passes an untyped req
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- NextAuth middleware wrapper passes an untyped req
 export default auth((req: any) => {
   // Local mode: pass everything through — no auth enforcement
   if (!isAuthEnabled) return NextResponse.next();

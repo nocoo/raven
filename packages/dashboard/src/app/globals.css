@@ -149,13 +149,10 @@ button[role="combobox"][aria-controls^="radix-"] > svg {
   *,
   *::before,
   *::after {
-    /* biome-ignore lint/complexity/noImportantStyles: reduced-motion must win over inline `transition` set by libraries and component overrides */
+    /* reduced-motion must win over inline `transition` set by libraries and component overrides */
     animation-duration: 0.01ms !important;
-    /* biome-ignore lint/complexity/noImportantStyles: reduced-motion must win over inline `transition` set by libraries and component overrides */
     animation-iteration-count: 1 !important;
-    /* biome-ignore lint/complexity/noImportantStyles: reduced-motion must win over inline `transition` set by libraries and component overrides */
     transition-duration: 0.01ms !important;
-    /* biome-ignore lint/complexity/noImportantStyles: reduced-motion must win over inline `transition` set by libraries and component overrides */
     scroll-behavior: auto !important;
   }
 }

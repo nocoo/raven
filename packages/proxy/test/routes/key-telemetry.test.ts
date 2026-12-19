@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { createApiKey, deleteApiKey, revokeApiKey, type ApiKeyCreated } from "../../src/db/keys";
 import { replaceCopilotCatalog } from "../../src/db/copilot-catalog";
 import {
@@ -99,7 +99,7 @@ beforeEach(() => {
     stWebSearchEnabled: false,
     models: { object: "list", data: models },
   });
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((async (input: URL | RequestInfo) => {
     const url = String(input);
     if (url.endsWith("/v1/messages")) return Response.json(anthropicResponse);
     if (url.endsWith("/chat/completions")) return Response.json(chatResponse);
@@ -113,7 +113,7 @@ beforeEach(() => {
         response_time: 0.01,
       });
     throw new Error(`Unexpected fixture request: ${url}`);
-  });
+  }) as typeof fetch);
   fixture = dbFixture();
   db = fixture.db;
   initDatabase(db);

@@ -9,9 +9,9 @@ if (!isAuthEnabled) {
   );
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: NextAuth middleware wrapper signature is untyped
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- NextAuth middleware wrapper signature is untyped
 function localAuth(handler: (req: any) => any) {
-  // biome-ignore lint/suspicious/noExplicitAny: NextAuth passes an untyped request object
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- NextAuth passes an untyped request object
   return (req: any) => handler(Object.assign(Object.create(req), { auth: null }));
 }
 
@@ -78,11 +78,11 @@ const authExports = isAuthEnabled
   ? createGoogleAuth()
   : {
       handlers: localHandlers,
-      // biome-ignore lint/suspicious/noExplicitAny: must match NextAuth return type
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- must match NextAuth return type
       signIn: async () => "/" as any,
-      // biome-ignore lint/suspicious/noExplicitAny: must match NextAuth return type
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- must match NextAuth return type
       signOut: async () => "/" as any,
-      // biome-ignore lint/suspicious/noExplicitAny: must match NextAuth auth return type
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- must match NextAuth auth return type
       auth: localAuth as any,
     };
 

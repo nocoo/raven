@@ -28,7 +28,7 @@ packages/proxy/data/
 # Repository-only files that are not build inputs
 .git/
 .github/
-.husky/
+.githooks/
 .claude/
 .agents/
 .superset/

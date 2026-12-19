@@ -9,7 +9,9 @@ Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-ar
 - `bun run dev` (`https://raven.dev.hexly.ai` -> `:7023`/`:7024`) and `start:proxy` perform real GitHub/Copilot auth; never use as test setup. Interactive proxy TTY launches `@raven/tui` automatically after auth (disable with `--no-tui` / `RAVEN_NO_TUI=1`); `bun run tui` attaches standalone via `RAVEN_PROXY_URL` + `RAVEN_INTERNAL_KEY`.
 - Proxy requires separate `RAVEN_API_KEY` and `RAVEN_INTERNAL_KEY`; Dashboard requires matching `RAVEN_INTERNAL_KEY` and `RAVEN_PROXY_URL`.
 - After `bun run build`, use `bun run scripts/verify-ui.ts` for isolated Dashboard UI checks; use `bun run test:eval` for isolated 58-case evals, and `bun run test:live` / `test:typed-models` (with `scripts/live-proxy-sidecar.ts`) only for authorized live diagnostics.
-- `bun run gate:coverage` enforces native Vitest v8 thresholds (>=90% stmts/lines/funcs, >=85% branches); `bun run gate:arch` checks dependency-cruiser layers; `gate:security` fails closed.
+- `bun run check` runs `bun fmt --check --no-script && bun lint --no-script --max-warnings=0 && bun run typecheck` (Bun 1.5 native; `bunfig.toml` configures rules/formatting); `bun run gate:coverage` runs `@raven/proxy` `bun test --parallel --coverage` (CI enforces aggregate >=90% lines/functions and 0 unimported files via `base-ci` `lcov_gate.ts`); `bun run gate:arch` checks dependency-cruiser layers; `gate:security` fails closed.
+- Local hooks live in `.githooks/{pre-commit,pre-push}` (`git config core.hooksPath .githooks`, no Husky).
+- `bun lint` lacks Biome's `css/*` (e.g. `noImportantStyles` in `globals.css`), `html/*`, and `performance/noDelete` rules; `security/noSecrets` is covered by G1 `gitleaks`. Bun `lcov.info` omits `BRF/BRH` branch records.
 
 ## Invariants
 
@@ -30,7 +32,7 @@ Docs: [README](README.md) · [Docs](docs/README.md) · [Architecture](docs/20-ar
 
 Follows `system1-quality` ([quality-slots.yml](.github/workflows/quality-slots.yml)); `pipeline.yml` runs `quality` then GHCR `deploy`.
 
-- `L1` enforces >=90% stmts/lines/funcs, >=85% branches (`v8`; excludes pure View `src/components/**`, `src/app/**/*.tsx`, TUI `src/view/**`).
+- `L1` runs `bun test --parallel --coverage` per package (`proxy`, `dashboard`, `tui`) plus `scripts`, enforcing aggregate >=90% lines/functions and 0 unimported files via `base-ci` `lcov_gate.ts` (no `BRF/BRH` branch data; excludes pure View `src/components/**`, `src/app/**/*.tsx`, TUI `src/view/**`, and pure-type `proxy/src/core/{api-types,strategy}.ts`).
 - `L2 Runtime`: `N/A` (covered by `L1`/`L3`); `L3` runs mocked-upstream `test:l2`; isolated real-HTTP `L3` and `L4 E2E` are `planned`; doc sync is `manual`.
 
 ## Resources & Isolation

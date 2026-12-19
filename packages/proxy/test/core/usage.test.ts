@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { type NormalizedUsage, normalizeUsage } from "../../src/core/usage";
 
 const total = (u: NormalizedUsage) =>

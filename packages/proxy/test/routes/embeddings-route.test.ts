@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { state } from "../../src/lib/state";
 import { type LogEvent, logEmitter } from "../../src/util/logger";
 import { jsonResponse, NOW, proxyHarness } from "../helpers/proxy-harness";

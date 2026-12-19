@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { pollAccessToken, type DeviceCodeResponse } from "../../src/services/github";
 
 let fetchSpy: ReturnType<typeof vi.spyOn>;

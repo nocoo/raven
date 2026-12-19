@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { installTestDb, proxyHarness, responsesResponse } from "../helpers/proxy-harness";
 import { state } from "../../src/lib/state";
 import { handleGeneration } from "../../src/routes/generation";
@@ -113,7 +113,7 @@ function anthropicResponse() {
 
 let harness: ReturnType<typeof proxyHarness>;
 let saved: typeof state;
-let fetchSpy: MockInstance<typeof globalThis.fetch>;
+let fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>;
 
 beforeEach(() => {
   saved = { ...state };
@@ -156,7 +156,7 @@ describe("Proxy route contracts at the HTTP boundary", () => {
         if (event.type === "request_end") ends.push(event);
       };
       logEmitter.on("log", listener);
-      fetchSpy.mockImplementation((url, init) => {
+      fetchSpy.mockImplementation((async (url: URL | RequestInfo, init?: RequestInit) => {
         if (String(url) === "https://api.tavily.com/search")
           return Promise.resolve(Response.json({ results: [] }));
         expect(String(url)).toMatch(path === "native" ? /\/v1\/messages$/ : /\/chat\/completions$/);
@@ -166,7 +166,7 @@ describe("Proxy route contracts at the HTTP boundary", () => {
           modelStarted.resolve(signal);
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
-      });
+      }) as typeof fetch);
       try {
         const pending = app().request("/v1/messages", {
           method: "POST",
@@ -278,7 +278,10 @@ describe("Proxy route contracts at the HTTP boundary", () => {
     { label: "omitted endpoints", endpoints: undefined, path: "translated" },
     { label: "explicit /v1/messages", endpoints: ["/v1/messages"], path: "native" },
   ])("JSON: catalogued Claude with $label uses the $path path", async ({ endpoints, path }) => {
-    state.models = { object: "list", data: [model("claude-sonnet-4", endpoints)] };
+    state.models = {
+      object: "list",
+      data: [model("claude-sonnet-4", endpoints ? [...endpoints] : undefined)],
+    };
     fetchSpy.mockResolvedValueOnce(
       responseJson(path === "native" ? anthropicResponse() : chatResponse()),
     );
@@ -303,7 +306,10 @@ describe("Proxy route contracts at the HTTP boundary", () => {
     { label: "omitted endpoints", endpoints: undefined, path: "translated" },
     { label: "explicit /v1/messages", endpoints: ["/v1/messages"], path: "native" },
   ])("SSE: catalogued Claude with $label uses the $path path", async ({ endpoints, path }) => {
-    state.models = { object: "list", data: [model("claude-sonnet-4", endpoints)] };
+    state.models = {
+      object: "list",
+      data: [model("claude-sonnet-4", endpoints ? [...endpoints] : undefined)],
+    };
     const wire =
       path === "native"
         ? [

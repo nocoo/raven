@@ -6,10 +6,10 @@
     "dev": "next dev -p 7023",
     "build": "bun run typecheck && next build",
     "start": "next start -p 7023",
-    "lint": "biome check --no-errors-on-unmatched --error-on-warnings --max-diagnostics=500 src test",
-    "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run --coverage",
-    "test:watch": "vitest"
+    "lint": "bun lint --no-script --max-warnings=0 src test",
+    "typecheck": "bun --bun next typegen && bun check --no-script",
+    "test": "bun test --parallel --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage",
+    "test:watch": "bun test --watch"
   },
   "dependencies": {
     "@nocoo/basalt": "^3.6.5",
@@ -29,14 +29,11 @@
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "14.6.15",
     "@types/node": "26.6.12",
+    "@types/bun": "1.5.0",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "@vitejs/plugin-react": "6.3.1",
-    "@vitest/coverage-v8": "5.1.2",
     "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
-    "typescript": "^7.0.2",
-    "vitest": "5.1.2"
+    "typescript": "^7.0.2"
   }
 }

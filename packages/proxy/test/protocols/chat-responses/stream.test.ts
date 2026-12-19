@@ -1,5 +1,5 @@
 import type { SSEMessage } from "hono/streaming";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import {
   adaptResponsesEventToChatChunks,
   initChatViaResponsesStreamState,

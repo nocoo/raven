@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { createApp } from "../src/app";
 import { createApiKey, validateApiKey } from "../src/db/keys";
 import { readIPPolicy, writeIPPolicy, initIPPolicies } from "../src/db/ip-policy";

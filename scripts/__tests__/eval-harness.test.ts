@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { runIsolatedEval } from "../lib/eval-isolated";
 import { liveCases, selectLiveCases } from "../lib/live-proxy-cases";
 import { liveRequestGuard } from "../lib/live-proxy-guard";
