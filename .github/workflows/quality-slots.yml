@@ -128,7 +128,8 @@ jobs:
         with:
           working-directory: packages/proxy
           bun-version: ${{ env.BUN_VERSION }}
-          install-policy: blocked
+          install-deps: "false"
+          pre-command: cd ../.. && bun install --frozen-lockfile --ignore-scripts
           command: bun test --parallel --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage
           min-lines: "90"
           min-functions: "90"
