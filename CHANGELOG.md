@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.0.6
+
+### Changed
+- Migrate formatting, linting, typechecking, and test/coverage workflows to Bun 1.5 native tooling and replace Husky with `.githooks`
+- Upgrade `base-ci` workflows to `v2026.28` and pin `oven/bun:1.5.0-slim` Docker image digest
+
 ## v4.0.5
 
 ### Security
