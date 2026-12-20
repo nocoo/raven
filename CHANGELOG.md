@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.0.7
+
+### Changed
+- Upgrade `@nocoo/basalt` to `3.7.0` and adopt `<SidebarProvider storageKey>` and structured `SidebarItem`
+
+### Fixed
+- Install workspace dependencies from root in CI L1 job
+
 ## v4.0.6
 
 ### Changed
