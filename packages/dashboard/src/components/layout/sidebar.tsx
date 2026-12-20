@@ -9,16 +9,12 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarHeader,
-  SidebarIconItem,
   SidebarItem,
   SidebarNav,
-  SidebarProvider,
   SidebarToggle,
   SidebarUser,
 } from "@nocoo/basalt";
 import { Link } from "@nocoo/basalt/components/link";
-import { useSidebar } from "@nocoo/basalt/components/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@nocoo/basalt/components/tooltip";
 import {
   Boxes,
   Cable,
@@ -33,14 +29,7 @@ import {
 } from "@nocoo/basalt/icons";
 import Image from "next/image";
 import { signOut, useSession } from "next-auth/react";
-import {
-  type ElementType,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { type ElementType, Suspense } from "react";
 import { useAuthConfig } from "@/hooks/use-auth-config";
 import { searchParamsToFilters } from "@/lib/analytics-filters";
 import { useAppPathname, useAppSearchParams } from "@/lib/app-navigation";
@@ -91,7 +80,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 const MONITOR_ROUTES = ["/", "/models", "/keys", "/requests"];
 const EMPTY_PARAMS = new URLSearchParams();
-const SIDEBAR_KEY = "raven:sidebar-collapsed";
+export const SIDEBAR_KEY = "raven:sidebar-collapsed";
 
 const navActive = (pathname: string, href: string) =>
   href === "/" || href === "/dashboard" || href === "/settings"
@@ -103,22 +92,6 @@ const resolveHref = (pathname: string, href: string, params: URLSearchParams) =>
     ? monitorHref(href, searchParamsToFilters(params))
     : href;
 
-export function PersistedSidebarProvider({ children }: { children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => {
-    setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "true");
-  }, []);
-  const onCollapsedChange = useCallback((next: boolean) => {
-    setCollapsed(next);
-    localStorage.setItem(SIDEBAR_KEY, String(next));
-  }, []);
-  return (
-    <SidebarProvider collapsed={collapsed} onCollapsedChange={onCollapsedChange}>
-      {children}
-    </SidebarProvider>
-  );
-}
-
 interface SidebarProps {
   ariaLabel: string;
   variant?: "desktop" | "mobile";
@@ -128,59 +101,37 @@ interface SidebarProps {
 
 function NavContent({
   pathname,
-  railCollapsed,
   searchParams,
   variant,
   onNavigate,
 }: {
   pathname: string;
-  railCollapsed: boolean;
   searchParams: URLSearchParams;
   variant?: SidebarProps["variant"] | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
   return (
     <SidebarNav aria-label={variant === "mobile" ? "Navigation menu" : "Main navigation"}>
-      {railCollapsed
-        ? ALL_NAV_ITEMS.map(({ href, label, icon: Icon }) => (
-            <Tooltip key={href} delayDuration={0}>
-              <TooltipTrigger asChild>
-                <SidebarIconItem
-                  href={resolveHref(pathname, href, searchParams)}
-                  active={navActive(pathname, href)}
-                  aria-label={label}
-                  {...(onNavigate ? { onClick: onNavigate } : {})}
-                >
-                  <Icon className="size-basalt-icon-lg" aria-hidden="true" />
-                </SidebarIconItem>
-              </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={8}>
-                {label}
-              </TooltipContent>
-            </Tooltip>
-          ))
-        : NAV_GROUPS.map((group) => (
-            <SidebarGroup key={group.label} label={group.label}>
-              {group.items.map(({ href, label, icon: Icon }) => (
-                <SidebarItem
-                  key={href}
-                  href={resolveHref(pathname, href, searchParams)}
-                  active={navActive(pathname, href)}
-                  {...(onNavigate ? { onClick: onNavigate } : {})}
-                >
-                  <Icon className="size-basalt-icon-lg shrink-0" aria-hidden="true" />
-                  <span className="flex-1 truncate text-left">{label}</span>
-                </SidebarItem>
-              ))}
-            </SidebarGroup>
+      {NAV_GROUPS.map((group) => (
+        <SidebarGroup key={group.label} label={group.label}>
+          {group.items.map(({ href, label, icon: Icon }) => (
+            <SidebarItem
+              key={href}
+              href={resolveHref(pathname, href, searchParams)}
+              active={navActive(pathname, href)}
+              icon={<Icon className="size-basalt-icon-lg" aria-hidden="true" />}
+              label={label}
+              {...(onNavigate ? { onClick: onNavigate } : {})}
+            />
           ))}
+        </SidebarGroup>
+      ))}
     </SidebarNav>
   );
 }
 
 function NavWithParams(props: {
   pathname: string;
-  railCollapsed: boolean;
   variant?: SidebarProps["variant"] | undefined;
   onNavigate?: (() => void) | undefined;
 }) {
@@ -189,8 +140,6 @@ function NavWithParams(props: {
 
 function RavenSidebarBody({ variant, onNavigate, onDismiss }: Omit<SidebarProps, "ariaLabel">) {
   const pathname = useAppPathname();
-  const { collapsed, peek, peeking } = useSidebar();
-  const railCollapsed = collapsed && !(peek && peeking);
   const { data: session, status } = useSession();
   const { authEnabled, isLoading, hasError } = useAuthConfig();
 
@@ -233,19 +182,13 @@ function RavenSidebarBody({ variant, onNavigate, onDismiss }: Omit<SidebarProps,
         fallback={
           <NavContent
             pathname={pathname}
-            railCollapsed={railCollapsed}
             searchParams={EMPTY_PARAMS}
             variant={variant}
             onNavigate={onNavigate}
           />
         }
       >
-        <NavWithParams
-          pathname={pathname}
-          railCollapsed={railCollapsed}
-          variant={variant}
-          onNavigate={onNavigate}
-        />
+        <NavWithParams pathname={pathname} variant={variant} onNavigate={onNavigate} />
       </Suspense>
       <SidebarFooter>
         <SidebarUser

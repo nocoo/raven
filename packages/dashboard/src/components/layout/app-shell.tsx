@@ -1,6 +1,6 @@
 "use client";
 
-import { ContentIsland, SidebarDrawer } from "@nocoo/basalt";
+import { ContentIsland, SidebarDrawer, SidebarProvider } from "@nocoo/basalt";
 import { AppHeader, AppHeaderMenuButton } from "@nocoo/basalt/components/app-header";
 import { AppMain, AppSkipLink, AppShell as Shell } from "@nocoo/basalt/components/app-shell";
 import { useEffect, useId, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { LogsDock } from "@/components/logs/logs-dock";
 import { SetupWizard } from "@/components/setup-wizard";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { HeaderActions } from "./header-actions";
-import { NAV_GROUPS, PersistedSidebarProvider, Sidebar } from "./sidebar";
+import { NAV_GROUPS, SIDEBAR_KEY, Sidebar } from "./sidebar";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const isMobile = useIsMobile();
@@ -38,9 +38,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <AppSkipLink href="#main-content">Skip to main content</AppSkipLink>
 
       {!isMobile && (
-        <PersistedSidebarProvider>
+        <SidebarProvider storageKey={SIDEBAR_KEY}>
           <Sidebar ariaLabel="Main navigation" />
-        </PersistedSidebarProvider>
+        </SidebarProvider>
       )}
 
       {isMobile && (
