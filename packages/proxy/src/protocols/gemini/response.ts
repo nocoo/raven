@@ -62,7 +62,7 @@ export function geminiUsage(value: unknown): Record<string, number> | undefined 
 }
 
 export function geminiFinish(value: unknown): string {
-  if (value === "stop" || value === "tool_calls") return "STOP";
+  if (value === "stop" || value === "tool_calls" || value === "function_call") return "STOP";
   if (value === "length") return "MAX_TOKENS";
   if (value === "content_filter") return "SAFETY";
   throw new GeminiUpstreamError("Unsupported upstream finish reason");
@@ -88,12 +88,17 @@ export function geminiFunctionCall(id: unknown, name: unknown, args: unknown) {
 
 export function geminiTextParts(message: Record<string, unknown>, includeThoughts: boolean) {
   const parts: Record<string, unknown>[] = [];
-  for (const field of ["reasoning_content", "content", "refusal"] as const) {
+  const reasoning = message.reasoning_content ?? message.reasoning_text;
+  if (reasoning != null) {
+    if (typeof reasoning !== "string")
+      throw new GeminiUpstreamError("Unsupported upstream content");
+    if (includeThoughts && reasoning) parts.push({ text: reasoning, thought: true });
+  }
+  for (const field of ["content", "refusal"] as const) {
     const text = message[field];
     if (text == null) continue;
     if (typeof text !== "string") throw new GeminiUpstreamError("Unsupported upstream content");
-    if (field === "reasoning_content" && !includeThoughts) continue;
-    if (text) parts.push({ text, ...(field === "reasoning_content" ? { thought: true } : {}) });
+    if (text) parts.push({ text });
   }
   return parts;
 }
@@ -227,7 +232,7 @@ export function chatChunkToGemini(
       }
     }
     let finishReason: string | undefined;
-    if (choice.finish_reason != null) {
+    if (choice.finish_reason != null && choice.finish_reason !== "") {
       finishReason = acc.refused ? "SAFETY" : geminiFinish(choice.finish_reason);
       if (finishReason === "STOP") {
         for (const [, call] of [...acc.calls.entries()].sort(([a], [b]) => a - b))

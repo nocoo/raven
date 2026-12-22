@@ -94,7 +94,7 @@ it does not automatically import Raven's catalog.
   JSON output/schema and function selection. Google schema type casing and
   nullability are normalized; JSON Schema passes through. Output limits use
   `max_completion_tokens` on Copilot and `max_tokens` on custom Chat upstreams.
-- Requested thought text maps from `reasoning_content`. Thinking levels map to
+- Requested thought text maps from `reasoning_content` (or `reasoning_text`). Thinking levels map to
   the matching Chat `reasoning_effort`, including Antigravity CLI's `XHIGH` →
   `xhigh`. Budgets `-1` (automatic) and `0` (none) are supported.
   Explicit positive token budgets have no faithful Chat equivalent and reject.

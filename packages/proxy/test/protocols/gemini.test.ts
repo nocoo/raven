@@ -722,3 +722,88 @@ test.each(["error", null])("inline SSE errors terminate once (%s)", (event) => {
   expect(finishGeminiStream(state)).toEqual([]);
   expect(chatChunkToGemini(chunk("[DONE]"), state)).toEqual([]);
 });
+
+test("inline images accept large (>=8 MiB) valid Base64 payloads and reject malformed padding", () => {
+  const large = "AAAA".repeat(2 * 1024 * 1024);
+  const parsed = parseGeminiRequest(
+    {
+      contents: [
+        { role: "user", parts: [{ inlineData: { mimeType: "image/jpeg", data: large } }] },
+      ],
+    },
+    "raw-model",
+    false,
+  );
+  expect(parsed.contents).toHaveLength(1);
+  for (const bad of ["AA=", "A===", "====", "AA=A", "bad!"]) {
+    expect(() =>
+      parseGeminiRequest(
+        {
+          contents: [
+            { role: "user", parts: [{ inlineData: { mimeType: "image/png", data: bad } }] },
+          ],
+        },
+        "raw-model",
+        false,
+      ),
+    ).toThrow(ClientInputError);
+  }
+});
+
+test("Chat-to-Gemini maps reasoning_text fallback, function_call finish, and empty streamed finish_reason", () => {
+  expect(geminiFinish("function_call")).toBe("STOP");
+  expect(
+    chatToGemini(
+      {
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { reasoning_text: "Step", content: "Answer" },
+          },
+        ],
+      },
+      true,
+    ).candidates[0]?.content.parts,
+  ).toEqual([{ text: "Step", thought: true }, { text: "Answer" }]);
+  expect(
+    chatToGemini(
+      {
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { reasoning_text: "Hidden", content: "Answer" },
+          },
+        ],
+      },
+      false,
+    ).candidates[0]?.content.parts,
+  ).toEqual([{ text: "Answer" }]);
+  expect(() =>
+    chatToGemini(
+      { choices: [{ index: 0, finish_reason: "stop", message: { reasoning_text: 42 } }] },
+      true,
+    ),
+  ).toThrow(GeminiUpstreamError);
+
+  const state = createGeminiStream("raw-model", true);
+  const mid = chatChunkToGemini(
+    chunk(delta({ reasoning_text: "Plan", content: "Hi" }, "")),
+    state,
+  ).map((event) => JSON.parse(event.data));
+  expect(mid).toHaveLength(1);
+  expect(mid[0].candidates[0].finishReason).toBeUndefined();
+  expect(mid[0].candidates[0].content.parts).toEqual([
+    { text: "Plan", thought: true },
+    { text: "Hi" },
+  ]);
+  expect(state.choices.get(0)?.finished).toBe(false);
+
+  const end = chatChunkToGemini(chunk(delta({}, "stop")), state).map((event) =>
+    JSON.parse(event.data),
+  );
+  expect(end[0].candidates[0].finishReason).toBe("STOP");
+  expect(chatChunkToGemini(chunk("[DONE]"), state)).toEqual([]);
+  expect(finishGeminiStream(state)).toEqual([]);
+});

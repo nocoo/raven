@@ -12,12 +12,11 @@ import { isRecord } from "../shared";
 const jsonObject = z.record(z.string(), z.json());
 const name = z.string().min(1);
 const textPart = z.strictObject({ text: z.string(), thought: z.boolean().optional() });
+const isValidBase64 = (value: string): boolean =>
+  value.length >= 4 && value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 const inlineImage = z.strictObject({
   mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"]),
-  data: z
-    .string()
-    .min(4)
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+  data: z.string().refine(isValidBase64),
 });
 const imagePart = z.strictObject({ inlineData: inlineImage });
 const resultImagePart = z.strictObject({
