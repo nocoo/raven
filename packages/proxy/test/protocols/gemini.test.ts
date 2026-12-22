@@ -723,8 +723,8 @@ test.each(["error", null])("inline SSE errors terminate once (%s)", (event) => {
   expect(chatChunkToGemini(chunk("[DONE]"), state)).toEqual([]);
 });
 
-test("inline images accept large (>=8 MiB) valid Base64 payloads and reject malformed padding", () => {
-  const large = "AAAA".repeat(2 * 1024 * 1024);
+test("inline images accept large (>=32 MiB) valid Base64 payloads and reject malformed padding", () => {
+  const large = `${"AAAA".repeat(8 * 1024 * 1024 - 1)}AA==`;
   const parsed = parseGeminiRequest(
     {
       contents: [
@@ -773,6 +773,38 @@ test("Chat-to-Gemini maps reasoning_text fallback, function_call finish, and emp
           {
             index: 0,
             finish_reason: "stop",
+            message: { reasoning_content: "", reasoning_text: "Fallback", content: "Answer" },
+          },
+        ],
+      },
+      true,
+    ).candidates[0]?.content.parts,
+  ).toEqual([{ text: "Fallback", thought: true }, { text: "Answer" }]);
+  expect(
+    chatToGemini(
+      {
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              reasoning_content: "Primary",
+              reasoning_text: "Secondary",
+              content: "Answer",
+            },
+          },
+        ],
+      },
+      true,
+    ).candidates[0]?.content.parts,
+  ).toEqual([{ text: "Primary", thought: true }, { text: "Answer" }]);
+  expect(
+    chatToGemini(
+      {
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
             message: { reasoning_text: "Hidden", content: "Answer" },
           },
         ],
@@ -780,16 +812,45 @@ test("Chat-to-Gemini maps reasoning_text fallback, function_call finish, and emp
       false,
     ).candidates[0]?.content.parts,
   ).toEqual([{ text: "Answer" }]);
-  expect(() =>
+  for (const message of [
+    { reasoning_text: 42 },
+    { reasoning_content: "Primary", reasoning_text: 42 },
+    { function_call: { name: "read", arguments: "{}" } },
+  ]) {
+    expect(() =>
+      chatToGemini({ choices: [{ index: 0, finish_reason: "function_call", message }] }, true),
+    ).toThrow(GeminiUpstreamError);
+  }
+  expect(
     chatToGemini(
-      { choices: [{ index: 0, finish_reason: "stop", message: { reasoning_text: 42 } }] },
-      true,
-    ),
-  ).toThrow(GeminiUpstreamError);
+      {
+        choices: [
+          {
+            index: 0,
+            finish_reason: "function_call",
+            message: {
+              content: null,
+              tool_calls: [
+                { id: "c1", type: "function", function: { name: "read", arguments: '{"p":"a"}' } },
+              ],
+            },
+          },
+        ],
+      },
+      false,
+    ).candidates[0],
+  ).toEqual({
+    index: 0,
+    content: {
+      role: "model",
+      parts: [{ functionCall: { id: "c1", name: "read", args: { p: "a" } } }],
+    },
+    finishReason: "STOP",
+  });
 
   const state = createGeminiStream("raw-model", true);
   const mid = chatChunkToGemini(
-    chunk(delta({ reasoning_text: "Plan", content: "Hi" }, "")),
+    chunk(delta({ reasoning_content: "", reasoning_text: "Plan", content: "Hi" }, "")),
     state,
   ).map((event) => JSON.parse(event.data));
   expect(mid).toHaveLength(1);
@@ -799,11 +860,36 @@ test("Chat-to-Gemini maps reasoning_text fallback, function_call finish, and emp
     { text: "Hi" },
   ]);
   expect(state.choices.get(0)?.finished).toBe(false);
+  expect(
+    chatChunkToGemini(
+      chunk(
+        delta({
+          tool_calls: [
+            { index: 0, id: "c2", type: "function", function: { name: "read", arguments: "{}" } },
+          ],
+        }),
+      ),
+      state,
+    ),
+  ).toEqual([]);
 
-  const end = chatChunkToGemini(chunk(delta({}, "stop")), state).map((event) =>
+  const end = chatChunkToGemini(chunk(delta({}, "function_call")), state).map((event) =>
     JSON.parse(event.data),
   );
-  expect(end[0].candidates[0].finishReason).toBe("STOP");
+  expect(end[0].candidates[0]).toEqual({
+    index: 0,
+    content: {
+      role: "model",
+      parts: [{ functionCall: { id: "c2", name: "read", args: {} } }],
+    },
+    finishReason: "STOP",
+  });
   expect(chatChunkToGemini(chunk("[DONE]"), state)).toEqual([]);
   expect(finishGeminiStream(state)).toEqual([]);
+  expect(() =>
+    chatChunkToGemini(
+      chunk(delta({ function_call: { name: "read", arguments: "{}" } })),
+      createGeminiStream("raw-model", false),
+    ),
+  ).toThrow(GeminiUpstreamError);
 });

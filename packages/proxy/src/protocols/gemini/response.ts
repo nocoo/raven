@@ -88,12 +88,14 @@ export function geminiFunctionCall(id: unknown, name: unknown, args: unknown) {
 
 export function geminiTextParts(message: Record<string, unknown>, includeThoughts: boolean) {
   const parts: Record<string, unknown>[] = [];
-  const reasoning = message.reasoning_content ?? message.reasoning_text;
-  if (reasoning != null) {
-    if (typeof reasoning !== "string")
-      throw new GeminiUpstreamError("Unsupported upstream content");
-    if (includeThoughts && reasoning) parts.push({ text: reasoning, thought: true });
+  let reasoning = "";
+  for (const field of ["reasoning_content", "reasoning_text"] as const) {
+    const text = message[field];
+    if (text == null) continue;
+    if (typeof text !== "string") throw new GeminiUpstreamError("Unsupported upstream content");
+    if (!reasoning && text) reasoning = text;
   }
+  if (includeThoughts && reasoning) parts.push({ text: reasoning, thought: true });
   for (const field of ["content", "refusal"] as const) {
     const text = message[field];
     if (text == null) continue;
@@ -112,6 +114,8 @@ export function chatToGemini(value: unknown, includeThoughts: boolean) {
     const choice = object(raw);
     if (!nonNegInt(choice.index)) throw new GeminiUpstreamError("Invalid upstream choice index");
     const message = object(choice.message);
+    if (message.function_call != null && message.tool_calls == null)
+      throw new GeminiUpstreamError("Unsupported legacy upstream function_call");
     const parts = geminiTextParts(message, includeThoughts);
     const finishReason = message.refusal ? "SAFETY" : geminiFinish(choice.finish_reason);
     if (finishReason === "STOP" && message.tool_calls != null) {
@@ -199,6 +203,8 @@ export function chatChunkToGemini(
     }
     if (acc.finished) throw new GeminiUpstreamError("Upstream content followed a finished choice");
     const delta = object(choice.delta);
+    if (delta.function_call != null && delta.tool_calls == null)
+      throw new GeminiUpstreamError("Unsupported legacy upstream function_call");
     acc.refused ||= typeof delta.refusal === "string" && delta.refusal.length > 0;
     const parts = geminiTextParts(delta, state.includeThoughts);
     if (delta.tool_calls != null) {
