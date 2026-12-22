@@ -116,6 +116,38 @@ test("parallel tools preserve IDs, arguments and matching results", () => {
   ]);
 });
 
+test("tool resolution hints apply only to image results", () => {
+  const turns = [{ role: "model", parts: [call("read", "a")] }];
+  const response = result("read", "a").functionResponse;
+  const inlineData = { mimeType: "image/png", data: "AA==" };
+  for (const level of [
+    "MEDIA_RESOLUTION_LOW",
+    "MEDIA_RESOLUTION_MEDIUM",
+    "MEDIA_RESOLUTION_HIGH",
+  ]) {
+    const mediaResolution = { level };
+    const image = { ...response, parts: [{ inlineData }] };
+    for (const part of [
+      { functionResponse: image, mediaResolution },
+      { functionResponse: { ...response, parts: [{ inlineData, mediaResolution }] } },
+    ]) {
+      expect(convert({ contents: [...turns, { parts: [part] }] }).messages).toHaveLength(3);
+    }
+    for (const part of [
+      { functionResponse: response, mediaResolution },
+      { functionResponse: { ...response, parts: [] }, mediaResolution },
+      { functionResponse: image, mediaResolution, unknown: true },
+      { functionResponse: { ...response, parts: [{ inlineData, mediaResolution, unknown: 1 }] } },
+      { text: "test", mediaResolution },
+      { inlineData, mediaResolution },
+    ]) {
+      expect(() => parseGeminiRequest({ contents: [{ parts: [part] }] }, "raw", false)).toThrow(
+        ClientInputError,
+      );
+    }
+  }
+});
+
 test("parallel tool images follow all matched results and retain their call and display names", () => {
   const imageResult = (id: string, inlineData: Record<string, string>) => ({
     functionResponse: {

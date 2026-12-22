@@ -19,7 +19,14 @@ const inlineImage = z.strictObject({
     .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
 });
 const imagePart = z.strictObject({ inlineData: inlineImage });
+// agy can repeat this hint on the tool part and its images. Chat keeps the original bytes.
+const mediaResolution = z
+  .strictObject({
+    level: z.enum(["MEDIA_RESOLUTION_LOW", "MEDIA_RESOLUTION_MEDIUM", "MEDIA_RESOLUTION_HIGH"]),
+  })
+  .optional();
 const resultImagePart = z.strictObject({
+  mediaResolution,
   inlineData: inlineImage.extend({ displayName: z.string().optional() }),
 });
 // Gemini CLI sends this unsigned-call marker literally; Antigravity encodes it as Gemini bytes.
@@ -28,14 +35,23 @@ const callPart = z.strictObject({
   functionCall: z.strictObject({ id: name.optional(), name, args: jsonObject.optional() }),
   thoughtSignature: z.enum([unsignedCallMarker, btoa(unsignedCallMarker)]).optional(),
 });
-const resultPart = z.strictObject({
-  functionResponse: z.strictObject({
-    id: name.optional(),
-    name,
-    response: jsonObject,
-    parts: z.array(resultImagePart).optional(),
-  }),
-});
+const resultPart = z
+  .strictObject({
+    mediaResolution,
+    functionResponse: z.strictObject({
+      id: name.optional(),
+      name,
+      response: jsonObject,
+      parts: z.array(resultImagePart).optional(),
+    }),
+  })
+  .refine(({ mediaResolution: hint, functionResponse: { parts } }) => {
+    if (!hint) return true;
+    if (!parts?.length) return false;
+    return parts.every(
+      (part) => !part.mediaResolution || part.mediaResolution.level === hint.level,
+    );
+  });
 const content = z.strictObject({
   role: z.enum(["user", "model"]).optional(),
   parts: z.array(z.union([textPart, imagePart, callPart, resultPart])).min(1),
