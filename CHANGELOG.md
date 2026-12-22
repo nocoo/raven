@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.0.8
+
+### Changed
+- Bump next 16.5.1 to 16.5.3
+
+### Fixed
+- Harden reasoning and function_call
+- Handle large Base64 inlineData, empty streamed finish_reason, and reasoning_text
+
 ## v4.0.7
 
 ### Changed
