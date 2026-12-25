@@ -1,5 +1,15 @@
 # Changelog
 
+## v4.0.9
+
+### Changed
+- Bump @nocoo/basalt to ^3.8.0
+- Optimize P1 Docker build & upgrade base-ci to v2026.29
+
+### Fixed
+- Bump hono to 4.13.26 and es-toolkit to 1.54.0
+- Accept resolution hints on tool result images
+
 ## v4.0.8
 
 ### Changed
