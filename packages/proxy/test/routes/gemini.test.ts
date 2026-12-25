@@ -56,6 +56,78 @@ beforeEach(() => {
     .mockRejectedValue(new Error("Unexpected upstream request"));
 });
 
+const imageResolution = { level: "MEDIA_RESOLUTION_HIGH" };
+const pixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+function imageHistory(outer: unknown, inner: unknown) {
+  return [
+    ...body.contents,
+    { role: "model", parts: [{ functionCall: { name: "read_file", id: "read1" } }] },
+    {
+      role: "model",
+      parts: [
+        {
+          mediaResolution: outer,
+          functionResponse: {
+            name: "read_file",
+            id: "read1",
+            response: { output: "file" },
+            parts: [{ inlineData: { mimeType: "image/png", data: pixel }, mediaResolution: inner }],
+          },
+        },
+      ],
+    },
+  ];
+}
+
+test("agy tool images and their replay keep the image and matched tool response", async () => {
+  const contents = imageHistory(imageResolution, imageResolution);
+  for (const replay of [false, true]) {
+    network.mockResolvedValueOnce(
+      replay ? jsonResponse(chatResponse(model)) : sseResponse(generationEvents("openai", model)),
+    );
+    const later = replay ? [{ role: "user", parts: [{ text: "Continue" }] }] : [];
+    const res = await h.request(replay ? path : streamPath, { contents: [...contents, ...later] });
+    expect(res.status).toBe(200);
+    await res.text();
+    const sent = JSON.parse(String(network.mock.calls.at(-1)?.[1]?.body));
+    expect(sent.messages.slice(2)).toEqual([
+      {
+        role: "tool",
+        tool_call_id: "read1",
+        content: '{"response":{"output":"file"},"attachments":[{"number":1}]}',
+      },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Tool result image 1" },
+          { type: "image_url", image_url: { url: `data:image/png;base64,${pixel}` } },
+        ],
+      },
+      ...(replay ? [{ role: "user", content: [{ type: "text", text: "Continue" }] }] : []),
+    ]);
+  }
+  expect(network).toHaveBeenCalledTimes(2);
+});
+
+test("malformed or conflicting tool image hints fail before dispatch", async () => {
+  for (const invalid of [
+    null,
+    1,
+    "high",
+    {},
+    { level: "high" },
+    { ...imageResolution, extra: 1 },
+  ]) {
+    for (const contents of [imageHistory(invalid, undefined), imageHistory(undefined, invalid)]) {
+      expect((await h.request(path, { contents })).status).toBe(400);
+    }
+  }
+  const contents = imageHistory(imageResolution, { level: "MEDIA_RESOLUTION_LOW" });
+  expect((await h.request(path, { contents })).status).toBe(400);
+  expect(network).not.toHaveBeenCalled();
+});
+
 afterEach(() => {
   stop();
   logEmitter.off("log", listener);
