@@ -26,23 +26,6 @@
 
 @theme inline {
   --radius-widget: var(--basalt-radius-widget);
-  --radius-island: var(--basalt-radius-island);
-  --radius-lg: var(--basalt-radius);
-  --radius-md: calc(var(--basalt-radius) - 2px);
-  --radius-sm: calc(var(--basalt-radius) - 4px);
-
-  --animate-fade-up: fade-up 0.5s ease-out both;
-}
-
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 @layer base {
@@ -63,28 +46,12 @@
   font-family: var(--font-dm-sans), var(--basalt-font-display);
 }
 
-@utility text-display {
-  @apply text-2xl md:text-3xl font-semibold font-display tracking-tight;
-}
-
-@utility text-section {
-  @apply text-base md:text-lg font-semibold font-display;
-}
-
 @utility text-card-label {
   @apply text-xs md:text-sm text-basalt-muted-foreground;
 }
 
-@utility text-body {
-  @apply text-sm;
-}
-
 @utility text-meta {
   @apply text-xs text-basalt-muted-foreground;
-}
-
-@utility text-numeric {
-  @apply text-sm font-medium tabular-nums;
 }
 
 @utility settings-grid {
@@ -94,65 +61,5 @@
   }
   & > * {
     min-width: 0;
-  }
-}
-
-button[role="combobox"][aria-controls^="radix-"] {
-  max-width: 100%;
-  gap: --spacing(2);
-  white-space: nowrap;
-}
-
-button[role="combobox"][aria-controls^="radix-"] > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-button[role="combobox"][aria-controls^="radix-"] > svg {
-  flex-shrink: 0;
-}
-
-[role="listbox"]:has([data-radix-select-viewport]) {
-  width: max-content;
-  min-width: var(--radix-select-trigger-width);
-  max-width: var(--radix-select-content-available-width);
-}
-
-[data-radix-select-viewport] [role="option"] > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@container page (width < 40rem) {
-  .dashboard-page header[aria-labelledby] > div:has(h1) {
-    flex-direction: column;
-  }
-  .dashboard-page header[aria-labelledby] > div:has(h1) > div:last-child {
-    justify-content: flex-start;
-  }
-}
-
-@container logs (width < 42rem) {
-  header[aria-labelledby] > div:has(h1) {
-    flex-direction: column;
-    gap: --spacing(2);
-  }
-  header[aria-labelledby] > div:has(h1) > div:last-child {
-    justify-content: flex-start;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    /* reduced-motion must win over inline `transition` set by libraries and component overrides */
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }

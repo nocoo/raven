@@ -85,7 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
             <ContentIsland className="relative min-w-0">
               <SetupWizard />
-              <div className="dashboard-page @container/page min-w-0 w-full">{children}</div>
+              <div className="@container/page min-w-0 w-full">{children}</div>
             </ContentIsland>
           </div>
           <LogsDock />
