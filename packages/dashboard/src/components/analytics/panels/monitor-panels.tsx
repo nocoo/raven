@@ -53,7 +53,7 @@ export function MonitorPanel({
 }) {
   return (
     <LayerCard padding="none" className={`@container/panel min-w-0 ${className}`}>
-      <LayerCard.Header className="items-center gap-3 py-3">
+      <LayerCard.Header>
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="max-w-full shrink-0 text-sm font-semibold text-basalt-foreground">
             {title}
@@ -67,11 +67,11 @@ export function MonitorPanel({
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className="size-7 text-basalt-muted-foreground"
+                    size="icon-sm"
+                    className="text-basalt-muted-foreground"
                     aria-label={`About ${title.toLowerCase()}`}
                   >
-                    <Info className="size-3.5" />
+                    <Info className="size-basalt-icon" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" align="end" className="max-w-xs text-xs">
@@ -83,7 +83,7 @@ export function MonitorPanel({
           </div>
         )}
       </LayerCard.Header>
-      <LayerCard.Well className="flex-1 py-3">{children}</LayerCard.Well>
+      <LayerCard.Well>{children}</LayerCard.Well>
     </LayerCard>
   );
 }
@@ -104,7 +104,7 @@ export function UsageMetrics({ entry }: { entry: BreakdownEntry }) {
           <dt className="sr-only">P95 latency</dt>
           <dd>P95 {formatLatency(entry.p95_latency_ms)}</dd>
         </div>
-        <div className={entry.error_count > 0 ? "text-basalt-destructive" : ""}>
+        <div className={entry.error_count > 0 ? "text-basalt-danger" : ""}>
           <dt className="sr-only">Error rate</dt>
           <dd>{formatPercent(entry.error_rate)} errors</dd>
         </div>
@@ -118,10 +118,10 @@ export function UsageMetrics({ entry }: { entry: BreakdownEntry }) {
 }
 
 export const MonitorLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <Button variant="ghost" size="sm" className="shrink-0 gap-1 text-xs" asChild>
+  <Button variant="ghost" size="sm" className="shrink-0" asChild>
     <Link prefetch={false} href={href}>
       {children}
-      <ArrowRight className="size-3.5" />
+      <ArrowRight className="size-basalt-icon" />
     </Link>
   </Button>
 );
@@ -131,7 +131,7 @@ export function ProtocolBar({ counts }: { counts: ProtocolCounts }) {
   return (
     <div
       role="img"
-      className="flex h-1.5 w-full overflow-hidden rounded-full bg-basalt-muted"
+      className="flex h-1.5 w-full overflow-hidden rounded-basalt-full bg-basalt-muted"
       aria-label="Protocol distribution"
     >
       {PROTOCOL_MODES.map((mode) => (
@@ -175,7 +175,7 @@ export function MonitorSummary({
             href={monitorHref("/requests", filters, { status: "error" })}
             className="hover:underline"
           >
-            <span className={summary.error_count > 0 ? "text-basalt-destructive" : ""}>
+            <span className={summary.error_count > 0 ? "text-basalt-danger" : ""}>
               {formatCompact(summary.error_count)} errors · {formatPercent(summary.error_rate)}
             </span>
           </Link>
@@ -241,9 +241,9 @@ export function MonitorSummary({
   return (
     <div className="grid grid-cols-1 gap-3 @min-[22rem]/page:grid-cols-2 @min-[60rem]/page:grid-cols-4">
       {stats.map((s) => (
-        <LayerCard key={s.label} padding="none" className="min-w-0 px-4 py-3">
+        <LayerCard key={s.label} padding="sm" className="min-w-0">
           <div className="flex items-center gap-2 text-xs font-medium text-basalt-muted-foreground">
-            <s.icon className="size-3.5" />
+            <s.icon className="size-basalt-icon" />
             {s.label}
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-2">
@@ -293,7 +293,7 @@ export function ProtocolDistribution({
               key={mode}
               href={monitorHref("/requests", filters, { protocol_mode: mode })}
               title={PROTOCOL_META[mode].description}
-              className="group flex items-center justify-between gap-3 rounded-md px-3 py-3 hover:bg-basalt-accent/50"
+              className="group flex items-center justify-between gap-3 rounded-basalt-md px-3 py-3 hover:bg-basalt-accent/50"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-sm font-medium">
@@ -357,7 +357,7 @@ export function BreakdownList({
     <div
       className={
         mode === "rank"
-          ? "max-h-[620px] space-y-1 overflow-y-auto"
+          ? "max-h-156 space-y-1 overflow-y-auto"
           : "max-h-72 overflow-y-auto divide-y divide-basalt-border/50"
       }
     >
@@ -391,7 +391,7 @@ export function BreakdownList({
                 />
               </div>
             ) : (
-              <div className="my-1.5">
+              <div className="my-2">
                 <ProtocolBar counts={entry} />
               </div>
             )}
@@ -400,8 +400,8 @@ export function BreakdownList({
         );
         const cls =
           mode === "rank"
-            ? `block rounded-lg border px-3 py-2 ${selected === entry.key ? "border-basalt-primary/40 bg-basalt-primary/5" : "border-transparent"}`
-            : "block rounded-md px-3 py-2";
+            ? `block rounded-basalt-md border px-3 py-2 ${selected === entry.key ? "border-basalt-primary/40 bg-basalt-primary/5" : "border-transparent"}`
+            : "block rounded-basalt-md px-3 py-2";
         const row = entry.key ? (
           <Link
             prefetch={false}
@@ -511,7 +511,7 @@ export function InvestigationPanel({
         { label: "Clients", dimension: "client" as const, tone: "info" as const, entries: clients },
       ].map((group) => (
         <section key={group.label} aria-label={group.label} className="mt-3">
-          <h3 className="mb-1.5 text-xs font-medium text-basalt-muted-foreground">{group.label}</h3>
+          <h3 className="mb-2 text-xs font-medium text-basalt-muted-foreground">{group.label}</h3>
           <div className="grid grid-cols-2 gap-2">
             {group.entries
               .filter((e) => e.key)
@@ -522,11 +522,11 @@ export function InvestigationPanel({
                   key={entry.key}
                   href={dimensionHref(group.dimension, entry.key, filters)}
                   title={entry.key}
-                  className="min-w-0 rounded-full transition-opacity hover:opacity-85"
+                  className="min-w-0 rounded-basalt-full transition-opacity hover:opacity-85"
                 >
                   <Badge
                     tone={group.tone}
-                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2 py-1 text-xs"
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2"
                   >
                     <span className="truncate">{entry.key}</span>
                     <span className="text-right tabular-nums">{formatCompact(entry.count)}</span>
@@ -549,7 +549,7 @@ export function EmptyMonitor() {
   return (
     <LayerCard className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-start gap-3">
-        <Activity className="mt-0.5 size-4 text-basalt-muted-foreground" />
+        <Activity className="mt-1 size-4 text-basalt-muted-foreground" />
         <div>
           <h2 className="text-sm font-semibold">No requests in this selection</h2>
           <p className="mt-1 text-xs text-basalt-muted-foreground">
@@ -560,7 +560,7 @@ export function EmptyMonitor() {
       </div>
       <Button variant="outline" size="sm" asChild>
         <Link href="/connect">
-          <KeyRound className="size-3.5" />
+          <KeyRound className="size-basalt-icon" />
           Connect a client
         </Link>
       </Button>

@@ -32,9 +32,9 @@ export function LogItem({ events }: { events: LogEvent[] }) {
     <Dialog>
       <DialogTrigger asChild>
         <Button
-          variant="ghost"
+          variant="secondary"
           aria-label={`View log details: ${entry.model}`}
-          className="h-auto w-full min-w-0 flex-col items-stretch gap-1 rounded-widget bg-basalt-secondary px-3 py-2 text-left font-normal"
+          className="h-auto w-full min-w-0 flex-col items-stretch gap-1 text-left font-normal"
         >
           <span className="flex min-w-0 items-center gap-2">
             <time
@@ -46,7 +46,7 @@ export function LogItem({ events }: { events: LogEvent[] }) {
             <Badge
               tone={tone}
               variant={entry.status === "error" ? "solid" : "soft"}
-              className="shrink-0 text-[11px]"
+              className="shrink-0"
             >
               {entry.status}
             </Badge>
@@ -58,14 +58,13 @@ export function LogItem({ events }: { events: LogEvent[] }) {
                 {formatLatency(entry.latencyMs)}
               </span>
             )}
-            <ChevronRight className="size-3.5 shrink-0 text-basalt-muted-foreground" />
+            <ChevronRight className="size-basalt-icon shrink-0 text-basalt-muted-foreground" />
           </span>
           <span className="flex min-w-0 items-center gap-2 text-xs text-basalt-muted-foreground">
             {!entry.system && (
               <>
                 <Badge
                   tone={entry.protocol.variant === "secondary" ? "neutral" : entry.protocol.variant}
-                  className="text-[11px]"
                   title={entry.protocol.title}
                 >
                   {entry.protocol.label}
@@ -88,7 +87,7 @@ export function LogItem({ events }: { events: LogEvent[] }) {
                 "truncate text-xs",
                 entry.status === "cancelled"
                   ? "text-basalt-muted-foreground"
-                  : "text-basalt-destructive",
+                  : "text-basalt-danger",
               )}
             >
               {entry.error}
@@ -96,7 +95,7 @@ export function LogItem({ events }: { events: LogEvent[] }) {
           )}
         </Button>
       </DialogTrigger>
-      <DialogContent size="xl" className="max-h-[85vh] overflow-y-auto space-y-4">
+      <DialogContent size="xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <DialogTitle className="min-w-0 flex-1 break-all">{entry.model}</DialogTitle>
@@ -119,7 +118,7 @@ export function LogItem({ events }: { events: LogEvent[] }) {
         </dl>
         <details>
           <summary className="cursor-pointer text-sm">Raw events · {events.length}</summary>
-          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-widget bg-basalt-secondary p-3 font-mono text-xs">
+          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-basalt-md bg-basalt-secondary p-3 font-mono text-xs">
             {JSON.stringify(events, null, 2)}
           </pre>
         </details>

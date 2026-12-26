@@ -5,9 +5,9 @@ import { cn } from "@/lib/utils";
 
 const ACCENTS = {
   default: "text-basalt-foreground",
-  danger: "text-basalt-destructive",
+  danger: "text-basalt-danger",
   warning: "text-basalt-warning",
-  success: "text-basalt-chart-5",
+  success: "text-basalt-success",
 } as const;
 
 export function StatCard({
@@ -31,26 +31,28 @@ export function StatCard({
   return (
     <LayerCard
       padding={compact ? "sm" : "md"}
-      className={cn(compact ? "flex items-center gap-2.5" : "", className ?? "")}
+      className={cn(compact ? "flex items-center gap-3" : "", className ?? "")}
     >
       <div className={compact ? "contents" : "flex items-center gap-3"}>
         <div
           className={
             compact
-              ? "flex size-8 shrink-0 items-center justify-center rounded-md bg-basalt-background"
+              ? "flex size-8 shrink-0 items-center justify-center rounded-basalt-md bg-basalt-background"
               : "flex h-9 w-9 items-center justify-center rounded-basalt-widget bg-basalt-primary/10"
           }
         >
           <Icon
             className={
-              compact ? "size-3.5 text-basalt-muted-foreground" : "h-4 w-4 text-basalt-primary"
+              compact
+                ? "size-basalt-icon text-basalt-muted-foreground"
+                : "h-4 w-4 text-basalt-primary"
             }
           />
         </div>
         <div className="min-w-0 flex-1">
           <p
             className={
-              compact ? "truncate text-[10px] text-basalt-muted-foreground" : "text-card-label"
+              compact ? "truncate text-basalt-xs text-basalt-muted-foreground" : "text-card-label"
             }
           >
             {label}
@@ -68,7 +70,7 @@ export function StatCard({
           {detail && (
             <p
               className={
-                compact ? "truncate text-[10px] text-basalt-muted-foreground" : "text-meta mt-0.5"
+                compact ? "truncate text-basalt-xs text-basalt-muted-foreground" : "text-meta mt-1"
               }
             >
               {detail}

@@ -89,11 +89,7 @@ export function CopilotModelsContent({ data, now }: { data: CopilotModel[]; now:
               {groups.length !== 1 ? "s" : ""}.
             </span>
             {newCount > 0 && (
-              <Badge
-                tone="warning"
-                variant="solid"
-                className="ml-1.5 px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide align-middle"
-              >
+              <Badge tone="warning" variant="solid" className="ml-2 uppercase align-middle">
                 {newCount} NEW
               </Badge>
             )}
@@ -101,11 +97,11 @@ export function CopilotModelsContent({ data, now }: { data: CopilotModel[]; now:
         }
         actions={
           <Button variant="outline" size="sm" onClick={handleRefresh} disabled={loading}>
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+            <RefreshCw className={`size-basalt-icon ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>
         }
       />
-      {refreshError && <p className="text-xs text-basalt-destructive">{refreshError}</p>}
+      {refreshError && <p className="text-xs text-basalt-danger">{refreshError}</p>}
 
       <div className="grid grid-cols-2 @min-[48rem]/page:grid-cols-4 gap-3">
         <StatCard icon={Boxes} label="Models" value={data.length.toLocaleString()} />
@@ -124,59 +120,69 @@ export function CopilotModelsContent({ data, now }: { data: CopilotModel[]; now:
       </div>
 
       {groups.map(({ vendor, models, newCount: vendorNewCount }) => (
-        <LayerCard key={vendor} padding="none" className="overflow-hidden">
-          <LayerCard.Header className="items-center">
-            <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+        <LayerCard key={vendor} padding="none">
+          <LayerCard.Header>
+            <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
               <SectionIcon icon={Boxes} tone="purple" /> {vendor}
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               {vendorNewCount > 0 && (
-                <Badge
-                  tone="warning"
-                  variant="solid"
-                  className="px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide"
-                >
+                <Badge tone="warning" variant="solid" className="uppercase">
                   {vendorNewCount} NEW
                 </Badge>
               )}
               <Badge tone="neutral">{models.length}</Badge>
             </div>
           </LayerCard.Header>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" data-basalt-table-container="" data-edge="attached">
             <Table className="table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[22%]">Model ID</TableHead>
-                  <TableHead className="hidden sm:table-cell w-[13%]">Name</TableHead>
-                  <TableHead className="hidden xl:table-cell w-[8%]">Version</TableHead>
-                  <TableHead className="hidden xl:table-cell w-[10%]">Family</TableHead>
-                  <TableHead className="hidden md:table-cell w-[10%]">Type</TableHead>
-                  <TableHead className="w-[11%] text-right">Context</TableHead>
-                  <TableHead className="hidden sm:table-cell w-[10%] text-right">
+                  <TableHead style={{ width: "22%" }}>Model ID</TableHead>
+                  <TableHead className="hidden sm:table-cell" style={{ width: "13%" }}>
+                    Name
+                  </TableHead>
+                  <TableHead className="hidden xl:table-cell" style={{ width: "8%" }}>
+                    Version
+                  </TableHead>
+                  <TableHead className="hidden xl:table-cell" style={{ width: "10%" }}>
+                    Family
+                  </TableHead>
+                  <TableHead className="hidden md:table-cell" style={{ width: "10%" }}>
+                    Type
+                  </TableHead>
+                  <TableHead className="text-right" style={{ width: "11%" }}>
+                    Context
+                  </TableHead>
+                  <TableHead className="hidden sm:table-cell text-right" style={{ width: "10%" }}>
                     Max Output
                   </TableHead>
-                  <TableHead className="hidden lg:table-cell w-[8%]">Picker</TableHead>
-                  <TableHead className="hidden lg:table-cell w-[8%]">Preview</TableHead>
+                  <TableHead className="hidden lg:table-cell" style={{ width: "8%" }}>
+                    Picker
+                  </TableHead>
+                  <TableHead className="hidden lg:table-cell" style={{ width: "8%" }}>
+                    Preview
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {models.map((m) => (
                   <TableRow key={m.id}>
                     <TableCell className="truncate">
-                      <span className="inline-flex items-center gap-1.5 max-w-full">
+                      <span className="inline-flex items-center gap-2 max-w-full">
                         {isNewModel(m.first_seen_at, now) &&
                           typeof m.first_seen_at === "number" && (
                             <Badge
                               tone="warning"
                               variant="solid"
                               title={`First seen ${new Date(m.first_seen_at).toISOString().slice(0, 10)}`}
-                              className="shrink-0 px-1.5 py-0 text-[10px] font-semibold uppercase tracking-wide"
+                              className="shrink-0 uppercase"
                             >
                               NEW
                             </Badge>
                           )}
                         <span className="font-mono text-xs truncate">{m.id}</span>
-                        <CopyButton value={m.id} ariaLabel={`Copy ${m.id}`} className="h-5 w-5" />
+                        <CopyButton value={m.id} ariaLabel={`Copy ${m.id}`} />
                       </span>
                     </TableCell>
                     <TableCell className="hidden sm:table-cell font-medium truncate">

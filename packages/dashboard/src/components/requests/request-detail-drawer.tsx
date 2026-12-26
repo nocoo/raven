@@ -12,10 +12,11 @@ import {
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { CodeHighlighted } from "@nocoo/basalt/components/code";
-import { Copy, Terminal, TriangleAlert } from "@nocoo/basalt/icons";
+import { Terminal, TriangleAlert } from "@nocoo/basalt/icons";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { IPLookup } from "@/components/analytics/panels/ip-management";
+import { CopyButton } from "@/components/copy-button";
 import { IdentityHint } from "@/components/identity-hint";
 import { LocalTime } from "@/components/local-time";
 import { useLogDock } from "@/components/logs/log-dock-context";
@@ -49,7 +50,7 @@ function DetailRows({ rows }: { rows: RowSpec[] }) {
         value === null || value === undefined || value === "" ? null : (
           <div
             key={label}
-            className="flex justify-between items-start gap-4 py-1.5 border-b border-basalt-border/30 last:border-0"
+            className="flex justify-between items-start gap-4 py-2 border-b border-basalt-border/30 last:border-0"
           >
             <span className="text-xs text-basalt-muted-foreground shrink-0">{label}</span>
             <span className={`min-w-0 break-words text-xs text-right ${mono ? "font-mono" : ""}`}>
@@ -169,7 +170,7 @@ export function RequestDetailDrawer({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="px-4 pb-4 space-y-4">
+        <div className="space-y-4">
           <LayerCard padding="sm" className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -206,22 +207,15 @@ export function RequestDetailDrawer({
             <span className="font-mono text-xs text-basalt-muted-foreground truncate flex-1">
               {request.id}
             </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void navigator.clipboard?.writeText(request.id).catch(() => undefined)}
-              aria-label="Copy request ID"
-            >
-              <Copy className="size-3" />
-            </Button>
+            <CopyButton value={request.id} ariaLabel="Copy request ID" />
           </div>
 
           <section>
             <h4 className="text-xs font-medium text-basalt-foreground mb-2">Timing</h4>
-            <div className="h-6 flex rounded overflow-hidden bg-basalt-muted text-xs mb-1">
+            <div className="h-6 flex rounded-basalt-xs overflow-hidden bg-basalt-muted text-xs mb-1">
               {request.ttft_ms != null && ttftPct > 0 && (
                 <div
-                  className="flex items-center justify-center bg-basalt-chart-2 text-white"
+                  className="flex items-center justify-center bg-basalt-chart-2 text-basalt-on-solid"
                   style={{ width: `${ttftPct}%` }}
                   title={`TTFT: ${formatLatency(request.ttft_ms)}`}
                 >
@@ -230,7 +224,7 @@ export function RequestDetailDrawer({
               )}
               {request.processing_ms != null && procPct > 0 && (
                 <div
-                  className="flex items-center justify-center bg-basalt-chart-3 text-white"
+                  className="flex items-center justify-center bg-basalt-chart-3 text-basalt-on-solid"
                   style={{ width: `${procPct}%` }}
                   title={`Processing: ${formatLatency(request.processing_ms)}`}
                 >
@@ -238,7 +232,7 @@ export function RequestDetailDrawer({
                 </div>
               )}
               <div
-                className="flex flex-1 items-center justify-center bg-basalt-chart-1 text-white"
+                className="flex flex-1 items-center justify-center bg-basalt-chart-1 text-basalt-on-solid"
                 title={`Total: ${formatLatency(request.latency_ms)}`}
               >
                 {formatLatency(request.latency_ms)}
@@ -313,7 +307,7 @@ export function RequestDetailDrawer({
               ]}
             />
             {request.session_id && isJsonSession && (
-              <div className="py-1.5">
+              <div className="py-2">
                 <div className="text-xs text-basalt-muted-foreground mb-1">Session</div>
                 <CodeHighlighted
                   code={formatJson(request.session_id)}
@@ -332,12 +326,17 @@ export function RequestDetailDrawer({
               ]}
             />
             {request.error_message && (
-              <div className="mt-2 p-2 rounded bg-basalt-destructive/10 border border-basalt-destructive/20">
-                <p className="text-xs font-medium text-basalt-destructive mb-1">Error</p>
-                <p className="text-xs text-basalt-destructive/80 font-mono whitespace-pre-wrap break-all">
-                  {request.error_message}
-                </p>
-              </div>
+              <Banner
+                tone="danger"
+                size="sm"
+                title="Error"
+                description={
+                  <span className="font-mono text-xs whitespace-pre-wrap break-all">
+                    {request.error_message}
+                  </span>
+                }
+                className="mt-2"
+              />
             )}
           </section>
 
@@ -351,7 +350,7 @@ export function RequestDetailDrawer({
                 openLogs(request.id);
               }}
             >
-              <Terminal className="size-3 mr-1.5" />
+              <Terminal className="size-basalt-icon" />
               View in Live Logs
             </Button>
           </div>

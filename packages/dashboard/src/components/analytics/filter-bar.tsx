@@ -40,7 +40,7 @@ function FilterSelect({
   ariaLabel,
   placeholder,
   options,
-  className = "w-auto text-xs min-w-[140px]",
+  className = "w-auto min-w-36",
   title,
 }: {
   value: string;
@@ -190,7 +190,7 @@ export function FilterBar({
                 }
                 ariaLabel="Filter by API key"
                 placeholder="All keys"
-                className="w-auto min-w-[140px] max-w-64 text-xs"
+                className="w-auto min-w-36 max-w-64"
                 title={filters.key_id ? keyIdentity(filters.key_id) : undefined}
                 options={keys.map((k) => ({
                   value: k.id,
@@ -223,7 +223,7 @@ export function FilterBar({
               onChange={(v) => setDim("status", v)}
               ariaLabel="Filter by status"
               placeholder="All statuses"
-              className="w-auto text-xs min-w-[120px]"
+              className="w-auto min-w-32"
               options={strOpts(["success", "error", "cancelled", "denied"])}
             />
             <FilterSelect
@@ -233,7 +233,7 @@ export function FilterBar({
               }
               ariaLabel="Filter by stream"
               placeholder="All modes"
-              className="w-auto text-xs min-w-[130px]"
+              className="w-auto min-w-32"
               options={[
                 { value: "true", label: "Streaming" },
                 { value: "false", label: "Synchronous" },
@@ -250,16 +250,12 @@ export function FilterBar({
             onClick={refresh}
             aria-label="Refresh monitoring data"
           >
-            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`size-basalt-icon ${refreshing ? "animate-spin" : ""}`} />
             Refresh
           </Button>
           {autoRefresh && (
             <Select value={refreshInterval} onValueChange={setRefreshInterval}>
-              <SelectTrigger
-                size="sm"
-                className="w-auto text-xs"
-                aria-label="Auto-refresh interval"
-              >
+              <SelectTrigger size="sm" className="w-auto" aria-label="Auto-refresh interval">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -273,9 +269,9 @@ export function FilterBar({
         </div>
 
         {activeChips.length > 0 && (
-          <div className="flex items-center gap-1.5 ml-auto">
+          <div className="flex items-center gap-2 ml-auto">
             <span className="text-xs text-basalt-muted-foreground">
-              <Filter className="inline size-3 mr-0.5" />
+              <Filter className="inline size-3 mr-1" />
               {activeChips.length} active
             </span>
             <Button variant="ghost" size="sm" onClick={resetFilters}>
@@ -318,10 +314,11 @@ export function FilterBar({
                   id={id}
                   key={`${name}-${filters[name]}`}
                   name={name}
+                  size="sm"
                   aria-label={ariaLabel}
                   defaultValue={filters[name] ?? ""}
                   placeholder={placeholder}
-                  className={`h-8 ${width} text-xs`}
+                  className={width}
                 />
               </label>
             ))}
@@ -333,7 +330,7 @@ export function FilterBar({
       )}
 
       {activeChips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {activeChips.map((chip) => (
             <FilterChip
               key={chip.key}

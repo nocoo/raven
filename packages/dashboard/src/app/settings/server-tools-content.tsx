@@ -73,7 +73,7 @@ export function ServerToolsContent({
       >
         <SettingNote>Run web search through Tavily for Copilot requests.</SettingNote>
         {toggleAction.error ? (
-          <p role="alert" className="text-xs text-basalt-destructive">
+          <p role="alert" className="text-xs text-basalt-danger">
             {toggleAction.error}
           </p>
         ) : null}
@@ -88,22 +88,24 @@ export function ServerToolsContent({
             <div className="space-y-3 pt-3">
               <div className="flex gap-2">
                 <Input
+                  size="sm"
                   type="password"
                   aria-label="Tavily API key"
                   placeholder={hasKey ? "Update API key..." : "Enter Tavily API key..."}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   disabled={keyAction.saving}
-                  className="h-8 flex-1 text-xs"
+                  className="flex-1"
                 />
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={onSaveKey}
-                  disabled={keyAction.saving || !apiKey.trim()}
-                  className="h-8 shrink-0 px-3 text-xs"
+                  loading={keyAction.saving}
+                  disabled={!apiKey.trim()}
+                  className="shrink-0"
                 >
-                  {keyAction.saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
+                  Save
                 </Button>
               </div>
               <SettingNote>
@@ -121,7 +123,7 @@ export function ServerToolsContent({
           </CollapsibleContent>
         </Collapsible>
         {keyAction.error ? (
-          <p role="alert" className="text-xs text-basalt-destructive">
+          <p role="alert" className="text-xs text-basalt-danger">
             {keyAction.error}
           </p>
         ) : null}

@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nocoo/basalt/components/select";
-import { CheckCircle, Loader2, Network, Route, XCircle } from "@nocoo/basalt/icons";
+import { CheckCircle, Network, Route, XCircle } from "@nocoo/basalt/icons";
 import { useState } from "react";
 import { SettingNote, SettingsCard, useSettingAction } from "./settings-ui";
 
@@ -47,7 +47,7 @@ function PolicySelect({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="min-w-0 break-words text-sm">{label}</span>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={`${label} proxy policy`} className="w-[160px] h-8 text-xs">
+        <SelectTrigger size="sm" aria-label={`${label} proxy policy`} className="w-40">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -144,19 +144,18 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
         title="Proxy"
         description="SOCKS5 outbound connections."
         actions={
-          <Button size="sm" onClick={onSave} disabled={saving} className="h-8 text-xs">
-            {saving ? <Loader2 className="mr-1.5 h-3 w-3 animate-spin" /> : null}
+          <Button size="sm" onClick={onSave} loading={saving}>
             Save
           </Button>
         }
       />
       {saveSuccess && (
-        <span className="flex items-center gap-1 text-xs text-basalt-chart-5">
+        <span className="flex items-center gap-1 text-xs text-basalt-success">
           <CheckCircle className="h-3 w-3" /> Settings saved
         </span>
       )}
       {error && (
-        <span role="alert" className="flex items-center gap-1 text-xs text-basalt-destructive">
+        <span role="alert" className="flex items-center gap-1 text-xs text-basalt-danger">
           <XCircle className="h-3 w-3" /> {error}
         </span>
       )}
@@ -177,7 +176,7 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
         >
           {data.enabled && (
             <p
-              className={`text-xs ${data.bridgeStatus === "running" ? "text-basalt-success" : "text-basalt-destructive"}`}
+              className={`text-xs ${data.bridgeStatus === "running" ? "text-basalt-success" : "text-basalt-danger"}`}
             >
               Bridge: {data.bridgeStatus}
             </p>
@@ -189,10 +188,11 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
               </Label>
               <Input
                 id="socks5-host"
+                size="sm"
                 value={form.host}
                 onChange={(e) => patch({ host: e.target.value })}
                 placeholder="proxy.example.com"
-                className="h-8 text-xs font-mono"
+                className="font-mono"
                 disabled={saving}
               />
             </div>
@@ -202,11 +202,12 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
               </Label>
               <Input
                 id="socks5-port"
+                size="sm"
                 value={form.port}
                 onChange={(e) => patch({ port: e.target.value })}
                 placeholder="1080"
                 type="number"
-                className="h-8 text-xs font-mono"
+                className="font-mono"
                 disabled={saving}
               />
             </div>
@@ -224,10 +225,11 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                   </Label>
                   <Input
                     id="socks5-username"
+                    size="sm"
                     value={form.username}
                     onChange={(e) => patch({ username: e.target.value })}
                     placeholder="username"
-                    className="h-8 text-xs font-mono"
+                    className="font-mono"
                     disabled={saving}
                   />
                 </div>
@@ -238,6 +240,7 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                   <div className="flex gap-1">
                     <Input
                       id="socks5-password"
+                      size="sm"
                       type="password"
                       value={form.password}
                       onChange={(e) => patch({ password: e.target.value, passwordState: "edited" })}
@@ -248,25 +251,25 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                             ? "••••••••"
                             : "password"
                       }
-                      className="h-8 text-xs font-mono flex-1"
+                      className="flex-1 font-mono"
                       disabled={saving}
                     />
                     {(data.hasPassword || form.passwordState === "edited") &&
                       form.passwordState !== "cleared" && (
                         <Button
-                          size="sm"
+                          size="icon-sm"
                           variant="ghost"
-                          className="h-8 px-2 text-xs text-basalt-muted-foreground hover:text-basalt-destructive"
+                          className="text-basalt-muted-foreground hover:text-basalt-danger"
                           onClick={() => patch({ password: "", passwordState: "cleared" })}
                           aria-label="Clear proxy password"
                           disabled={saving}
                         >
-                          <XCircle className="h-3 w-3" />
+                          <XCircle className="size-basalt-icon" />
                         </Button>
                       )}
                   </div>
                   {form.passwordState === "cleared" && (
-                    <p className="text-xs text-basalt-warning mt-0.5">
+                    <p className="text-xs text-basalt-warning mt-1">
                       Password will be cleared on save
                     </p>
                   )}
@@ -280,15 +283,14 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
               size="sm"
               variant="outline"
               onClick={onTest}
-              disabled={testing || !form.host.trim() || !form.port}
-              className="h-8 text-xs"
+              loading={testing}
+              disabled={!form.host.trim() || !form.port}
             >
-              {testing ? <Loader2 className="h-3 w-3 animate-spin mr-1.5" /> : null}
               Test Connection
             </Button>
             {testResult && (
               <span
-                className={`text-xs flex items-center gap-1 ${testResult.success ? "text-basalt-chart-5" : "text-basalt-destructive"}`}
+                className={`text-xs flex items-center gap-1 ${testResult.success ? "text-basalt-success" : "text-basalt-danger"}`}
               >
                 {testResult.success ? (
                   <>

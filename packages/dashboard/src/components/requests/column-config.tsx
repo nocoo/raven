@@ -55,7 +55,7 @@ export function ColumnConfig({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" aria-label="Configure columns">
-          <Settings2 className="size-3.5 mr-1.5" />
+          <Settings2 className="size-basalt-icon" />
           Columns
         </Button>
       </DropdownMenuTrigger>

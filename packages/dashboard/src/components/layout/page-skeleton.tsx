@@ -43,7 +43,7 @@ function SummarySkeleton() {
   return (
     <div className="grid grid-cols-1 gap-3 @min-[22rem]/page:grid-cols-2 @min-[60rem]/page:grid-cols-4">
       {repeat(4).map((i) => (
-        <LayerCard key={i} padding="none" className="space-y-3 px-4 py-3">
+        <LayerCard key={i} padding="sm" className="space-y-3">
           <Skeleton className="h-3 w-24" />
           <Skeleton className="h-7 w-28" />
           <Skeleton className="h-3 w-36" />
@@ -62,7 +62,7 @@ function PanelSkeleton({ children }: { children: ReactNode }) {
           <Skeleton className="h-3 w-3/4" />
         </div>
       </LayerCard.Header>
-      <LayerCard.Well className="space-y-4 py-3">{children}</LayerCard.Well>
+      <LayerCard.Well className="space-y-4">{children}</LayerCard.Well>
     </LayerCard>
   );
 }
@@ -85,14 +85,16 @@ const ChartSkeleton = () => (
 );
 
 const TableSkeleton = () => (
-  <LayerCard padding="none" className="divide-y divide-basalt-border/50 overflow-hidden">
-    {repeat(8).map((i) => (
-      <div key={i} className="grid grid-cols-4 items-center gap-4 p-4">
-        {repeat(4).map((j) => (
-          <Skeleton key={j} className="h-4 w-3/4" />
-        ))}
-      </div>
-    ))}
+  <LayerCard padding="none">
+    <div className="divide-y divide-basalt-border/50">
+      {repeat(8).map((i) => (
+        <div key={i} className="grid grid-cols-4 items-center gap-4 p-4">
+          {repeat(4).map((j) => (
+            <Skeleton key={j} className="h-4 w-3/4" />
+          ))}
+        </div>
+      ))}
+    </div>
   </LayerCard>
 );
 
@@ -156,7 +158,7 @@ const UsageLoading = ({ title }: { title: string }) => (
 
 const RoutingLoading = ({ title }: { title: string }) => (
   <LoadingPage title={title}>
-    <div className="routing-workbench">
+    <div className="space-y-4">
       <LayerCard>
         <RowsSkeleton count={2} />
       </LayerCard>

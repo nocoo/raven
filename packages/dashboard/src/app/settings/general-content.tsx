@@ -16,16 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nocoo/basalt/components/select";
-import {
-  Database,
-  Globe,
-  Loader2,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-  Tags,
-  Zap,
-} from "@nocoo/basalt/icons";
+import { Database, Globe, RotateCcw, Save, ShieldCheck, Tags, Zap } from "@nocoo/basalt/icons";
 import { useState } from "react";
 import { IPPolicyDialog } from "@/components/analytics/panels/ip-management";
 import { useHistoryRetention } from "@/hooks/use-history-retention";
@@ -68,23 +59,14 @@ const OPTIMIZATION_ITEMS = [
   },
 ];
 
-const SOURCE_BADGES: Record<string, { label: string; className: string }> = {
-  override: {
-    label: "Override",
-    className: "bg-basalt-info/15 text-basalt-info border-basalt-info/20",
-  },
-  local: {
-    label: "Local",
-    className: "bg-basalt-chart-5/15 text-basalt-chart-5 border-basalt-chart-5/20",
-  },
-  aur: {
-    label: "AUR",
-    className: "bg-basalt-chart-14/15 text-basalt-chart-14 border-basalt-chart-14/20",
-  },
-  fallback: {
-    label: "Fallback",
-    className: "bg-basalt-warning/15 text-basalt-warning border-basalt-warning/20",
-  },
+const SOURCE_BADGES: Record<
+  string,
+  { label: string; tone: "info" | "success" | "neutral" | "warning" }
+> = {
+  override: { label: "Override", tone: "info" },
+  local: { label: "Local", tone: "success" },
+  aur: { label: "AUR", tone: "neutral" },
+  fallback: { label: "Fallback", tone: "warning" },
 };
 
 function VersionRow({
@@ -121,21 +103,19 @@ function VersionRow({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">{label}</span>
-            <Badge
-              variant="outline"
-              className={`px-1.5 py-0 text-xs font-normal ${badge?.className ?? ""}`}
-            >
+            <Badge tone={badge?.tone ?? "warning"} variant="soft">
               {badge?.label}
             </Badge>
           </div>
-          <p className="mt-0.5 text-xs text-basalt-muted-foreground">{description}</p>
+          <p className="mt-1 text-xs text-basalt-muted-foreground">{description}</p>
         </div>
-        <code className="shrink-0 rounded bg-basalt-muted px-2 py-1 font-mono text-xs text-basalt-muted-foreground">
+        <code className="shrink-0 rounded-basalt-xs bg-basalt-muted px-2 py-1 font-mono text-xs text-basalt-muted-foreground">
           {info.effective}
         </code>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          size="sm"
           aria-label={label}
           value={value}
           onChange={(e) => {
@@ -143,17 +123,17 @@ function VersionRow({
             setError(null);
           }}
           placeholder={info.effective}
-          className="h-8 max-w-60 font-mono text-xs"
+          className="max-w-60 font-mono"
         />
         <Button
           size="sm"
           variant="outline"
           onClick={onSave}
           disabled={saving || !isDirty || !value.trim()}
-          className="h-8 px-3 text-xs"
+          loading={saving}
+          icon={<Save className="size-basalt-icon" />}
         >
-          {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-          <span className="ml-1.5">Save</span>
+          Save
         </Button>
         {info.override !== null && (
           <Button
@@ -161,14 +141,14 @@ function VersionRow({
             variant="ghost"
             onClick={onReset}
             disabled={saving}
-            className="h-8 px-3 text-xs text-basalt-muted-foreground"
+            icon={<RotateCcw className="size-basalt-icon" />}
+            className="text-basalt-muted-foreground"
           >
-            <RotateCcw className="h-3 w-3" />
-            <span className="ml-1.5">Reset</span>
+            Reset
           </Button>
         )}
       </div>
-      {error ? <p className="text-xs text-basalt-destructive">{error}</p> : null}
+      {error ? <p className="text-xs text-basalt-danger">{error}</p> : null}
     </div>
   );
 }
@@ -247,7 +227,7 @@ function CorsCard({ data }: { data: CorsInfo }) {
       </Collapsible>
       {enabled && origins.length === 0 && <SettingNote>Empty list allows all origins.</SettingNote>}
       {error ? (
-        <p role="alert" className="text-xs text-basalt-destructive">
+        <p role="alert" className="text-xs text-basalt-danger">
           {error}
         </p>
       ) : null}
@@ -292,7 +272,7 @@ export function GeneralSettingsContent({ data }: { data: SettingsData }) {
           kept.
         </p>
         {retention.error && (
-          <p role="alert" className="text-xs text-basalt-destructive">
+          <p role="alert" className="text-xs text-basalt-danger">
             {retention.error}
           </p>
         )}

@@ -35,7 +35,7 @@ export function SentinelStatusPanel({
     return (
       <SectionRule title="Token Refresh Sentinel">
         <LayerCard>
-          <p className="text-meta text-basalt-destructive">
+          <p className="text-meta text-basalt-danger">
             Failed to load: {String(error.message ?? error)}
           </p>
         </LayerCard>
@@ -74,10 +74,10 @@ export function SentinelStatusPanel({
   return (
     <SectionRule title="Token Refresh Sentinel">
       {error && (
-        <p className="text-meta text-basalt-destructive">Stale: {String(error.message ?? error)}</p>
+        <p className="text-meta text-basalt-danger">Stale: {String(error.message ?? error)}</p>
       )}
       <LayerCard padding="none">
-        <LayerCard.Header className="flex items-center justify-between gap-2">
+        <LayerCard.Header>
           <span className="text-sm font-semibold text-basalt-foreground">
             Copilot Token Lifecycle
           </span>

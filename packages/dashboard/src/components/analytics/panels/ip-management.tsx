@@ -81,11 +81,10 @@ export function IPPolicyDialog({
     <DialogTrigger asChild>
       <Button
         variant={iconOnly ? "ghost" : "outline"}
-        size={iconOnly ? "icon" : "sm"}
-        className={iconOnly ? "size-8" : undefined}
+        size={iconOnly ? "icon-sm" : "sm"}
         aria-label={label}
       >
-        <ShieldCheck className="size-3.5" />
+        <ShieldCheck className="size-basalt-icon" />
         {!iconOnly && label}
       </Button>
     </DialogTrigger>
@@ -129,7 +128,7 @@ export function IPPolicyDialog({
                 onCheckedChange={(enabled) => setPolicy({ ...policy, enabled })}
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <Label htmlFor={`${id}-ranges`}>Allowed IPs and networks</Label>
               <Textarea
                 id={`${id}-ranges`}
@@ -138,7 +137,7 @@ export function IPPolicyDialog({
                 onChange={(event) => setRanges(event.target.value)}
                 disabled={busy}
                 placeholder={"192.0.2.1\n2001:db8::/32"}
-                className="font-mono text-sm"
+                className="font-mono"
               />
               <p className="text-xs text-basalt-muted-foreground">
                 One IPv4 / IPv6 address, CIDR or range per line. Unknown sources are denied when
@@ -148,7 +147,7 @@ export function IPPolicyDialog({
             {!keyId && (
               <details>
                 <summary className="cursor-pointer text-sm">Trusted reverse proxies</summary>
-                <div className="space-y-1.5 pt-3">
+                <div className="space-y-2 pt-3">
                   <Label htmlFor={`${id}-trusted`}>Proxy addresses and networks</Label>
                   <Textarea
                     id={`${id}-trusted`}
@@ -157,7 +156,7 @@ export function IPPolicyDialog({
                     onChange={(event) => setTrusted(event.target.value)}
                     disabled={busy}
                     placeholder={"127.0.0.1\n::1"}
-                    className="font-mono text-sm"
+                    className="font-mono"
                   />
                   <p className="text-xs text-basalt-muted-foreground">
                     Only these peers may supply X-Forwarded-For. Proxies must append the actual peer
@@ -174,7 +173,7 @@ export function IPPolicyDialog({
           </p>
         )}
         {error && (
-          <p role="alert" className="text-sm text-basalt-destructive">
+          <p role="alert" className="text-sm text-basalt-danger">
             {error}
           </p>
         )}
@@ -217,13 +216,13 @@ export function IPLookup({ ip }: { ip: string }) {
         <code className="break-all text-sm">{ip || "Unknown IP"}</code>
         {ip && (
           <Button size="sm" variant="outline" loading={busy} onClick={lookup}>
-            <MapPin className="size-3.5" />
+            <MapPin className="size-basalt-icon" />
             {result ? "Refresh location" : "Look up location"}
           </Button>
         )}
       </div>
       {error && (
-        <p role="alert" className="text-xs text-basalt-destructive">
+        <p role="alert" className="text-xs text-basalt-danger">
           {error}
         </p>
       )}

@@ -115,7 +115,7 @@ export function UsageDistribution({
               <div
                 key={slice.key === null ? "others" : `entry:${slice.key}`}
                 tabIndex={isKey && slice.key ? 0 : undefined}
-                className={`flex min-h-8 items-center gap-2 rounded-md px-1 py-1.5 text-xs ${selected === slice.key ? "bg-basalt-accent" : ""}`}
+                className={`flex min-h-8 items-center gap-2 rounded-basalt-md px-2 py-2 text-xs ${selected === slice.key ? "bg-basalt-accent" : ""}`}
               >
                 <span
                   className="size-2 shrink-0 rounded-full"

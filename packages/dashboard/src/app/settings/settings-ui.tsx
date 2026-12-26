@@ -71,8 +71,8 @@ export function SettingsCard({
 }) {
   return (
     <LayerCard className="min-w-0">
-      <LayerCard.Header className="items-center gap-3">
-        <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+      <LayerCard.Header>
+        <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
           <SectionIcon icon={icon} tone={tone} />
           {title}
         </h2>
@@ -106,7 +106,7 @@ export function SettingToggleRow({
   return (
     <div className="space-y-2">
       <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <Label htmlFor={id} className="max-w-full shrink-0 cursor-pointer text-sm font-medium">
             {label}
           </Label>
@@ -121,7 +121,7 @@ export function SettingToggleRow({
           <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
         </div>
       </div>
-      {error ? <p className="text-xs text-basalt-destructive">{error}</p> : null}
+      {error ? <p className="text-xs text-basalt-danger">{error}</p> : null}
     </div>
   );
 }
@@ -218,14 +218,14 @@ export function SettingListItem({
     <LayerCard.Well className="flex items-center gap-2">
       <code className="min-w-0 flex-1 break-all font-mono text-xs">{value}</code>
       <Button
-        size="icon"
+        size="icon-sm"
         variant="ghost"
-        className="h-6 w-6 text-basalt-muted-foreground hover:text-basalt-destructive"
+        className="text-basalt-muted-foreground hover:text-basalt-danger"
         onClick={onRemove}
         disabled={disabled}
         aria-label={`Remove ${value}`}
       >
-        <Trash2 className="h-3 w-3" />
+        <Trash2 className="size-basalt-icon" />
       </Button>
     </LayerCard.Well>
   );
@@ -249,6 +249,7 @@ export function SettingAddRow({
   return (
     <div className="flex items-center gap-2">
       <Input
+        size="sm"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
@@ -258,7 +259,7 @@ export function SettingAddRow({
           }
         }}
         placeholder={placeholder}
-        className="h-8 flex-1 font-mono text-xs"
+        className="flex-1 font-mono"
         disabled={disabled}
       />
       <Button
@@ -266,10 +267,10 @@ export function SettingAddRow({
         variant="outline"
         onClick={onAdd}
         disabled={disabled || !value.trim()}
-        className="h-8 px-3 text-xs"
+        loading={saving}
+        icon={<Plus className="size-basalt-icon" />}
       >
-        {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-        <span className="ml-1.5">Add</span>
+        Add
       </Button>
     </div>
   );

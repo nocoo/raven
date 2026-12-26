@@ -361,9 +361,9 @@ function StatsSections({
       )}
 
       {!hasData && !hasSessions && (
-        <div className="flex items-center justify-center rounded-md border border-dashed py-8 text-xs text-basalt-muted-foreground">
-          Stats will appear as requests arrive
-        </div>
+        <LayerCard padding="none">
+          <LayerCard.Empty title="Stats will appear as requests arrive" />
+        </LayerCard>
       )}
     </>
   );
@@ -393,7 +393,7 @@ export function LogsStats({ events }: { events: LogEvent[] }) {
 
       <LayerCard
         padding="none"
-        className="@min-[42rem]/logs:hidden -order-1 shrink-0 overflow-y-auto max-h-[50%]"
+        className="@min-[42rem]/logs:hidden -order-1 shrink-0 overflow-y-auto max-h-1/2"
       >
         <button
           type="button"

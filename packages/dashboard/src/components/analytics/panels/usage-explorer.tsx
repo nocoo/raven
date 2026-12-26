@@ -69,7 +69,7 @@ export function UsageExplorer({
 
   return (
     <Tabs value={tab} onValueChange={select} activationMode="manual" className="min-w-0">
-      <div className="overflow-x-auto pb-0.5">
+      <div className="overflow-x-auto pb-1">
         <TabsList
           aria-label={isKey ? "Select API key" : "Select model"}
           className="w-max min-w-full flex-nowrap"
@@ -155,7 +155,7 @@ export function UsageExplorer({
                       )}
                     </h3>
                     {isKey && (nameGroup || selected?.startsWith("legacy:")) && (
-                      <Badge tone="warning" className="mt-1 text-xs">
+                      <Badge tone="warning" className="mt-1">
                         Historical name group · may contain multiple keys
                       </Badge>
                     )}

@@ -27,15 +27,15 @@ export function CopyButton({ value, className, ariaLabel = "Copy to clipboard" }
   return (
     <Button
       variant="ghost"
-      size="icon"
+      size="icon-sm"
       onClick={handleCopy}
       className={cn("text-basalt-muted-foreground hover:text-basalt-foreground", className)}
       aria-label={ariaLabel}
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5 text-basalt-chart-5" strokeWidth={1.5} />
+        <Check className="size-basalt-icon text-basalt-success" />
       ) : (
-        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+        <Copy className="size-basalt-icon" />
       )}
     </Button>
   );

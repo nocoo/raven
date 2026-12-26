@@ -24,8 +24,8 @@ import { getDefaultVisibleColumns } from "./column-config";
 type SortColumn = "timestamp" | "latency_ms" | "total_tokens" | "ttft_ms" | "processing_ms";
 
 const truncate = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
-const mono = "px-3 py-2.5 font-mono text-xs text-basalt-muted-foreground tabular-nums";
-const muted = "px-3 py-2.5 text-xs text-basalt-muted-foreground";
+const mono = "font-mono text-xs text-basalt-muted-foreground tabular-nums";
+const muted = "text-xs text-basalt-muted-foreground";
 
 const COLUMNS: ReadonlyArray<{
   key: string;
@@ -38,7 +38,7 @@ const COLUMNS: ReadonlyArray<{
     key: "timestamp",
     label: "Time",
     sort: "timestamp",
-    cellClass: "px-3 py-2.5 text-xs text-basalt-muted-foreground tabular-nums whitespace-nowrap",
+    cellClass: "text-xs text-basalt-muted-foreground tabular-nums whitespace-nowrap",
     render: (r) => (
       <Button
         variant="ghost"
@@ -53,35 +53,29 @@ const COLUMNS: ReadonlyArray<{
   {
     key: "model",
     label: "Model",
-    cellClass:
-      "px-3 py-2.5 font-mono text-xs font-medium text-basalt-foreground max-w-[160px] truncate",
+    cellClass: "font-mono text-xs font-medium text-basalt-foreground max-w-40 truncate",
     render: (r) => r.model,
   },
   {
     key: "path",
     label: "Path",
-    cellClass: `${mono} max-w-[120px] truncate`,
+    cellClass: `${mono} max-w-32 truncate`,
     render: (r) => truncate(r.path, 24),
   },
   {
     key: "client_format",
     label: "Format",
-    cellClass: "px-3 py-2.5",
-    render: (r) => (
-      <Badge tone="neutral" className="text-xs">
-        {r.client_format}
-      </Badge>
-    ),
+    cellClass: "",
+    render: (r) => <Badge tone="neutral">{r.client_format}</Badge>,
   },
   {
     key: "status",
     label: "Status",
-    cellClass: "px-3 py-2.5",
+    cellClass: "",
     render: (r) => (
       <Badge
         tone={r.status === "success" ? "success" : r.status === "cancelled" ? "neutral" : "danger"}
         variant={r.status !== "success" && r.status !== "cancelled" ? "solid" : "soft"}
-        className="text-xs"
       >
         {r.status}
       </Badge>
@@ -121,7 +115,7 @@ const COLUMNS: ReadonlyArray<{
   {
     key: "protocol_mode",
     label: "Protocol",
-    cellClass: "px-3 py-2.5",
+    cellClass: "",
     render: (r) => (
       <Badge
         tone={
@@ -131,7 +125,6 @@ const COLUMNS: ReadonlyArray<{
               ? "warning"
               : "neutral"
         }
-        className="text-xs"
       >
         {protocolLabel(r.protocol_mode)}
       </Badge>
@@ -140,7 +133,7 @@ const COLUMNS: ReadonlyArray<{
   {
     key: "account_name",
     label: "API Key",
-    cellClass: "max-w-44 px-3 py-2.5 text-xs",
+    cellClass: "max-w-44 text-xs",
     render: (r) => (
       <IdentityHint identity={keyIdentity(r.key_id)}>
         <Button
@@ -157,7 +150,7 @@ const COLUMNS: ReadonlyArray<{
   {
     key: "session_id",
     label: "Session",
-    cellClass: `${mono} max-w-[100px] truncate`,
+    cellClass: `${mono} max-w-28 truncate`,
     render: (r) => (r.session_id ? truncate(r.session_id, 12) : "—"),
   },
   { key: "status_code", label: "Code", cellClass: mono, render: (r) => r.status_code },
@@ -177,13 +170,13 @@ const COLUMNS: ReadonlyArray<{
   {
     key: "translated_model",
     label: "Translated",
-    cellClass: `${mono} max-w-[120px] truncate`,
+    cellClass: `${mono} max-w-32 truncate`,
     render: (r) => r.translated_model || "—",
   },
   {
     key: "error_message",
     label: "Error",
-    cellClass: "px-3 py-2.5 text-xs text-basalt-destructive max-w-[150px] truncate",
+    cellClass: "text-xs text-basalt-danger max-w-36 truncate",
     render: (r) => r.error_message || "—",
   },
 ];
@@ -271,11 +264,11 @@ export function RequestTable({
 
   return (
     <div>
-      <LayerCard padding="none" className="overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table>
+      <LayerCard padding="none">
+        <div className="overflow-x-auto" data-basalt-table-container="" data-edge="attached">
+          <Table density="compact">
             <TableHeader>
-              <TableRow className="border-basalt-border hover:bg-transparent">
+              <TableRow>
                 {activeCols.map((col) => (
                   <TableHead
                     key={col.key}
@@ -288,7 +281,6 @@ export function RequestTable({
                             : "descending"
                         : undefined
                     }
-                    className="px-3 py-2.5 h-auto text-card-label font-medium"
                   >
                     {col.sort ? (
                       <button
@@ -310,7 +302,7 @@ export function RequestTable({
             </TableHeader>
             <TableBody>
               {data.length === 0 ? (
-                <TableRow className="border-basalt-border/50">
+                <TableRow>
                   <TableCell
                     colSpan={activeCols.length || 1}
                     className="text-center text-basalt-muted-foreground py-8"
@@ -322,14 +314,14 @@ export function RequestTable({
                 data.map((req) => (
                   <TableRow
                     key={req.id}
-                    className={cn(
-                      "border-basalt-border/50 hover:bg-basalt-background/50",
-                      onRowClick && "cursor-pointer",
-                    )}
+                    className={cn(onRowClick && "cursor-pointer")}
                     onClick={() => onRowClick?.(req)}
                   >
                     {activeCols.map((col) => (
-                      <TableCell key={col.key} className={col.cellClass}>
+                      <TableCell
+                        key={col.key}
+                        {...(col.cellClass ? { className: col.cellClass } : {})}
+                      >
                         {col.render(req)}
                       </TableCell>
                     ))}

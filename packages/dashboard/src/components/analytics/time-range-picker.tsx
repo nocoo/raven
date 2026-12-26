@@ -27,8 +27,8 @@ interface TimeRangePickerProps {
 export function TimeRangePicker({ value, onChange }: TimeRangePickerProps) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as TimeRange)}>
-      <SelectTrigger size="sm" className="w-auto text-xs min-w-[150px]">
-        <Clock className="size-3.5 text-basalt-muted-foreground" />
+      <SelectTrigger size="sm" className="w-auto min-w-36">
+        <Clock className="size-basalt-icon text-basalt-muted-foreground" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

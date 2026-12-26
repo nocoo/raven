@@ -313,52 +313,52 @@ export function SessionList({ sessions }: { sessions: SessionInfo[] }) {
           </span>
         </span>
       </LayerCard.Header>
-      <LayerCard.Body className="space-y-1.5 max-h-[200px] overflow-y-auto">
+      <LayerCard.Body className="space-y-2 max-h-52 overflow-y-auto">
         {sessions.map((s) => {
           const isActive = s.activeRequests.size > 0;
           const errorRate = s.totalRequests > 0 ? s.errorCount / s.totalRequests : 0;
           return (
-            <LayerCard.Well
+            <div
               key={s.sessionId}
               className={cn(
-                "flex items-center gap-2 rounded-md px-2 py-1.5 text-xs",
-                isActive && "bg-basalt-chart-5/5 border border-basalt-chart-5/20",
+                "flex items-center gap-2 rounded-basalt-md px-3 py-2 text-xs",
+                isActive ? "bg-basalt-success-tint" : "bg-basalt-card",
               )}
             >
               <Circle
                 className={cn(
                   "size-2 shrink-0 fill-current",
-                  isActive ? "text-basalt-chart-5" : "text-basalt-muted-foreground/30",
+                  isActive ? "text-basalt-success" : "text-basalt-muted-foreground/30",
                 )}
               />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <span className="font-medium truncate">{s.clientName}</span>
                   {s.clientVersion && (
-                    <span className="text-[10px] text-basalt-muted-foreground">
+                    <span className="text-basalt-xs text-basalt-muted-foreground">
                       v{s.clientVersion}
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 text-[10px] text-basalt-muted-foreground tabular-nums">
+                <div className="flex items-center gap-2 text-basalt-xs text-basalt-muted-foreground tabular-nums">
                   <span>{s.totalRequests} req</span>
                   <span>{formatCompact(s.totalTokens)} tok</span>
                   {errorRate > 0 && (
-                    <span className="text-basalt-destructive">{formatPercent(errorRate)} err</span>
+                    <span className="text-basalt-danger">{formatPercent(errorRate)} err</span>
                   )}
                   {isActive && (
-                    <span className="text-basalt-chart-5 font-medium">
+                    <span className="text-basalt-success font-medium">
                       {s.activeRequests.size} active
                     </span>
                   )}
                 </div>
               </div>
               {s.accountName !== "default" && s.accountName !== "dev" && (
-                <Badge variant="outline" className="px-1 py-0 text-[9px] shrink-0">
+                <Badge variant="outline" className="shrink-0">
                   {s.accountName}
                 </Badge>
               )}
-            </LayerCard.Well>
+            </div>
           );
         })}
       </LayerCard.Body>

@@ -1,5 +1,6 @@
-import { Suspense } from "react";
+import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
+import { Suspense } from "react";
 import { FetchError } from "@/components/fetch-error";
 import { FilterBar } from "@/components/analytics/filter-bar";
 import { searchParamsToFilters } from "@/lib/analytics-filters";
@@ -57,19 +58,19 @@ export async function MonitorPage({
       {result.ok ? (
         <>
           {result.data.warnings.length > 0 && (
-            <div
+            <Banner
               role="status"
-              className="rounded-lg border border-basalt-warning/40 bg-basalt-warning/5 p-3 text-xs text-basalt-muted-foreground"
-            >
-              <p className="font-medium">
-                Some panels could not be loaded. Their empty state is not a zero count.
-              </p>
-              {result.data.warnings.map((warning) => (
-                <p key={warning} className="mt-1">
-                  {warning}
-                </p>
-              ))}
-            </div>
+              tone="warning"
+              size="sm"
+              title="Some panels could not be loaded. Their empty state is not a zero count."
+              description={
+                <div className="space-y-1">
+                  {result.data.warnings.map((warning) => (
+                    <p key={warning}>{warning}</p>
+                  ))}
+                </div>
+              }
+            />
           )}
           {dimension ? (
             <UsageExplorer dimension={dimension} data={result.data} />

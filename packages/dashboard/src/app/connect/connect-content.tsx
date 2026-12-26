@@ -25,6 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@nocoo/basalt";
+import { Banner } from "@nocoo/basalt/components/banner";
 import { CodeBlock } from "@nocoo/basalt/components/code";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
@@ -79,14 +80,14 @@ export function ConnectContent({
 
   return (
     <Tabs defaultValue="keys" className="w-full">
-      <TabsList className="mb-4">
+      <TabsList>
         {[
           { value: "keys", label: "Keys", Icon: Key },
           { value: "code", label: "Code", Icon: Code2 },
           { value: "models", label: "Models", Icon: Cpu },
         ].map(({ value, label, Icon }) => (
-          <TabsTrigger key={value} value={value} className="gap-1.5">
-            <Icon className="h-4 w-4" strokeWidth={1.5} />
+          <TabsTrigger key={value} value={value} className="gap-2">
+            <Icon className="h-4 w-4" />
             <span className="inline">{label}</span>
           </TabsTrigger>
         ))}
@@ -130,28 +131,30 @@ function EndpointsSection({ info }: { info: ConnectionInfo }) {
   return (
     <LayerCard className="min-w-0">
       <LayerCard.Header>
-        <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+        <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
           <SectionIcon icon={Plug} tone="blue" /> Endpoints
         </h2>
       </LayerCard.Header>
-      <LayerCard.Body className="divide-y divide-basalt-border/50">
-        {endpoints.map(([label, value]) => (
-          <div
-            key={label}
-            className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-          >
-            <div className="min-w-0 space-y-1">
-              <span className="block text-xs text-basalt-muted-foreground">{label}</span>
-              <code
-                className="block truncate font-mono text-xs text-basalt-foreground"
-                title={value}
-              >
-                {value}
-              </code>
+      <LayerCard.Body>
+        <div className="divide-y divide-basalt-border/50">
+          {endpoints.map(([label, value]) => (
+            <div
+              key={label}
+              className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+            >
+              <div className="min-w-0 space-y-1">
+                <span className="block text-xs text-basalt-muted-foreground">{label}</span>
+                <code
+                  className="block truncate font-mono text-xs text-basalt-foreground"
+                  title={value}
+                >
+                  {value}
+                </code>
+              </div>
+              <CopyButton value={value} />
             </div>
-            <CopyButton value={value} />
-          </div>
-        ))}
+          ))}
+        </div>
       </LayerCard.Body>
     </LayerCard>
   );
@@ -182,14 +185,14 @@ function CodeExamplesSection({ info }: { info: ConnectionInfo }) {
   ];
 
   return (
-    <LayerCard className="min-w-0 overflow-hidden">
+    <LayerCard className="min-w-0">
       <LayerCard.Header>
-        <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+        <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
           <SectionIcon icon={Code2} tone="purple" /> Code examples
         </h2>
       </LayerCard.Header>
       <LayerCard.Body>
-        <div className="max-w-xs space-y-1.5">
+        <div className="max-w-xs space-y-2">
           <Label htmlFor="example-model">Model ID</Label>
           <Input
             id="example-model"
@@ -202,8 +205,8 @@ function CodeExamplesSection({ info }: { info: ConnectionInfo }) {
       <Tabs defaultValue="curl">
         <TabsList className="mx-4">
           {examples.map(({ id, label, Icon }) => (
-            <TabsTrigger key={id} value={id} className="gap-1.5">
-              <Icon className="h-3.5 w-3.5" strokeWidth={1.5} /> {label}
+            <TabsTrigger key={id} value={id} className="gap-2">
+              <Icon className="size-basalt-icon" /> {label}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -223,8 +226,8 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
       <LayerCard padding="none">
         <h2>
           <LayerCard.Header asChild>
-            <CollapsibleTrigger className="border-solid text-sm font-semibold data-[state=open]:rounded-b-none">
-              <span className="flex items-center gap-2.5">
+            <CollapsibleTrigger className="text-sm font-semibold">
+              <span className="flex items-center gap-3">
                 <SectionIcon icon={BookOpen} tone="orange" /> Client setup guides
               </span>
             </CollapsibleTrigger>
@@ -238,24 +241,25 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
                 <TabsTrigger value="codex">Codex</TabsTrigger>
                 <TabsTrigger value="cc-switch">CC Switch</TabsTrigger>
               </TabsList>
-              <TabsContent value="claude-code" className="space-y-4 p-4">
+              <TabsContent value="claude-code" className="space-y-4">
                 <p className="text-sm text-basalt-muted-foreground">
                   Add the following to your Claude Code{" "}
-                  <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">
+                  <code className="rounded-basalt-xs bg-basalt-secondary/70 px-1 text-xs">
                     settings.json
                   </code>{" "}
                   env block:
                 </p>
                 <CodeBlock className="text-xs">{claudeCodeEnvConfig(baseUrl)}</CodeBlock>
                 <LayerCard.Well className="flex items-start gap-2 text-xs text-basalt-muted-foreground">
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <ChevronRight className="size-basalt-icon shrink-0 mt-1" />
                   <span>
-                    Replace <code className="bg-basalt-secondary/70 px-1 rounded">rk-...</code> with
-                    your API key from the Keys tab. Adjust model names as needed.
+                    Replace{" "}
+                    <code className="rounded-basalt-xs bg-basalt-secondary/70 px-1">rk-...</code>{" "}
+                    with your API key from the Keys tab. Adjust model names as needed.
                   </span>
                 </LayerCard.Well>
               </TabsContent>
-              <TabsContent value="codex" className="space-y-4 p-4">
+              <TabsContent value="codex" className="space-y-4">
                 <p className="text-sm text-basalt-muted-foreground">
                   Set these environment variables in your shell profile (<code>~/.bashrc</code>,{" "}
                   <code>~/.zshrc</code>):
@@ -263,7 +267,7 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
                 <CodeBlock className="text-xs">{`export OPENAI_BASE_URL="${baseUrl}/v1"\nexport OPENAI_API_KEY="rk-..."`}</CodeBlock>
                 <CodeBlock className="text-xs">{'codex "Explain this codebase"'}</CodeBlock>
               </TabsContent>
-              <TabsContent value="cc-switch" className="space-y-4 p-4">
+              <TabsContent value="cc-switch" className="space-y-4">
                 <p className="text-sm text-basalt-muted-foreground">
                   <a
                     href="https://github.com/farion1231/cc-switch"
@@ -271,7 +275,7 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 font-medium text-basalt-primary hover:underline"
                   >
-                    CC Switch <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                    CC Switch <ExternalLink className="h-3 w-3" />
                   </a>{" "}
                   toggles quickly between Raven and direct Anthropic API.
                 </p>
@@ -282,7 +286,7 @@ function SetupGuidesSection({ baseUrl }: { baseUrl: string }) {
                   {"cc-switch raven\ncc-switch anthropic\ncc-switch status"}
                 </CodeBlock>
                 <div className="flex items-start gap-2 text-xs text-basalt-warning">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <AlertTriangle className="size-basalt-icon shrink-0 mt-1" />
                   <span>
                     Use the hyphenated ID (e.g. <code>claude-opus-4-8</code>) rather than the dotted
                     form so the status line resolves the full marketing name.
@@ -302,7 +306,7 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
     return (
       <LayerCard padding="none">
         <LayerCard.Empty
-          icon={<Cpu className="h-8 w-8" strokeWidth={1.5} />}
+          icon={<Cpu className="h-8 w-8" />}
           title="No models available"
           description="Authenticate with GitHub Copilot and refresh the model catalog"
         />
@@ -326,18 +330,16 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
       <SectionRule title="Copilot Models">
         <div className="space-y-4">
           {sorted.map(([vendor, list]) => (
-            <LayerCard key={vendor} padding="none" className="overflow-hidden">
-              <LayerCard.Header className="items-center">
-                <h3 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+            <LayerCard key={vendor} padding="none">
+              <LayerCard.Header>
+                <h3 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
                   <SectionIcon icon={Cpu} tone="purple" />
                   {vendor.charAt(0).toUpperCase() + vendor.slice(1)}
                 </h3>
-                <Badge tone="neutral" className="text-xs">
-                  {list.length}
-                </Badge>
+                <Badge tone="neutral">{list.length}</Badge>
               </LayerCard.Header>
-              <div className="overflow-x-auto">
-                <Table>
+              <div className="overflow-x-auto" data-basalt-table-container="" data-edge="attached">
+                <Table density="compact">
                   <TableBody>
                     {list.map((m) => (
                       <TableRow
@@ -346,7 +348,7 @@ function ModelsSection({ models }: { models: ModelInfo[] }) {
                         onClick={() => void navigator.clipboard.writeText(m.id)}
                         title="Click to copy"
                       >
-                        <TableCell className="py-2">
+                        <TableCell>
                           <code className="font-mono text-xs">{m.id}</code>
                         </TableCell>
                       </TableRow>
@@ -401,15 +403,15 @@ function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
   );
 
   return (
-    <LayerCard padding="none" className="overflow-hidden">
-      <LayerCard.Header className="items-center gap-3">
-        <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+    <LayerCard padding="none">
+      <LayerCard.Header>
+        <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
           <SectionIcon icon={Key} tone="teal" /> API keys
         </h2>
         <Dialog open={dialogOpen} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
-            <Button size="sm" variant="outline" className="gap-1.5">
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} /> Create Key
+            <Button size="sm" variant="outline">
+              <Plus className="size-basalt-icon" /> Create Key
             </Button>
           </DialogTrigger>
           <CreateKeyDialog
@@ -423,26 +425,25 @@ function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
       </LayerCard.Header>
 
       {actionError && (
-        <div
-          role="alert"
-          className="m-4 flex items-center gap-2 rounded-widget border border-basalt-destructive/40 bg-basalt-destructive/10 px-3 py-2"
-        >
-          <AlertTriangle
-            className="h-3.5 w-3.5 text-basalt-destructive shrink-0"
-            strokeWidth={1.5}
+        <div className="px-basalt-card pb-basalt-card">
+          <Banner
+            role="alert"
+            tone="danger"
+            size="sm"
+            icon={<AlertTriangle className="size-basalt-icon" aria-hidden="true" />}
+            description={actionError}
           />
-          <p className="text-xs text-basalt-destructive">{actionError}</p>
         </div>
       )}
 
       {initialKeys.length === 0 ? (
         <LayerCard.Empty
-          icon={<Key className="h-8 w-8" strokeWidth={1.5} />}
+          icon={<Key className="h-8 w-8" />}
           title="No API keys yet"
           description="Create a key to authenticate client requests"
         />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" data-basalt-table-container="" data-edge="attached">
           <Table>
             <TableHeader>
               <TableRow>
@@ -482,26 +483,24 @@ function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
                   </TableCell>
                   <TableCell>
                     {key.revoked_at ? (
-                      <Badge tone="danger" variant="solid" className="text-[10px]">
+                      <Badge tone="danger" variant="solid">
                         Revoked
                       </Badge>
                     ) : (
-                      <Badge tone="success" className="text-[10px]">
-                        Active
-                      </Badge>
+                      <Badge tone="success">Active</Badge>
                     )}
                   </TableCell>
-                  <TableCell className="pr-3">
+                  <TableCell>
                     <div className="flex items-center gap-1">
                       <IPPolicyDialog keyId={key.id} name={key.name} iconOnly />
                       <Tooltip disableHoverableContent>
                         <TooltipTrigger asChild>
-                          <Button size="icon" variant="ghost" className="size-8" asChild>
+                          <Button size="icon-sm" variant="ghost" asChild>
                             <Link
                               href={`/keys?key_id=${encodeURIComponent(key.id)}`}
                               aria-label="IP activity"
                             >
-                              <Activity className="size-3.5" strokeWidth={1.5} />
+                              <Activity className="size-basalt-icon" />
                               <span className="sr-only">IP activity</span>
                             </Link>
                           </Button>
@@ -511,9 +510,9 @@ function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
                       <Tooltip disableHoverableContent>
                         <TooltipTrigger asChild>
                           <Button
-                            size="icon"
+                            size="icon-sm"
                             variant="ghost"
-                            className={`size-8 ${key.revoked_at ? "text-basalt-destructive" : ""}`}
+                            className={key.revoked_at ? "text-basalt-danger" : undefined}
                             aria-label={key.revoked_at ? "Delete" : "Revoke"}
                             onClick={() =>
                               handleAction(key.id, key.revoked_at ? "delete" : "revoke")
@@ -522,9 +521,9 @@ function ApiKeysSection({ keys: initialKeys }: { keys: ApiKeyPublic[] }) {
                             loading={actionLoading === key.id}
                             icon={
                               key.revoked_at ? (
-                                <Trash2 className="size-3.5" strokeWidth={1.5} />
+                                <Trash2 className="size-basalt-icon" />
                               ) : (
-                                <Ban className="size-3.5" strokeWidth={1.5} />
+                                <Ban className="size-basalt-icon" />
                               )
                             }
                           />
@@ -589,7 +588,7 @@ function CreateKeyDialog({ onCreated }: { onCreated: () => void }) {
             <CopyButton value={createdKey} />
           </LayerCard.Well>
           <div className="flex items-start gap-2 text-xs text-basalt-warning">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
+            <AlertTriangle className="size-basalt-icon shrink-0 mt-1" />
             <span>This key will not be shown again. Store it securely.</span>
           </div>
         </div>
@@ -618,7 +617,7 @@ function CreateKeyDialog({ onCreated }: { onCreated: () => void }) {
           maxLength={64}
         />
         {error && (
-          <p role="alert" className="text-xs text-basalt-destructive">
+          <p role="alert" className="text-xs text-basalt-danger">
             {error}
           </p>
         )}

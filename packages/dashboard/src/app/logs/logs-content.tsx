@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Input, LayerCard } from "@nocoo/basalt";
+import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import {
   Select,
@@ -104,17 +105,19 @@ export function LogsContent({
   const filteredCount = groups.reduce((count, g) => count + g.events.length, 0);
 
   return (
-    <div className="@container/logs flex h-full min-h-0 flex-col gap-3">
+    <div className="@container/logs flex h-full min-h-0 flex-col gap-3 p-2">
       <PageHeader
         title="Logs"
         description={
           <span className="inline-flex items-center gap-2">
             Live proxy event stream.
-            <span className="inline-flex items-center gap-1.5 text-xs">
+            <span className="inline-flex items-center gap-2 text-xs">
               <Circle
                 className={cn(
                   "size-2 fill-current",
-                  connected ? "text-basalt-chart-5" : "text-basalt-destructive animate-pulse",
+                  connected
+                    ? "text-basalt-success"
+                    : "text-basalt-danger motion-safe:animate-pulse",
                 )}
               />
               <span className="text-basalt-muted-foreground">
@@ -126,10 +129,11 @@ export function LogsContent({
         actions={
           <>
             <Input
+              size="sm"
               placeholder="Search IP, key, model…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-8 w-28 text-xs md:w-48"
+              className="w-28 md:w-48"
             />
             <Select
               value={level}
@@ -138,7 +142,7 @@ export function LogsContent({
                 setStreamLevel(v as LogLevel);
               }}
             >
-              <SelectTrigger size="sm" className="w-auto text-xs min-w-[90px]">
+              <SelectTrigger size="sm" className="w-auto min-w-24">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -150,28 +154,26 @@ export function LogsContent({
               </SelectContent>
             </Select>
             <Button
-              variant="outline"
+              variant={paused ? "secondary" : "ghost"}
               size="sm"
-              className="h-8 gap-1"
+              aria-pressed={paused}
               onClick={() => setPaused(!paused)}
               title={paused ? "Resume" : "Pause"}
             >
-              {paused ? <Play className="size-3" /> : <Pause className="size-3" />}
+              {paused ? (
+                <Play className="size-basalt-icon" />
+              ) : (
+                <Pause className="size-basalt-icon" />
+              )}
               <span className="hidden sm:inline">{paused ? "Resume" : "Pause"}</span>
             </Button>
-            <Button variant="outline" size="sm" className="h-8 gap-1" onClick={clear} title="Clear">
-              <Trash2 className="size-3" />
+            <Button variant="ghost" size="sm" onClick={clear} title="Clear">
+              <Trash2 className="size-basalt-icon" />
               <span className="hidden sm:inline">Clear</span>
             </Button>
             {onClose && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={onClose}
-                aria-label="Close logs dock"
-              >
-                <X className="size-4" />
+              <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close logs dock">
+                <X className="size-basalt-icon" />
               </Button>
             )}
           </>
@@ -181,26 +183,30 @@ export function LogsContent({
       {(paused || requestIdFilter) && (
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {paused && (
-            <div className="flex shrink-0 items-center gap-2 rounded-md bg-basalt-warning/10 px-3 py-1.5 text-xs text-basalt-warning">
-              <Pause className="size-3" /> Paused — new events are being buffered
-            </div>
+            <Banner
+              tone="warning"
+              size="sm"
+              icon={<Pause className="size-basalt-icon" aria-hidden="true" />}
+              description="Paused — new events are being buffered"
+            />
           )}
           {requestIdFilter && (
-            <div className="flex shrink-0 items-center gap-2 rounded-md bg-basalt-info/10 px-3 py-1.5 text-xs text-basalt-info">
-              <span>
-                Filtered by request: <code className="font-mono">{requestIdFilter}</code>
-              </span>
-              {onClearRequestIdFilter && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={onClearRequestIdFilter}
-                  className="hover:underline ml-1 font-medium"
-                >
-                  Clear filter
-                </Button>
-              )}
-            </div>
+            <Banner
+              tone="info"
+              size="sm"
+              description={
+                <span>
+                  Filtered by request: <code className="font-mono">{requestIdFilter}</code>
+                </span>
+              }
+              action={
+                onClearRequestIdFilter ? (
+                  <Banner.Action variant="ghost" onClick={onClearRequestIdFilter}>
+                    Clear filter
+                  </Banner.Action>
+                ) : undefined
+              }
+            />
           )}
         </div>
       )}
@@ -232,8 +238,9 @@ export function LogsContent({
                 scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                 pinnedRef.current = true;
               }}
-              className="absolute bottom-4 right-4 flex items-center justify-center size-10 rounded-full bg-basalt-primary text-basalt-primary-foreground shadow-lg"
+              className="absolute bottom-4 right-4"
               title="Back to latest"
+              aria-label="Back to latest"
             >
               <Rocket className="size-4" />
             </Button>

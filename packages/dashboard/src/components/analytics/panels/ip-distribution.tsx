@@ -65,7 +65,7 @@ export function IPDistribution({ data }: { data: MonitorData }) {
                 key={entry.key}
                 variant="ghost"
                 onClick={() => setSelected(entry)}
-                className="h-auto w-full flex-col items-stretch gap-1 px-2 py-2 text-left"
+                className="h-auto w-full flex-col items-stretch gap-1 text-left"
               >
                 <span className="flex justify-between gap-3">
                   <code className="min-w-0 truncate text-xs">

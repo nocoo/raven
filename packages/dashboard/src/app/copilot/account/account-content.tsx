@@ -104,7 +104,7 @@ function QuotaCard({ id, snapshot }: { id: string; snapshot: CopilotQuotaSnapsho
             strokeDasharray={RING_CIRCUMFERENCE}
             strokeDashoffset={snapshot.unlimited ? 0 : RING_CIRCUMFERENCE * (1 - clamped / 100)}
             className={
-              snapshot.unlimited || clamped > 20 ? "text-basalt-primary" : "text-basalt-destructive"
+              snapshot.unlimited || clamped > 20 ? "text-basalt-primary" : "text-basalt-danger"
             }
           />
         </svg>
@@ -124,7 +124,7 @@ function QuotaCard({ id, snapshot }: { id: string; snapshot: CopilotQuotaSnapsho
             : `${snapshot.remaining.toLocaleString()} / ${snapshot.entitlement.toLocaleString()} remaining`}
         </p>
         {snapshot.overage_count > 0 && (
-          <p className="text-xs text-basalt-destructive">
+          <p className="text-xs text-basalt-danger">
             {snapshot.overage_count} overage{snapshot.overage_count !== 1 ? "s" : ""}
           </p>
         )}
@@ -181,11 +181,11 @@ export function AccountContent({ data }: { data: CopilotUser }) {
         description="GitHub Copilot subscription and quota."
         actions={
           <Button variant="outline" size="sm" onClick={handleRefresh} disabled={loading}>
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+            <RefreshCw className={`size-basalt-icon ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>
         }
       />
-      {refreshError && <p className="text-xs text-basalt-destructive">{refreshError}</p>}
+      {refreshError && <p className="text-xs text-basalt-danger">{refreshError}</p>}
 
       <div className="grid grid-cols-1 @min-[32rem]/page:grid-cols-2 @min-[48rem]/page:grid-cols-3 gap-3">
         {[
@@ -203,7 +203,7 @@ export function AccountContent({ data }: { data: CopilotUser }) {
               <>
                 <Badge tone="info">{data.copilot_plan}</Badge>
                 {data.access_type_sku && (
-                  <p className="text-xs text-basalt-muted-foreground mt-0.5 font-mono">
+                  <p className="text-xs text-basalt-muted-foreground mt-1 font-mono">
                     {data.access_type_sku}
                   </p>
                 )}
@@ -240,7 +240,7 @@ export function AccountContent({ data }: { data: CopilotUser }) {
               <SectionIcon icon={item.icon} tone={item.tone} />
               <div className="min-w-0 flex-1">
                 <p className="text-xs text-basalt-muted-foreground">{item.label}</p>
-                <div className="mt-0.5">{item.body}</div>
+                <div className="mt-1">{item.body}</div>
               </div>
             </LayerCard>
           ))}
@@ -261,18 +261,15 @@ export function AccountContent({ data }: { data: CopilotUser }) {
 
       <div className="settings-grid">
         {caps.length > 0 && (
-          <LayerCard padding="none" className="overflow-hidden">
+          <LayerCard padding="none">
             <LayerCard.Header>
-              <h2 className="flex items-center gap-2.5 text-sm font-semibold text-basalt-foreground">
+              <h2 className="flex items-center gap-3 text-sm font-semibold text-basalt-foreground">
                 <SectionIcon icon={Sparkles} tone="teal" /> Capabilities
               </h2>
             </LayerCard.Header>
             <div className="max-w-3xl divide-y divide-basalt-border/50">
               {caps.map(([k, label]) => (
-                <div
-                  key={String(k)}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5"
-                >
+                <div key={String(k)} className="flex items-center justify-between gap-3 px-4 py-3">
                   <span className="text-sm">{label}</span>
                   <BoolBadge value={Boolean(data[k])} />
                 </div>
@@ -288,8 +285,8 @@ export function AccountContent({ data }: { data: CopilotUser }) {
             <LayerCard padding="none">
               <h2>
                 <LayerCard.Header asChild>
-                  <CollapsibleTrigger className="border-solid text-sm font-semibold data-[state=open]:rounded-b-none">
-                    <span className="flex items-center gap-2.5">
+                  <CollapsibleTrigger className="text-sm font-semibold">
+                    <span className="flex items-center gap-3">
                       <SectionIcon icon={Braces} tone="blue" /> Endpoints and properties
                     </span>
                   </CollapsibleTrigger>

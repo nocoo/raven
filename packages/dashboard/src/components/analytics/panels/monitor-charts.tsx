@@ -94,9 +94,9 @@ function LegendRow({
   items: { label: string; color: string; hint?: string; dashed?: boolean }[];
 }) {
   return (
-    <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-basalt-muted-foreground">
+    <div className="mb-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-basalt-muted-foreground">
       {items.map((item) => (
-        <span key={item.hint ?? item.label} className="flex min-w-0 items-center gap-1.5">
+        <span key={item.hint ?? item.label} className="flex min-w-0 items-center gap-2">
           {item.dashed ? (
             <span
               className="h-0.5 w-3.5 shrink-0"
@@ -105,7 +105,10 @@ function LegendRow({
               }}
             />
           ) : (
-            <span className="size-2 shrink-0 rounded-sm" style={{ background: item.color }} />
+            <span
+              className="size-2 shrink-0 rounded-basalt-xs"
+              style={{ background: item.color }}
+            />
           )}
           <span className="max-w-56 truncate" title={item.hint ?? item.label}>
             {item.label}

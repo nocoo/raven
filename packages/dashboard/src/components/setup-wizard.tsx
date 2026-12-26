@@ -37,14 +37,16 @@ function StepDashboard() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Monitor className="h-5 w-5 text-basalt-primary" strokeWidth={1.5} />
+        <Monitor className="h-5 w-5 text-basalt-primary" />
         <h3 className="text-base font-semibold">Dashboard Access</h3>
       </div>
       <p className="text-sm text-basalt-muted-foreground">
         Raven runs locally on your machine. By default, the dashboard is open to anyone who can
         reach{" "}
-        <code className="text-xs bg-basalt-secondary/70 px-1 py-0.5 rounded">localhost:7023</code> —
-        no login required.
+        <code className="rounded-basalt-xs bg-basalt-secondary/70 px-1 text-xs">
+          localhost:7023
+        </code>{" "}
+        — no login required.
       </p>
       <LayerCard className="space-y-3">
         <div className="flex items-center justify-between">
@@ -103,7 +105,7 @@ function StepCopilot() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Github className="h-5 w-5 text-basalt-primary" strokeWidth={1.5} />
+        <Github className="h-5 w-5 text-basalt-primary" />
         <h3 className="text-base font-semibold">GitHub Copilot</h3>
       </div>
       <p className="text-sm text-basalt-muted-foreground">
@@ -111,7 +113,7 @@ function StepCopilot() {
       </p>
       <LayerCard className="space-y-2">
         <p className="text-sm font-medium">Steps</p>
-        <ol className="space-y-1.5 text-sm text-basalt-muted-foreground list-decimal list-inside">
+        <ol className="space-y-2 text-sm text-basalt-muted-foreground list-decimal list-inside">
           <li>Start the proxy server</li>
           <li>Open the printed GitHub Device Flow URL and enter the device code</li>
           <li>Authorize GitHub Copilot — the token is stored locally</li>
@@ -130,19 +132,19 @@ function StepApiKey() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Cable className="h-5 w-5 text-basalt-primary" strokeWidth={1.5} />
+        <Cable className="h-5 w-5 text-basalt-primary" />
         <h3 className="text-base font-semibold">Connect Your Tools</h3>
       </div>
       <p className="text-sm text-basalt-muted-foreground">
         Create an API key on the{" "}
         <strong>
-          <Key className="inline h-3.5 w-3.5" /> Connect
+          <Key className="inline size-basalt-icon" /> Connect
         </strong>{" "}
         page, then point your tools at Raven.
       </p>
       <LayerCard className="space-y-2">
-        <div className="flex items-center gap-1.5">
-          <Terminal className="h-3.5 w-3.5 text-basalt-muted-foreground" />
+        <div className="flex items-center gap-2">
+          <Terminal className="size-basalt-icon text-basalt-muted-foreground" />
           <p className="text-sm font-medium">Claude Code config</p>
         </div>
         <CodeBlock>{claudeCodeEnvConfig("http://localhost:7024")}</CodeBlock>
@@ -153,7 +155,7 @@ function StepApiKey() {
           href="https://github.com/farion1231/cc-switch"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-0.5 font-medium text-basalt-primary hover:underline"
+          className="inline-flex items-center gap-1 font-medium text-basalt-primary hover:underline"
         >
           CC Switch <ExternalLink className="h-3 w-3" />
         </a>{" "}
@@ -196,7 +198,7 @@ export function SetupWizard() {
       <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pr-8">
-            <Rocket className="h-5 w-5 text-basalt-primary" strokeWidth={1.5} /> Welcome to Raven
+            <Rocket className="h-5 w-5 text-basalt-primary" /> Welcome to Raven
           </DialogTitle>
           <DialogDescription>Let&apos;s get you set up in a few quick steps.</DialogDescription>
         </DialogHeader>
@@ -224,7 +226,7 @@ export function SetupWizard() {
           ))}
         </div>
 
-        <div className="min-h-[260px]">
+        <div className="min-h-64">
           {step === 0 && <StepDashboard />}
           {step === 1 && <StepCopilot />}
           {step === 2 && <StepApiKey />}

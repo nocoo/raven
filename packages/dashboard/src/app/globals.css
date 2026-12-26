@@ -24,10 +24,6 @@
   --basalt-chart-1: 255 45% 42%;
 }
 
-@theme inline {
-  --radius-widget: var(--basalt-radius-widget);
-}
-
 @layer base {
   html,
   body {
