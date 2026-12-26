@@ -2,6 +2,9 @@
 
 import {
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -145,25 +148,27 @@ export function IPPolicyDialog({
               </p>
             </div>
             {!keyId && (
-              <details>
-                <summary className="cursor-pointer text-sm">Trusted reverse proxies</summary>
-                <div className="space-y-2 pt-3">
-                  <Label htmlFor={`${id}-trusted`}>Proxy addresses and networks</Label>
-                  <Textarea
-                    id={`${id}-trusted`}
-                    rows={3}
-                    value={trusted}
-                    onChange={(event) => setTrusted(event.target.value)}
-                    disabled={busy}
-                    placeholder={"127.0.0.1\n::1"}
-                    className="font-mono"
-                  />
-                  <p className="text-xs text-basalt-muted-foreground">
-                    Only these peers may supply X-Forwarded-For. Proxies must append the actual peer
-                    or replace untrusted headers. Leave empty for direct connections.
-                  </p>
-                </div>
-              </details>
+              <Collapsible>
+                <CollapsibleTrigger className="text-sm">Trusted reverse proxies</CollapsibleTrigger>
+                <CollapsibleContent unstyled>
+                  <div className="space-y-2 pt-3">
+                    <Label htmlFor={`${id}-trusted`}>Proxy addresses and networks</Label>
+                    <Textarea
+                      id={`${id}-trusted`}
+                      rows={3}
+                      value={trusted}
+                      onChange={(event) => setTrusted(event.target.value)}
+                      disabled={busy}
+                      placeholder={"127.0.0.1\n::1"}
+                      className="font-mono"
+                    />
+                    <p className="text-xs text-basalt-muted-foreground">
+                      Only these peers may supply X-Forwarded-For. Proxies must append the actual
+                      peer or replace untrusted headers. Leave empty for direct connections.
+                    </p>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </div>
         )}

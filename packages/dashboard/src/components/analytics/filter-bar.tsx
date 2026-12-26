@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input } from "@nocoo/basalt";
+import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Input } from "@nocoo/basalt";
 import { FilterChip } from "@nocoo/basalt/components/filter-bar";
 import {
   Select,
@@ -290,43 +290,47 @@ export function FilterBar({
       )}
 
       {investigation && (
-        <details className="text-xs text-basalt-muted-foreground">
-          <summary className="cursor-pointer py-1">IP, client & session filters</summary>
-          <form
-            className="mt-2 flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fd = new FormData(event.currentTarget);
-              updateFilters(
-                Object.fromEntries(
-                  INVESTIGATION_FIELDS.map(([name]) => [
-                    name,
-                    String(fd.get(name) ?? "").trim() || undefined,
-                  ]),
-                ),
-              );
-            }}
-          >
-            {INVESTIGATION_FIELDS.map(([name, id, label, ariaLabel, placeholder, width]) => (
-              <label key={name} htmlFor={id} className="space-y-1">
-                {label}
-                <Input
-                  id={id}
-                  key={`${name}-${filters[name]}`}
-                  name={name}
-                  size="sm"
-                  aria-label={ariaLabel}
-                  defaultValue={filters[name] ?? ""}
-                  placeholder={placeholder}
-                  className={width}
-                />
-              </label>
-            ))}
-            <Button type="submit" variant="outline" size="sm">
-              Apply
-            </Button>
-          </form>
-        </details>
+        <Collapsible className="text-xs text-basalt-muted-foreground">
+          <CollapsibleTrigger className="py-1 text-xs text-basalt-muted-foreground">
+            IP, client & session filters
+          </CollapsibleTrigger>
+          <CollapsibleContent unstyled>
+            <form
+              className="mt-2 flex flex-wrap items-end gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const fd = new FormData(event.currentTarget);
+                updateFilters(
+                  Object.fromEntries(
+                    INVESTIGATION_FIELDS.map(([name]) => [
+                      name,
+                      String(fd.get(name) ?? "").trim() || undefined,
+                    ]),
+                  ),
+                );
+              }}
+            >
+              {INVESTIGATION_FIELDS.map(([name, id, label, ariaLabel, placeholder, width]) => (
+                <label key={name} htmlFor={id} className="space-y-1">
+                  {label}
+                  <Input
+                    id={id}
+                    key={`${name}-${filters[name]}`}
+                    name={name}
+                    size="sm"
+                    aria-label={ariaLabel}
+                    defaultValue={filters[name] ?? ""}
+                    placeholder={placeholder}
+                    className={width}
+                  />
+                </label>
+              ))}
+              <Button type="submit" variant="outline" size="sm">
+                Apply
+              </Button>
+            </form>
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       {activeChips.length > 0 && (

@@ -3,6 +3,9 @@ import type { LogEvent } from "@/hooks/use-log-stream";
 import {
   Badge,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -116,12 +119,14 @@ export function LogItem({ events }: { events: LogEvent[] }) {
             </div>
           ))}
         </dl>
-        <details>
-          <summary className="cursor-pointer text-sm">Raw events · {events.length}</summary>
-          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-basalt-md bg-basalt-secondary p-3 font-mono text-xs">
-            {JSON.stringify(events, null, 2)}
-          </pre>
-        </details>
+        <Collapsible>
+          <CollapsibleTrigger className="text-sm">Raw events · {events.length}</CollapsibleTrigger>
+          <CollapsibleContent unstyled>
+            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-basalt-md bg-basalt-secondary p-3 font-mono text-xs">
+              {JSON.stringify(events, null, 2)}
+            </pre>
+          </CollapsibleContent>
+        </Collapsible>
       </DialogContent>
     </Dialog>
   );

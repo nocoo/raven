@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge, Button, LayerCard } from "@nocoo/basalt";
+import { Empty } from "@nocoo/basalt/components/empty";
 import {
   Table,
   TableBody,
@@ -8,8 +9,9 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TableSortableHeader,
 } from "@nocoo/basalt/components/table";
-import { ArrowUpDown, ChevronLeft, ChevronRight } from "@nocoo/basalt/icons";
+import { ChevronLeft, ChevronRight } from "@nocoo/basalt/icons";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback } from "react";
 import { IdentityHint } from "@/components/identity-hint";
@@ -283,16 +285,16 @@ export function RequestTable({
                     }
                   >
                     {col.sort ? (
-                      <button
-                        type="button"
+                      <TableSortableHeader
+                        {...(currentSort === col.sort
+                          ? {
+                              sorted: currentOrder === "asc" ? ("asc" as const) : ("desc" as const),
+                            }
+                          : {})}
                         onClick={() => col.sort && toggleSort(col.sort)}
-                        className="inline-flex items-center gap-1 hover:text-basalt-foreground transition-colors"
                       >
                         {col.label}
-                        <ArrowUpDown
-                          className={`h-3 w-3 ${currentSort === col.sort ? "text-basalt-foreground" : "text-basalt-muted-foreground"}`}
-                        />
-                      </button>
+                      </TableSortableHeader>
                     ) : (
                       col.label
                     )}
@@ -303,11 +305,8 @@ export function RequestTable({
             <TableBody>
               {data.length === 0 ? (
                 <TableRow>
-                  <TableCell
-                    colSpan={activeCols.length || 1}
-                    className="text-center text-basalt-muted-foreground py-8"
-                  >
-                    No requests found
+                  <TableCell colSpan={activeCols.length || 1} className="p-0">
+                    <Empty size="sm" title="No requests found" />
                   </TableCell>
                 </TableRow>
               ) : (

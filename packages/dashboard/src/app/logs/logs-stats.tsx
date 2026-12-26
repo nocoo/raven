@@ -1,17 +1,8 @@
 "use client";
 
-import { LayerCard } from "@nocoo/basalt";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, LayerCard } from "@nocoo/basalt";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
-import {
-  Activity,
-  AlertTriangle,
-  ChevronDown,
-  ChevronUp,
-  Coins,
-  Timer,
-  Users,
-  Zap,
-} from "@nocoo/basalt/icons";
+import { Activity, AlertTriangle, Coins, Timer, Users, Zap } from "@nocoo/basalt/icons";
 import { useEffect, useMemo, useState } from "react";
 import { StatCard } from "@/components/stats/stat-card";
 import type { LogEvent } from "@/hooks/use-log-stream";
@@ -391,43 +382,38 @@ export function LogsStats({ events }: { events: LogEvent[] }) {
         />
       </section>
 
-      <LayerCard
-        padding="none"
-        className="@min-[42rem]/logs:hidden -order-1 shrink-0 overflow-y-auto max-h-1/2"
-      >
-        <button
-          type="button"
-          onClick={() => setMobileExpanded(!mobileExpanded)}
-          className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium hover:bg-basalt-background/50 transition-colors"
+      <Collapsible asChild open={mobileExpanded} onOpenChange={setMobileExpanded}>
+        <LayerCard
+          padding="none"
+          className="@min-[42rem]/logs:hidden -order-1 shrink-0 overflow-y-auto max-h-1/2"
         >
-          <span className="flex items-center gap-2">
-            <Activity className="size-4 text-basalt-muted-foreground" />
-            Stats
-            {(hasData || hasSessions) && (
-              <span className="text-xs font-normal text-basalt-muted-foreground tabular-nums">
-                {stats.total} req · {hasData ? fmtLatency(stats.avgLatency) : "—"} avg ·{" "}
-                {formatCompact(stats.totalTokens)} tok
-                {hasSessions && ` · ${sessionTracker.activeCount} sessions`}
+          <LayerCard.Header asChild>
+            <CollapsibleTrigger className="w-full justify-between text-sm font-medium">
+              <span className="flex items-center gap-2">
+                <Activity className="size-4 text-basalt-muted-foreground" />
+                Stats
+                {(hasData || hasSessions) && (
+                  <span className="text-xs font-normal text-basalt-muted-foreground tabular-nums">
+                    {stats.total} req · {hasData ? fmtLatency(stats.avgLatency) : "—"} avg ·{" "}
+                    {formatCompact(stats.totalTokens)} tok
+                    {hasSessions && ` · ${sessionTracker.activeCount} sessions`}
+                  </span>
+                )}
               </span>
-            )}
-          </span>
-          {mobileExpanded ? (
-            <ChevronUp className="size-4 text-basalt-muted-foreground" />
-          ) : (
-            <ChevronDown className="size-4 text-basalt-muted-foreground" />
-          )}
-        </button>
-        {mobileExpanded && (
-          <div className="border-t px-3 pb-3 pt-2 space-y-6">
-            <StatsSections
-              stats={stats}
-              sessionTracker={sessionTracker}
-              concurrencyData={concurrencyData}
-              idSuffix="Mobile"
-            />
-          </div>
-        )}
-      </LayerCard>
+            </CollapsibleTrigger>
+          </LayerCard.Header>
+          <CollapsibleContent unstyled>
+            <LayerCard.Body className="space-y-6">
+              <StatsSections
+                stats={stats}
+                sessionTracker={sessionTracker}
+                concurrencyData={concurrencyData}
+                idSuffix="Mobile"
+              />
+            </LayerCard.Body>
+          </CollapsibleContent>
+        </LayerCard>
+      </Collapsible>
     </>
   );
 }

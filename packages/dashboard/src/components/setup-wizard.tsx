@@ -3,15 +3,18 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Label,
   LayerCard,
 } from "@nocoo/basalt";
 import { CodeBlock } from "@nocoo/basalt/components/code";
+import { Spinner } from "@nocoo/basalt/components/spinner";
 import {
   Cable,
   ChevronLeft,
@@ -59,8 +62,7 @@ function StepDashboard() {
                 </>
               ) : (
                 <>
-                  <div className="h-3 w-3 animate-spin rounded-full border border-basalt-muted-foreground border-t-transparent" />{" "}
-                  Loading…
+                  <Spinner size="sm" aria-hidden="true" /> Loading…
                 </>
               )}
             </Badge>
@@ -233,15 +235,19 @@ export function SetupWizard() {
         </div>
 
         <DialogFooter className="flex-row items-center sm:justify-between">
-          <label className="flex items-center gap-2 text-xs text-basalt-muted-foreground select-none cursor-pointer">
-            <input
-              type="checkbox"
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="setup-wizard-dismiss"
               checked={dismiss}
-              onChange={(e) => setDismiss(e.target.checked)}
-              className="rounded"
+              onCheckedChange={(checked) => setDismiss(checked === true)}
             />
-            Don&apos;t show again
-          </label>
+            <Label
+              htmlFor="setup-wizard-dismiss"
+              className="cursor-pointer select-none text-xs font-normal text-basalt-muted-foreground"
+            >
+              Don&apos;t show again
+            </Label>
+          </div>
           <div className="flex items-center gap-2">
             {step > 0 && (
               <Button variant="outline" size="sm" onClick={() => setStep((s) => s - 1)}>
