@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  resolveContainerServices,
+  runHealthcheck,
   supervise,
   validateRuntimeEnvironment,
   type ManagedChild,
@@ -126,5 +128,56 @@ describe("container entrypoint", () => {
 
     await expect(result).resolves.toBe(2);
     expect(dashboard.signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  test("resolves AOT and legacy container service commands", () => {
+    const aot = resolveContainerServices("/app", true, "/app/raven");
+    expect(aot).toEqual([
+      { name: "proxy", cwd: "/app", command: ["/app/raven", "--proxy"] },
+      {
+        name: "dashboard",
+        cwd: "/app/dashboard/packages/dashboard",
+        command: ["/usr/local/bin/node", "/app/dashboard/packages/dashboard/server.js"],
+        env: { HOSTNAME: "0.0.0.0", PORT: "7023" },
+      },
+    ]);
+
+    const legacy = resolveContainerServices("/app", false);
+    expect(legacy[0]).toEqual({
+      name: "proxy",
+      cwd: "/app/packages/proxy",
+      command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
+    });
+    expect(legacy[1]?.command.slice(0, 3)).toEqual([
+      "/usr/local/bin/node",
+      "/app/packages/dashboard/node_modules/next/dist/bin/next",
+      "start",
+    ]);
+  });
+
+  test("runHealthcheck returns 0 when all probes succeed and 1 on failure", async () => {
+    await expect(
+      runHealthcheck(
+        ["http://127.0.0.1:7024/health", "http://127.0.0.1:7023/api/auth/config"],
+        async () => ({
+          ok: true,
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    await expect(
+      runHealthcheck(
+        ["http://127.0.0.1:7024/health", "http://127.0.0.1:7023/api/auth/config"],
+        async (url) => ({
+          ok: url.includes("7024"),
+        }),
+      ),
+    ).resolves.toBe(1);
+
+    await expect(
+      runHealthcheck(["http://127.0.0.1:7024/health"], async () => {
+        throw new Error("ECONNREFUSED");
+      }),
+    ).resolves.toBe(1);
   });
 });

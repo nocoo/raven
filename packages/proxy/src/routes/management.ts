@@ -22,8 +22,11 @@ import { cacheIPWhitelist, state } from "../lib/state";
 import { getSentinelStatus } from "../lib/token-sentinel";
 import { getCopilotUsage } from "../services/github";
 
+declare const RAVEN_BUILD_VERSION: string | undefined;
+
 const bootedAt = Date.now();
 const VERSION = (() => {
+  if (typeof RAVEN_BUILD_VERSION === "string") return RAVEN_BUILD_VERSION;
   try {
     const pkg = JSON.parse(
       readFileSync(join(import.meta.dir, "../../../../package.json"), "utf-8"),

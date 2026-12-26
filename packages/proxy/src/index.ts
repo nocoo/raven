@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import type { Server } from "bun";
+import { feature } from "bun:bundle";
 import { Database } from "bun:sqlite";
 import { createApp, createInternalApiApp } from "./app";
 import { restoreCopilotCatalog, startCopilotCatalogRefresh } from "./composition/catalog";
-import { createInProcessTuiSource, shouldStartTui } from "./composition/tui-source";
 import { loadConfig } from "./config";
 import { startRequestSink } from "./db/request-sink";
 import { initDatabase } from "./db/requests";
@@ -139,28 +139,31 @@ const shutdown = async () => {
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-if (
-  shouldStartTui(
-    process.argv,
-    process.env,
-    Boolean(process.stdout.isTTY),
-    Boolean(process.stdin.isTTY),
-  )
-) {
-  disableTerminalSink();
-  const { startRavenTui } = await import("@raven/tui");
-  const internalApiApp = createInternalApiApp({
-    db,
-    port: config.port ?? null,
-    baseUrl: config.baseUrl ?? null,
-  });
-  stopTui = await startRavenTui({
-    source: createInProcessTuiSource({
-      apiApp: internalApiApp,
-      logEmitter,
-      port: config.port,
+if (!feature("RAVEN_NO_TUI")) {
+  const { createInProcessTuiSource, shouldStartTui } = await import("./composition/tui-source");
+  if (
+    shouldStartTui(
+      process.argv,
+      process.env,
+      Boolean(process.stdout.isTTY),
+      Boolean(process.stdin.isTTY),
+    )
+  ) {
+    disableTerminalSink();
+    const { startRavenTui } = await import("@raven/tui");
+    const internalApiApp = createInternalApiApp({
+      db,
+      port: config.port ?? null,
       baseUrl: config.baseUrl ?? null,
-    }),
-    onQuit: shutdown,
-  });
+    });
+    stopTui = await startRavenTui({
+      source: createInProcessTuiSource({
+        apiApp: internalApiApp,
+        logEmitter,
+        port: config.port,
+        baseUrl: config.baseUrl ?? null,
+      }),
+      onQuit: shutdown,
+    });
+  }
 }

@@ -10,6 +10,12 @@ const require = createRequire(import.meta.url);
 const rootPkg = require("../../package.json") as { version: string };
 
 const nextConfig: NextConfig = {
+  ...(process.env.RAVEN_NEXT_STANDALONE === "1"
+    ? {
+        output: "standalone" as const,
+        outputFileTracingRoot: resolve(__dir, "../.."),
+      }
+    : {}),
   agentRules: false,
   turbopack: {
     root: resolve(__dir, "../.."),

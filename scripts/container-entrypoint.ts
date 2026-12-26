@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
+import { feature } from "bun:bundle";
 
 export interface ManagedChild {
   name: string;
@@ -13,13 +14,18 @@ export interface ShutdownSignal {
   dispose(): void;
 }
 
-interface Service {
+export interface Service {
   name: string;
   cwd: string;
   command: string[];
+  env?: Record<string, string>;
 }
 
 const SHUTDOWN_GRACE_MS = 10_000;
+const HEALTHCHECK_URLS = [
+  "http://127.0.0.1:7024/health",
+  "http://127.0.0.1:7023/api/auth/config",
+] as const;
 
 export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv): string | null {
   const internalKey = environment.RAVEN_INTERNAL_KEY ?? "";
@@ -28,6 +34,71 @@ export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv): stri
     return "RAVEN_INTERNAL_KEY must differ from RAVEN_API_KEY";
   }
   return null;
+}
+
+export function resolveAotServices(execPath = process.execPath): Service[] {
+  return [
+    {
+      name: "proxy",
+      cwd: "/app",
+      command: [execPath, "--proxy"],
+    },
+    {
+      name: "dashboard",
+      cwd: "/app/dashboard/packages/dashboard",
+      command: ["/usr/local/bin/node", "/app/dashboard/packages/dashboard/server.js"],
+      env: { HOSTNAME: "0.0.0.0", PORT: "7023" },
+    },
+  ];
+}
+
+export function resolveLegacyServices(root: string): Service[] {
+  return [
+    {
+      name: "proxy",
+      cwd: resolve(root, "packages/proxy"),
+      command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
+    },
+    {
+      name: "dashboard",
+      cwd: root,
+      command: [
+        "/usr/local/bin/node",
+        resolve(root, "packages/dashboard/node_modules/next/dist/bin/next"),
+        "start",
+        resolve(root, "packages/dashboard"),
+        "-H",
+        "0.0.0.0",
+        "-p",
+        "7023",
+      ],
+    },
+  ];
+}
+
+export function resolveContainerServices(
+  root: string,
+  isAot: boolean,
+  execPath = process.execPath,
+): Service[] {
+  return isAot ? resolveAotServices(execPath) : resolveLegacyServices(root);
+}
+
+export async function runHealthcheck(
+  urls: readonly string[] = HEALTHCHECK_URLS,
+  fetchImpl: (url: string) => Promise<{ ok: boolean }> = (url) => fetch(url),
+): Promise<number> {
+  try {
+    await Promise.all(
+      urls.map(async (url) => {
+        const res = await fetchImpl(url);
+        if (!res.ok) throw new Error(`Healthcheck failed for ${url}`);
+      }),
+    );
+    return 0;
+  } catch {
+    return 1;
+  }
 }
 
 function warnForDashboardAuth(environment: NodeJS.ProcessEnv): void {
@@ -51,6 +122,7 @@ function warnForDashboardAuth(environment: NodeJS.ProcessEnv): void {
 function spawnService(service: Service): ManagedChild {
   const child = Bun.spawn(service.command, {
     cwd: service.cwd,
+    ...(service.env ? { env: { ...process.env, ...service.env } } : {}),
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
@@ -161,28 +233,9 @@ export async function main(): Promise<number> {
     return 1;
   }
 
-  const root = resolve(import.meta.dir, "..");
-  const services: Service[] = [
-    {
-      name: "proxy",
-      cwd: resolve(root, "packages/proxy"),
-      command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
-    },
-    {
-      name: "dashboard",
-      cwd: root,
-      command: [
-        "/usr/local/bin/node",
-        resolve(root, "packages/dashboard/node_modules/next/dist/bin/next"),
-        "start",
-        resolve(root, "packages/dashboard"),
-        "-H",
-        "0.0.0.0",
-        "-p",
-        "7023",
-      ],
-    },
-  ];
+  const services = feature("RAVEN_CONTAINER_AOT")
+    ? resolveAotServices()
+    : resolveLegacyServices(resolve(import.meta.dir, ".."));
 
   const children: ManagedChild[] = [];
   const shutdown = installShutdownSignal();
@@ -197,4 +250,18 @@ export async function main(): Promise<number> {
   }
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) {
+  const mode = process.argv[2];
+  if (mode === "--healthcheck") {
+    process.exitCode = await runHealthcheck();
+  } else if (mode === "--tokenizer-worker") {
+    const { createInterface } = await import("node:readline");
+    const { runWorkerLines } = await import("../packages/proxy/src/lib/tokenizer-worker");
+    const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+    await runWorkerLines(rl, (line) => process.stdout.write(line));
+  } else if (mode === "--proxy") {
+    await import("../packages/proxy/src/index");
+  } else {
+    process.exitCode = await main();
+  }
+}

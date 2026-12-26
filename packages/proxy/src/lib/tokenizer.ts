@@ -7,6 +7,16 @@ import { countBatchInProcess } from "./tokenizer-worker";
 export const getTokenizerFromModel = (model: Model): string =>
   model.capabilities.tokenizer || "o200k_base";
 
+export function resolveWorkerCommand(
+  workerPath: string,
+  execPath = process.execPath,
+  moduleUrl = import.meta.url,
+): string[] {
+  return moduleUrl.includes("$bunfs")
+    ? [execPath, "--tokenizer-worker"]
+    : [execPath, "--smol", "run", workerPath];
+}
+
 export interface WorkerTokenCounter {
   countBatch(encoding: string, texts: readonly string[]): Promise<number[]>;
   stop(): void;
@@ -174,7 +184,7 @@ export function createWorkerTokenCounter(opts: WorkerTokenCounterOptions = {}): 
 
   function ensureProc(): WorkerProcess {
     if (proc) return proc;
-    const spawned = spawnProc([process.execPath, "--smol", "run", workerPath], {
+    const spawned = spawnProc(resolveWorkerCommand(workerPath), {
       env: {
         ...process.env,
         NODE_ENV: "production",
