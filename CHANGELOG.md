@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.0.10
+
+### Changed
+- Use bun aot and distroless runtime
+- Migrate bare HTML controls and disclosures to basalt primitives
+- Normalize basalt cards, slot padding, spacing, radii, ink, and toolbar icons
+- Strip basalt CSS overrides and dock surface hacks
+- Bump @nocoo/basalt to ^3.10.0
+
 ## v4.0.9
 
 ### Changed
