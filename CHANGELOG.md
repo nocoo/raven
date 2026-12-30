@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.0.11
+
+### Changed
+- Document sse keepalive env override
+
+### Fixed
+- Tighten sse keepalive and timeouts
+- Add SSE keepalives, pre-clear Bun idleTimeout, and map Gemini TimeoutError to 504
+
 ## v4.0.10
 
 ### Changed
