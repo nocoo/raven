@@ -33,6 +33,7 @@ import type {
   ModelHttpConfig,
   ResponsesPayload,
 } from "../upstream/types";
+import { disableRequestIdleTimeout, resolveSseKeepaliveMs } from "../util/keepalive";
 import { logEmitter } from "../util/logger";
 import type { ServerSentEvent } from "../util/sse";
 
@@ -305,6 +306,7 @@ export async function dispatch(
 
     emitDispatchDebugLogs(ctx, payload, protocol, decision, preprocessed);
     await checkRateLimit(state);
+    disableRequestIdleTimeout(c.env);
 
     if (
       preprocessed?.serverToolContext.hasServerSideTools &&
@@ -360,7 +362,9 @@ export async function dispatch(
     }
     const input = prepareInput(prepared, protocol, decision, models, deps, preprocessed);
     executionOwnsLog = true;
-    return await execute(c, ctx, strategy, input);
+    return await execute(c, ctx, strategy, input, {
+      keepaliveMs: resolveSseKeepaliveMs(process.env.RAVEN_SSE_KEEPALIVE_MS),
+    });
   } catch (error) {
     if (!executionOwnsLog) logRequestError(ctx, error, { model: payload.model });
     throw error;

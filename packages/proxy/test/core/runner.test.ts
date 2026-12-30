@@ -603,25 +603,33 @@ describe("core/runner stream lifecycle & cancellation", () => {
     }
   });
 
-  test("emits SSE keepalive comments during silent upstream buffering and honors RAVEN_SSE_KEEPALIVE_MS", async () => {
-    async function* delayedChunks() {
-      yield { event: null, id: null, retry: null, data: "hold" };
-      await Bun.sleep(60);
-      yield { event: null, id: null, retry: null, data: "emit" };
-    }
+  test("emits serialized SSE keepalives during silent buffering, skips Gemini, and stops on terminal/inline-error/catch/cancel", async () => {
+    // 1. Deterministic silent buffering: release final chunk only after observing `: keepalive`.
+    const releaseEmit = Promise.withResolvers<void>();
+    const releaseEof = Promise.withResolvers<void>();
     const strategy = {
       name: "copilot-openai-direct" as const,
       prepare: (p: { model: string }) => p,
-      dispatch: async () => ({ kind: "stream" as const, chunks: delayedChunks() }),
+      dispatch: async () => ({
+        kind: "stream" as const,
+        chunks: (async function* () {
+          yield { event: null, id: null, retry: null, data: "hold" };
+          await releaseEmit.promise;
+          yield { event: null, id: null, retry: null, data: "terminal" };
+          await releaseEof.promise;
+        })(),
+      }),
       adaptJson: (r: unknown) => r,
       initStreamState: () => ({}),
-      adaptChunk: (ch: { data: string }) => (ch.data === "emit" ? [{ data: '{"ok":true}' }] : []),
+      adaptChunk: (ch: { data: string }) =>
+        ch.data === "terminal" ? [{ data: '{"step":1}' }, { data: "[DONE]" }] : [],
+      isStreamTerminal: (ch: { data: string }) => ch.data === "terminal",
+      finalizeStream: () => [],
       adaptStreamError: () => [],
       describeEndLog: () => ({ model: "test" }),
     };
 
-    const app = new Hono();
-    app.post("/stream", (c) =>
+    const app = new Hono().post("/stream", (c) =>
       execute(
         c,
         makeCtx({ format: "openai", stream: true }),
@@ -632,47 +640,64 @@ describe("core/runner stream lifecycle & cancellation", () => {
     );
     const res = await app.request("/stream", { method: "POST" });
     expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain(": keepalive\n\n");
-    expect(body).toContain('data: {"ok":true}\n\n');
-
-    const prevEnv = process.env.RAVEN_SSE_KEEPALIVE_MS;
-    process.env.RAVEN_SSE_KEEPALIVE_MS = "0";
-    try {
-      const appOff = new Hono();
-      appOff.post("/stream", (c) =>
-        execute(c, makeCtx({ format: "openai", stream: true }), strategy, { model: "test" }),
-      );
-      const offBody = await (await appOff.request("/stream", { method: "POST" })).text();
-      expect(offBody).not.toContain(": keepalive");
-      expect(offBody).toContain('data: {"ok":true}\n\n');
-
-      // Malformed or sub-1s env values must not spin-loop: malformed falls back to default,
-      // positive values clamp to >= 1000ms (so a 60ms stream emits no keepalive).
-      process.env.RAVEN_SSE_KEEPALIVE_MS = "5";
-      const clampedBody = await (await appOff.request("/stream", { method: "POST" })).text();
-      expect(clampedBody).not.toContain(": keepalive");
-
-      process.env.RAVEN_SSE_KEEPALIVE_MS = "15abc";
-      const badBody = await (await appOff.request("/stream", { method: "POST" })).text();
-      expect(badBody).not.toContain(": keepalive");
-    } finally {
-      if (prevEnv === undefined) delete process.env.RAVEN_SSE_KEEPALIVE_MS;
-      else process.env.RAVEN_SSE_KEEPALIVE_MS = prevEnv;
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let seen = "";
+    while (!seen.includes(": keepalive\n\n")) {
+      const next = await reader.read();
+      if (next.done) break;
+      seen += decoder.decode(next.value, { stream: true });
     }
+    expect(seen).toContain(": keepalive\n\n");
+    releaseEmit.resolve();
+    // Keep upstream generator pending past several keepalive intervals to verify terminal stops keepalives.
+    await Bun.sleep(50);
+    releaseEof.resolve();
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      seen += decoder.decode(next.value, { stream: true });
+    }
+    expect(seen).toContain('data: {"step":1}\n\ndata: [DONE]\n\n');
+    expect(seen.trimEnd().endsWith("data: [DONE]")).toBe(true);
 
-    // No keepalive should ever follow a terminal event.
-    const trimmed = body.trimEnd();
-    expect(trimmed.endsWith('data: {"ok":true}')).toBe(true);
+    // 2. keepaliveMs: 0 disables keepalives; Gemini skips `: keepalive` even when keepaliveMs > 0.
+    const makeSlowStrategy = () => ({
+      name: "copilot-openai-direct" as const,
+      prepare: (p: { model: string }) => p,
+      dispatch: async () => ({
+        kind: "stream" as const,
+        chunks: (async function* () {
+          yield { event: null, id: null, retry: null, data: "hold" };
+          await Bun.sleep(45);
+          yield { event: null, id: null, retry: null, data: "emit" };
+        })(),
+      }),
+      adaptJson: (r: unknown) => r,
+      initStreamState: () => ({}),
+      adaptChunk: (ch: { data: string }) => (ch.data === "emit" ? [{ data: '{"ok":true}' }] : []),
+      adaptStreamError: () => [],
+      describeEndLog: () => ({ model: "test" }),
+    });
 
-    // Gemini format must skip `: keepalive` comments because google-genai-sdk (Go)
-    // rejects non-`data:` lines with `invalid stream chunk`.
-    const appGemini = new Hono();
-    appGemini.post("/stream", (c) =>
+    const appOff = new Hono().post("/stream", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "openai", stream: true }),
+        makeSlowStrategy(),
+        { model: "test" },
+        { keepaliveMs: 0 },
+      ),
+    );
+    const offBody = await (await appOff.request("/stream", { method: "POST" })).text();
+    expect(offBody).not.toContain(": keepalive");
+    expect(offBody).toContain('data: {"ok":true}\n\n');
+
+    const appGemini = new Hono().post("/stream", (c) =>
       execute(
         c,
         makeCtx({ format: "gemini", stream: true }),
-        strategy,
+        makeSlowStrategy(),
         { model: "test" },
         { keepaliveMs: 15 },
       ),
@@ -680,5 +705,236 @@ describe("core/runner stream lifecycle & cancellation", () => {
     const geminiBody = await (await appGemini.request("/stream", { method: "POST" })).text();
     expect(geminiBody).not.toContain(": keepalive");
     expect(geminiBody).toContain('data: {"ok":true}\n\n');
+  });
+
+  test("stops keepalives immediately after inline stream error and closes upstream without waiting for delayed EOF", async () => {
+    const releaseEof = Promise.withResolvers<void>();
+    let upstreamCancelled = false;
+    const s = makePassthroughStrategy({
+      name: "copilot-native",
+      protocol: "anthropic",
+      send: async () =>
+        (async function* () {
+          try {
+            yield {
+              event: "error",
+              id: null,
+              retry: null,
+              data: '{"type":"error","error":{"type":"overloaded_error","message":"busy"}}',
+            };
+            await releaseEof.promise;
+          } finally {
+            upstreamCancelled = true;
+          }
+        })(),
+    });
+    const app = new Hono().post("/m", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "anthropic", stream: true }),
+        s,
+        { model: "c", stream: true },
+        { keepaliveMs: 15 },
+      ),
+    );
+    const res = await app.request("/m", { method: "POST" });
+    const body = await res.text();
+    releaseEof.resolve();
+    expect(upstreamCancelled).toBe(true);
+    expect(body).toContain("event: error");
+    expect(body).not.toContain(": keepalive");
+    expect(captured.filter((e) => e.type === "request_end")[0]?.data).toMatchObject({
+      status: "error",
+      error: "upstream stream error event",
+    });
+  });
+
+  test("stops keepalives in catch path, deduplicates under backpressure, and releases upstream on cancel", async () => {
+    // 1. Mid-stream throw while client stalls reading: no trailing keepalive after error event.
+    const appErr = new Hono().post("/err", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "openai", stream: true }),
+        {
+          name: "copilot-openai-direct" as const,
+          prepare: (p: { model: string }) => p,
+          dispatch: async () => ({
+            kind: "stream" as const,
+            chunks: (async function* () {
+              yield { event: null, id: null, retry: null, data: "hold" };
+              await Bun.sleep(20);
+              throw new Error("boom");
+            })(),
+          }),
+          adaptJson: (r: unknown) => r,
+          initStreamState: () => ({}),
+          adaptChunk: () => [],
+          adaptStreamError: () => [{ data: '{"error":"stream_failed"}' }],
+          describeEndLog: () => ({ model: "test" }),
+        },
+        { model: "test" },
+        { keepaliveMs: 10 },
+      ),
+    );
+    const errRes = await appErr.request("/err", { method: "POST" });
+    await Bun.sleep(60);
+    const errBody = await errRes.text();
+    expect(errBody.trimEnd().endsWith('data: {"error":"stream_failed"}')).toBe(true);
+
+    // 2. Backpressure deduplication + cancel during stalled keepalive write logs request_end once.
+    captured = [];
+    const upstreamDone = Promise.withResolvers<void>();
+    const ctrl = new AbortController();
+    const appBp = new Hono().post("/bp", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "openai", stream: true, signal: ctrl.signal }),
+        {
+          name: "copilot-openai-direct" as const,
+          prepare: (p: { model: string }) => p,
+          dispatch: async (_p, ctx) => ({
+            kind: "stream" as const,
+            chunks: (async function* () {
+              try {
+                await new Promise<void>((_, reject) => {
+                  ctx.signal?.addEventListener("abort", () => reject(ctx.signal?.reason), {
+                    once: true,
+                  });
+                });
+                yield { event: null, id: null, retry: null, data: "[DONE]" };
+              } finally {
+                upstreamDone.resolve();
+              }
+            })(),
+          }),
+          adaptJson: (r: unknown) => r,
+          initStreamState: () => ({}),
+          adaptChunk: () => [],
+          adaptStreamError: () => [],
+          describeEndLog: () => ({ model: "test" }),
+        },
+        { model: "test" },
+        { keepaliveMs: 10 },
+      ),
+    );
+    const bpRes = await appBp.request("/bp", { method: "POST" });
+    // Do not read body so TransformStream applies backpressure across multiple timer intervals.
+    await Bun.sleep(55);
+    ctrl.abort(new DOMException("client gone", "AbortError"));
+    await upstreamDone.promise;
+    await bpRes.body?.cancel();
+    await Bun.sleep(15);
+    const endEvents = captured.filter((e) => e.type === "request_end");
+    expect(endEvents).toHaveLength(1);
+    expect(endEvents[0]?.data).toMatchObject({ status: "cancelled" });
+  });
+
+  test("maps Gemini mid-stream TimeoutError (direct upstream and ctx.signal) to 504 DEADLINE_EXCEEDED while client AbortError stays cancelled", async () => {
+    const geminiPayload = {
+      model: "gemini-4-neon",
+      stream: true,
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+    };
+
+    // 1. Direct upstream TimeoutError (!signal.aborted)
+    captured = [];
+    const directStrategy = makeTranslatedStrategy({
+      name: "gemini-chat",
+      mode: "gemini-to-chat",
+      send: async () =>
+        (async function* () {
+          throw new DOMException("upstream read timed out", "TimeoutError");
+          yield { event: null, id: null, retry: null, data: "[DONE]" };
+        })(),
+    });
+    const appDirect = new Hono().post("/g", (c) =>
+      execute(c, makeCtx({ format: "gemini", stream: true }), directStrategy, geminiPayload, {
+        keepaliveMs: 0,
+      }),
+    );
+    const directBody = await (await appDirect.request("/g", { method: "POST" })).text();
+    expect(directBody).toContain('"code":504');
+    expect(directBody).toContain('"status":"DEADLINE_EXCEEDED"');
+    expect(directBody).toContain('"Upstream stream timed out"');
+    expect(captured.filter((e) => e.type === "request_end")[0]?.data).toMatchObject({
+      status: "error",
+    });
+
+    // 2. ctx.signal deadline TimeoutError
+    captured = [];
+    const timeoutCtrl = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const signalTimeoutStrategy = makeTranslatedStrategy({
+      name: "gemini-chat",
+      mode: "gemini-to-chat",
+      send: async (_p, signal) =>
+        (async function* () {
+          started.resolve();
+          await new Promise<void>((_, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+          yield { event: null, id: null, retry: null, data: "[DONE]" };
+        })(),
+    });
+    const appSignalTimeout = new Hono().post("/g", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "gemini", stream: true, signal: timeoutCtrl.signal }),
+        signalTimeoutStrategy,
+        geminiPayload,
+        { keepaliveMs: 0 },
+      ),
+    );
+    const resTimeout = await appSignalTimeout.request("/g", { method: "POST" });
+    await started.promise;
+    timeoutCtrl.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    const timeoutBody = await resTimeout.text();
+    expect(timeoutBody).toContain('"code":504');
+    expect(timeoutBody).toContain('"status":"DEADLINE_EXCEEDED"');
+    expect(timeoutBody).toContain('"Upstream stream timed out"');
+    expect(captured.filter((e) => e.type === "request_end")[0]?.data).toMatchObject({
+      status: "error",
+    });
+
+    // 3. Client cancel AbortError emits no error frame and logs cancelled
+    captured = [];
+    const cancelEnd = Promise.withResolvers<Record<string, unknown>>();
+    const cancelListener = (e: LogEvent) => {
+      if (e.type === "request_end" && e.data) cancelEnd.resolve(e.data);
+    };
+    logEmitter.on("log", cancelListener);
+    try {
+      const cancelCtrl = new AbortController();
+      const cancelStarted = Promise.withResolvers<void>();
+      const cancelStrategy = makeTranslatedStrategy({
+        name: "gemini-chat",
+        mode: "gemini-to-chat",
+        send: async (_p, signal) =>
+          (async function* () {
+            cancelStarted.resolve();
+            await new Promise<void>((_, reject) => {
+              signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+            yield { event: null, id: null, retry: null, data: "[DONE]" };
+          })(),
+      });
+      const appCancel = new Hono().post("/g", (c) =>
+        execute(
+          c,
+          makeCtx({ format: "gemini", stream: true, signal: cancelCtrl.signal }),
+          cancelStrategy,
+          geminiPayload,
+          { keepaliveMs: 0 },
+        ),
+      );
+      const resCancel = await appCancel.request("/g", { method: "POST" });
+      await cancelStarted.promise;
+      cancelCtrl.abort(new DOMException("client closed", "AbortError"));
+      const cancelBody = await resCancel.text();
+      expect(cancelBody).toBe("");
+      expect(await cancelEnd.promise).toMatchObject({ status: "cancelled" });
+    } finally {
+      logEmitter.off("log", cancelListener);
+    }
   });
 });

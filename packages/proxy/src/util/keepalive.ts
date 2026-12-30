@@ -1,32 +1,47 @@
 import type { Server } from "bun";
 
-const LONG_LIVED_LLM_PATH =
-  /^\/(?:(?:v1\/)?chat\/completions|v1\/(?:messages|responses|images\/(?:generations|edits))|v1beta\/models\/.+:(?:streamGenerateContent|generateContent))$/;
+export const DEFAULT_SSE_KEEPALIVE_MS = 15_000;
+const MIN_ENV_SSE_KEEPALIVE_MS = 1_000;
 
-export function isLongLivedLlmRequest(request: Request): boolean {
-  if (request.method !== "POST") return false;
-  try {
-    return LONG_LIVED_LLM_PATH.test(new URL(request.url).pathname);
-  } catch {
-    return false;
+export interface IdleTimeoutEnv {
+  disableIdleTimeout?: () => void;
+}
+
+export function resolveSseKeepaliveMs(raw?: string): number {
+  const trimmed = raw?.trim();
+  if (trimmed !== undefined && /^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed === 0) return 0;
+    return Math.max(MIN_ENV_SSE_KEEPALIVE_MS, parsed);
+  }
+  return DEFAULT_SSE_KEEPALIVE_MS;
+}
+
+export function disableRequestIdleTimeout(env: unknown): void {
+  if (
+    env &&
+    typeof env === "object" &&
+    typeof (env as IdleTimeoutEnv).disableIdleTimeout === "function"
+  ) {
+    (env as IdleTimeoutEnv).disableIdleTimeout?.();
   }
 }
 
 export async function preserveSseConnection(
   request: Request,
   server: Pick<Server<unknown>, "timeout">,
-  pending: Response | Promise<Response>,
+  handler: (disableIdleTimeout: () => void) => Response | Promise<Response>,
 ): Promise<Response> {
-  // Disable Bun's 255s idleTimeout before awaiting upstream headers: long-thinking
-  // models and image endpoints can pause >255s before the first upstream byte arrives.
-  const preCleared = isLongLivedLlmRequest(request);
-  if (preCleared) {
+  let cleared = false;
+  const disableIdleTimeout = () => {
+    if (cleared) return;
+    cleared = true;
     server.timeout(request, 0);
-  }
-  const response = await pending;
+  };
+  const response = await handler(disableIdleTimeout);
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!preCleared && response.body && mediaType === "text/event-stream") {
-    server.timeout(request, 0);
+  if (!cleared && response.body && mediaType === "text/event-stream") {
+    disableIdleTimeout();
   }
   return response;
 }

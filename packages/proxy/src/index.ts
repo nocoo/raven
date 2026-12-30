@@ -114,10 +114,11 @@ const server = Bun.serve<WsData>({
       });
       return upgraded ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
     }
-    return preserveSseConnection(
-      req,
-      srv,
-      app.fetch(req, { remoteAddress: srv.requestIP(req)?.address ?? null }),
+    return preserveSseConnection(req, srv, (disableIdleTimeout) =>
+      app.fetch(req, {
+        remoteAddress: srv.requestIP(req)?.address ?? null,
+        disableIdleTimeout,
+      }),
     );
   },
   websocket: wsHandler,

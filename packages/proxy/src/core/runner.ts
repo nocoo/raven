@@ -1,32 +1,24 @@
 import type { Context } from "hono";
 import { type SSEMessage, streamSSE } from "hono/streaming";
 import { extractErrorDetails, normalizeRequestError, RequestCancelledError } from "../lib/error";
+import { DEFAULT_SSE_KEEPALIVE_MS } from "../util/keepalive";
 import { logEmitter } from "../util/logger";
 import type { RequestContext } from "./context";
 import { logRequestError, requestIdentity, upstreamLog } from "./request-log";
 import type { DispatchResult, Strategy } from "./strategy";
 
-export const DEFAULT_SSE_KEEPALIVE_MS = 15_000;
-const MIN_ENV_SSE_KEEPALIVE_MS = 1_000;
+export { DEFAULT_SSE_KEEPALIVE_MS };
 
 function keepaliveFrame(format: RequestContext["format"]): string | null {
-  // google-genai-sdk (Go) strictly rejects RFC 8895 `: comment` lines with
+  // google-genai-sdk (Go) strictly rejects WHATWG SSE `: comment` lines with
   // `iterateResponseStream: invalid stream chunk: : keepalive` and only accepts
-  // `data:` JSON payloads. Skip SSE comment keepalives on Gemini format (Bun's
-  // idleTimeout is still pre-cleared in util/keepalive.ts).
+  // `data:` JSON payloads. Skip SSE comment keepalives on Gemini format.
   if (format === "gemini") return null;
   return ": keepalive\n\n";
 }
 
-function resolveKeepaliveMs(override?: number): number {
-  if (typeof override === "number") return override;
-  const raw = process.env.RAVEN_SSE_KEEPALIVE_MS?.trim();
-  if (raw !== undefined && /^\d+$/.test(raw)) {
-    const parsed = Number.parseInt(raw, 10);
-    if (parsed === 0) return 0;
-    return Math.max(MIN_ENV_SSE_KEEPALIVE_MS, parsed);
-  }
-  return DEFAULT_SSE_KEEPALIVE_MS;
+function isTimeoutSignal(signal: AbortSignal): boolean {
+  return signal.aborted && signal.reason instanceof Error && signal.reason.name === "TimeoutError";
 }
 
 export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
@@ -102,7 +94,7 @@ export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessag
     upstreamReq,
     dispatched.chunks,
     controller,
-    resolveKeepaliveMs(options?.keepaliveMs),
+    options?.keepaliveMs ?? DEFAULT_SSE_KEEPALIVE_MS,
   );
 }
 
@@ -123,10 +115,15 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
 
   return streamSSE(c, async (sseStream) => {
     sseStream.onAbort(() => controller.abort());
-    const onAbort = () => sseStream.abort();
+    const onAbort = () => {
+      if (!isTimeoutSignal(signal)) sseStream.abort();
+    };
     signal.addEventListener("abort", onAbort, { once: true });
-    let lastWriteAt = Date.now();
+
+    let lastWriteAt = performance.now();
+    let keepaliveStopped = false;
     let keepalivePending = false;
+    let keepaliveTimer: ReturnType<typeof setTimeout> | null = null;
     // Serialize writes so keepalive SSE comments never interleave mid-event with writeSSE.
     let writeChain = Promise.resolve();
     const enqueueWrite = (fn: () => Promise<void>): Promise<void> => {
@@ -134,28 +131,44 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
       writeChain = next.catch(() => undefined);
       return next;
     };
+
     const frame = keepaliveFrame(ctx.format);
-    const keepaliveTimer =
-      keepaliveMs > 0 && frame !== null
-        ? setInterval(
-            () => {
-              if (completed || signal.aborted || keepalivePending) return;
-              if (Date.now() - lastWriteAt < keepaliveMs) return;
-              keepalivePending = true;
-              void enqueueWrite(async () => {
-                try {
-                  if (completed || signal.aborted) return;
-                  if (Date.now() - lastWriteAt < keepaliveMs) return;
-                  await sseStream.write(frame);
-                  lastWriteAt = Date.now();
-                } finally {
-                  keepalivePending = false;
-                }
-              }).catch(() => undefined);
-            },
-            Math.max(10, Math.min(keepaliveMs, 5_000)),
-          )
-        : null;
+    const stopKeepalive = () => {
+      keepaliveStopped = true;
+      if (keepaliveTimer !== null) {
+        clearTimeout(keepaliveTimer);
+        keepaliveTimer = null;
+      }
+    };
+    const scheduleKeepalive = () => {
+      if (keepaliveStopped || completed || keepaliveMs <= 0 || frame === null || signal.aborted) {
+        return;
+      }
+      if (keepaliveTimer !== null) clearTimeout(keepaliveTimer);
+      const delay = Math.max(1, Math.ceil(keepaliveMs - (performance.now() - lastWriteAt)));
+      keepaliveTimer = setTimeout(() => {
+        keepaliveTimer = null;
+        if (keepaliveStopped || completed || signal.aborted || keepalivePending) return;
+        if (performance.now() - lastWriteAt < keepaliveMs) {
+          scheduleKeepalive();
+          return;
+        }
+        keepalivePending = true;
+        void enqueueWrite(async () => {
+          try {
+            if (keepaliveStopped || completed || signal.aborted) return;
+            if (performance.now() - lastWriteAt < keepaliveMs) return;
+            await sseStream.write(frame);
+            lastWriteAt = performance.now();
+          } finally {
+            keepalivePending = false;
+            scheduleKeepalive();
+          }
+        }).catch(() => undefined);
+      }, delay);
+    };
+    scheduleKeepalive();
+
     const writeEvents = async (events: Ev[], terminal = false) => {
       throwIfAborted(signal);
       if (events.length) {
@@ -163,13 +176,17 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
           for (const ev of events) {
             throwIfAborted(signal);
             await sseStream.writeSSE(sanitizeSSEMessage(ev));
-            lastWriteAt = Date.now();
+            lastWriteAt = performance.now();
             throwIfAborted(signal);
           }
-          if (terminal) completed = true;
+          if (terminal) {
+            completed = true;
+            stopKeepalive();
+          }
         });
       } else if (terminal) {
         completed = true;
+        stopKeepalive();
       }
     };
     const finalEvents = () =>
@@ -182,22 +199,30 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
         throwIfAborted(signal);
         if (firstChunkTime === null) firstChunkTime = performance.now();
         const events = strategy.adaptChunk(upstreamChunk, state, ctx);
-        const terminal = strategy.isStreamTerminal?.(upstreamChunk, state) ?? false;
+        const inlineFailed = strategy.streamOutcome?.(state) === "error";
+        const terminal =
+          (strategy.isStreamTerminal?.(upstreamChunk, state) ?? false) || inlineFailed;
         await writeEvents(terminal ? [...events, ...finalEvents()] : events, terminal);
         if (completed) break;
       }
       if (!completed) await writeEvents(finalEvents(), true);
     } catch (err) {
+      stopKeepalive();
       if (completed) return;
       streamError = normalizeRequestError(err, signal);
-      if (signal.aborted || strategy.streamOutcome?.(state) === "error") return;
+      const clientAborted =
+        sseStream.aborted ||
+        c.req.raw.signal.aborted ||
+        streamError instanceof RequestCancelledError ||
+        (signal.aborted && !isTimeoutSignal(signal));
+      if (clientAborted || strategy.streamOutcome?.(state) === "error") return;
       for (const ev of strategy.adaptStreamError(streamError, state, ctx)) {
         try {
-          if (signal.aborted) break;
+          if (sseStream.aborted || c.req.raw.signal.aborted) break;
           await enqueueWrite(async () => {
-            if (signal.aborted) return;
+            if (sseStream.aborted || c.req.raw.signal.aborted) return;
             await sseStream.writeSSE(sanitizeSSEMessage(ev));
-            lastWriteAt = Date.now();
+            lastWriteAt = performance.now();
           });
         } catch {
           /* connection may already be closed */
@@ -205,7 +230,7 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
       }
     } finally {
       completed = true;
-      if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
+      stopKeepalive();
       await writeChain.catch(() => undefined);
       signal.removeEventListener("abort", onAbort);
       const end = performance.now();
