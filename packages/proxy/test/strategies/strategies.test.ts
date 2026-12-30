@@ -107,5 +107,27 @@ describe("strategy edge cases", () => {
     ).toMatchObject({
       model: "nested-m",
     });
+
+    const st = s.initStreamState(up, ctx);
+    const timeoutEvents = s.adaptStreamError(
+      new DOMException("The operation timed out.", "TimeoutError"),
+      st,
+      ctx,
+    );
+    expect(JSON.parse(String(timeoutEvents[0]?.data))).toEqual({
+      error: {
+        code: 504,
+        message: "Upstream stream timed out",
+        status: "DEADLINE_EXCEEDED",
+      },
+    });
+    const otherEvents = s.adaptStreamError(new Error("boom"), st, ctx);
+    expect(JSON.parse(String(otherEvents[0]?.data))).toEqual({
+      error: {
+        code: 502,
+        message: "Upstream Gemini conversion failed",
+        status: "UNAVAILABLE",
+      },
+    });
   });
 });
