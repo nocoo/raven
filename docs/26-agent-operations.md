@@ -180,6 +180,7 @@ Runtime data is stored in platform-standard user directories, not in the source 
 - `RAVEN_DATA_DIR` — override data directory
 - `RAVEN_TOKEN_PATH` — override token file path
 - `RAVEN_DB_PATH` — override database path
+- `RAVEN_SSE_KEEPALIVE_MS` — SSE comment keepalive interval in ms (default `15000`; `0` disables; positive values clamp to `>= 1000`; skipped on Gemini SSE for Go SDK compatibility)
 
 **Migration:** Legacy `./data/` files are automatically migrated to new locations on first run.
 
