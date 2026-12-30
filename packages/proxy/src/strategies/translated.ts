@@ -436,8 +436,12 @@ export function makeTranslatedStrategy(
     },
 
     adaptStreamError: (err) => {
-      if (mode === "gemini-to-chat")
+      if (mode === "gemini-to-chat") {
+        if (err instanceof Error && err.name === "TimeoutError") {
+          return [{ data: JSON.stringify(geminiError(504, "Upstream stream timed out")) }];
+        }
         return [{ data: JSON.stringify(geminiError(502, "Upstream Gemini conversion failed")) }];
+      }
       if (mode === "responses-to-chat" && err instanceof MissingChatFinishReasonError) {
         return [
           {

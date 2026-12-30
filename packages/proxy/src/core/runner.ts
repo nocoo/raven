@@ -6,11 +6,35 @@ import type { RequestContext } from "./context";
 import { logRequestError, requestIdentity, upstreamLog } from "./request-log";
 import type { DispatchResult, Strategy } from "./strategy";
 
+export const DEFAULT_SSE_KEEPALIVE_MS = 15_000;
+const MIN_ENV_SSE_KEEPALIVE_MS = 1_000;
+
+function keepaliveFrame(format: RequestContext["format"]): string | null {
+  // google-genai-sdk (Go) strictly rejects RFC 8895 `: comment` lines with
+  // `iterateResponseStream: invalid stream chunk: : keepalive` and only accepts
+  // `data:` JSON payloads. Skip SSE comment keepalives on Gemini format (Bun's
+  // idleTimeout is still pre-cleared in util/keepalive.ts).
+  if (format === "gemini") return null;
+  return ": keepalive\n\n";
+}
+
+function resolveKeepaliveMs(override?: number): number {
+  if (typeof override === "number") return override;
+  const raw = process.env.RAVEN_SSE_KEEPALIVE_MS?.trim();
+  if (raw !== undefined && /^\d+$/.test(raw)) {
+    const parsed = Number.parseInt(raw, 10);
+    if (parsed === 0) return 0;
+    return Math.max(MIN_ENV_SSE_KEEPALIVE_MS, parsed);
+  }
+  return DEFAULT_SSE_KEEPALIVE_MS;
+}
+
 export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
   c: Context,
   ctx: RequestContext,
   strategy: Strategy<Req, UpReq, UpResp, Resp, Ch, Ev, St>,
   payload: Req,
+  options?: { keepaliveMs?: number },
 ): Promise<Response> {
   const controller = new AbortController();
   const signal = AbortSignal.any([
@@ -70,7 +94,16 @@ export async function execute<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessag
     return response;
   }
 
-  return runStream(c, ctx, signal, strategy, upstreamReq, dispatched.chunks, controller);
+  return runStream(
+    c,
+    ctx,
+    signal,
+    strategy,
+    upstreamReq,
+    dispatched.chunks,
+    controller,
+    resolveKeepaliveMs(options?.keepaliveMs),
+  );
 }
 
 function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
@@ -81,6 +114,7 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
   upstreamReq: UpReq,
   chunks: AsyncIterable<Ch>,
   controller: AbortController,
+  keepaliveMs: number,
 ): Response {
   const state = strategy.initStreamState(upstreamReq, ctx);
   let firstChunkTime: number | null = null;
@@ -91,14 +125,52 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
     sseStream.onAbort(() => controller.abort());
     const onAbort = () => sseStream.abort();
     signal.addEventListener("abort", onAbort, { once: true });
+    let lastWriteAt = Date.now();
+    let keepalivePending = false;
+    // Serialize writes so keepalive SSE comments never interleave mid-event with writeSSE.
+    let writeChain = Promise.resolve();
+    const enqueueWrite = (fn: () => Promise<void>): Promise<void> => {
+      const next = writeChain.then(fn, fn);
+      writeChain = next.catch(() => undefined);
+      return next;
+    };
+    const frame = keepaliveFrame(ctx.format);
+    const keepaliveTimer =
+      keepaliveMs > 0 && frame !== null
+        ? setInterval(
+            () => {
+              if (completed || signal.aborted || keepalivePending) return;
+              if (Date.now() - lastWriteAt < keepaliveMs) return;
+              keepalivePending = true;
+              void enqueueWrite(async () => {
+                try {
+                  if (completed || signal.aborted) return;
+                  if (Date.now() - lastWriteAt < keepaliveMs) return;
+                  await sseStream.write(frame);
+                  lastWriteAt = Date.now();
+                } finally {
+                  keepalivePending = false;
+                }
+              }).catch(() => undefined);
+            },
+            Math.max(10, Math.min(keepaliveMs, 5_000)),
+          )
+        : null;
     const writeEvents = async (events: Ev[], terminal = false) => {
       throwIfAborted(signal);
-      for (const ev of events) {
-        throwIfAborted(signal);
-        await sseStream.writeSSE(sanitizeSSEMessage(ev));
-        throwIfAborted(signal);
+      if (events.length) {
+        await enqueueWrite(async () => {
+          for (const ev of events) {
+            throwIfAborted(signal);
+            await sseStream.writeSSE(sanitizeSSEMessage(ev));
+            lastWriteAt = Date.now();
+            throwIfAborted(signal);
+          }
+          if (terminal) completed = true;
+        });
+      } else if (terminal) {
+        completed = true;
       }
-      if (terminal) completed = true;
     };
     const finalEvents = () =>
       strategy.streamOutcome?.(state) === "error"
@@ -119,15 +191,22 @@ function runStream<Req, UpReq, UpResp, Resp, Ch, Ev extends SSEMessage, St>(
       if (completed) return;
       streamError = normalizeRequestError(err, signal);
       if (signal.aborted || strategy.streamOutcome?.(state) === "error") return;
-      for (const ev of strategy.adaptStreamError(err, state, ctx)) {
+      for (const ev of strategy.adaptStreamError(streamError, state, ctx)) {
         try {
           if (signal.aborted) break;
-          await sseStream.writeSSE(sanitizeSSEMessage(ev));
+          await enqueueWrite(async () => {
+            if (signal.aborted) return;
+            await sseStream.writeSSE(sanitizeSSEMessage(ev));
+            lastWriteAt = Date.now();
+          });
         } catch {
           /* connection may already be closed */
         }
       }
     } finally {
+      completed = true;
+      if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
+      await writeChain.catch(() => undefined);
       signal.removeEventListener("abort", onAbort);
       const end = performance.now();
       const latencyMs = Math.round(end - ctx.startTime);

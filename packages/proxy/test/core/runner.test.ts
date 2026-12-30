@@ -602,4 +602,83 @@ describe("core/runner stream lifecycle & cancellation", () => {
       });
     }
   });
+
+  test("emits SSE keepalive comments during silent upstream buffering and honors RAVEN_SSE_KEEPALIVE_MS", async () => {
+    async function* delayedChunks() {
+      yield { event: null, id: null, retry: null, data: "hold" };
+      await Bun.sleep(60);
+      yield { event: null, id: null, retry: null, data: "emit" };
+    }
+    const strategy = {
+      name: "copilot-openai-direct" as const,
+      prepare: (p: { model: string }) => p,
+      dispatch: async () => ({ kind: "stream" as const, chunks: delayedChunks() }),
+      adaptJson: (r: unknown) => r,
+      initStreamState: () => ({}),
+      adaptChunk: (ch: { data: string }) => (ch.data === "emit" ? [{ data: '{"ok":true}' }] : []),
+      adaptStreamError: () => [],
+      describeEndLog: () => ({ model: "test" }),
+    };
+
+    const app = new Hono();
+    app.post("/stream", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "openai", stream: true }),
+        strategy,
+        { model: "test" },
+        { keepaliveMs: 15 },
+      ),
+    );
+    const res = await app.request("/stream", { method: "POST" });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain(": keepalive\n\n");
+    expect(body).toContain('data: {"ok":true}\n\n');
+
+    const prevEnv = process.env.RAVEN_SSE_KEEPALIVE_MS;
+    process.env.RAVEN_SSE_KEEPALIVE_MS = "0";
+    try {
+      const appOff = new Hono();
+      appOff.post("/stream", (c) =>
+        execute(c, makeCtx({ format: "openai", stream: true }), strategy, { model: "test" }),
+      );
+      const offBody = await (await appOff.request("/stream", { method: "POST" })).text();
+      expect(offBody).not.toContain(": keepalive");
+      expect(offBody).toContain('data: {"ok":true}\n\n');
+
+      // Malformed or sub-1s env values must not spin-loop: malformed falls back to default,
+      // positive values clamp to >= 1000ms (so a 60ms stream emits no keepalive).
+      process.env.RAVEN_SSE_KEEPALIVE_MS = "5";
+      const clampedBody = await (await appOff.request("/stream", { method: "POST" })).text();
+      expect(clampedBody).not.toContain(": keepalive");
+
+      process.env.RAVEN_SSE_KEEPALIVE_MS = "15abc";
+      const badBody = await (await appOff.request("/stream", { method: "POST" })).text();
+      expect(badBody).not.toContain(": keepalive");
+    } finally {
+      if (prevEnv === undefined) delete process.env.RAVEN_SSE_KEEPALIVE_MS;
+      else process.env.RAVEN_SSE_KEEPALIVE_MS = prevEnv;
+    }
+
+    // No keepalive should ever follow a terminal event.
+    const trimmed = body.trimEnd();
+    expect(trimmed.endsWith('data: {"ok":true}')).toBe(true);
+
+    // Gemini format must skip `: keepalive` comments because google-genai-sdk (Go)
+    // rejects non-`data:` lines with `invalid stream chunk`.
+    const appGemini = new Hono();
+    appGemini.post("/stream", (c) =>
+      execute(
+        c,
+        makeCtx({ format: "gemini", stream: true }),
+        strategy,
+        { model: "test" },
+        { keepaliveMs: 15 },
+      ),
+    );
+    const geminiBody = await (await appGemini.request("/stream", { method: "POST" })).text();
+    expect(geminiBody).not.toContain(": keepalive");
+    expect(geminiBody).toContain('data: {"ok":true}\n\n');
+  });
 });

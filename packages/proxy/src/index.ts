@@ -23,6 +23,7 @@ import { stopTokenizerWorker } from "./lib/tokenizer";
 import { setupCopilotToken, setupGitHubToken } from "./lib/token";
 import { checkManagementAccess } from "./middleware";
 import { startHistoryRetention } from "./services/history-retention";
+import { preserveSseConnection } from "./util/keepalive";
 import {
   disableTerminalSink,
   LEVEL_ORDER,
@@ -113,7 +114,11 @@ const server = Bun.serve<WsData>({
       });
       return upgraded ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
     }
-    return app.fetch(req, { remoteAddress: srv.requestIP(req)?.address ?? null });
+    return preserveSseConnection(
+      req,
+      srv,
+      app.fetch(req, { remoteAddress: srv.requestIP(req)?.address ?? null }),
+    );
   },
   websocket: wsHandler,
   idleTimeout: 255,
