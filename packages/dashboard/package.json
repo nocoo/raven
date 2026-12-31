@@ -23,7 +23,7 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -34,6 +34,6 @@
     "@types/react-dom": "19.3.0",
     "jsdom": "31.3.0",
     "tailwindcss": "4.3.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
