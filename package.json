@@ -49,6 +49,7 @@
     "source-map-js": "1.2.2",
     "nanoid": "3.3.18",
     "browserslist": ">=4.28.7",
-    "es-toolkit": ">=1.53.1"
+    "es-toolkit": ">=1.53.1",
+    "@opentui/core": "0.9.19"
   }
 }
