@@ -23,6 +23,7 @@ import {
   KeyRound,
   LayoutDashboard,
   List,
+  Network,
   Settings,
   Shield,
   Wrench,
@@ -55,6 +56,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/keys", label: "API Keys", icon: KeyRound },
       { href: "/requests", label: "Requests", icon: List },
     ],
+  },
+  {
+    label: "Edge",
+    items: [{ href: "/edge", label: "Edge Router", icon: Network }],
   },
   {
     label: "Copilot",

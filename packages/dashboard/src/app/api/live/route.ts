@@ -5,6 +5,8 @@ export const dynamic = "force-dynamic";
 
 interface ProxyLive {
   status: string;
+  runtime_mode?: "proxy" | "hybrid" | "edge";
+  edge_enabled?: boolean;
   database?: { connected: boolean; error?: string };
 }
 
@@ -13,10 +15,14 @@ export async function GET() {
   const uptime = Math.floor(process.uptime());
 
   let database: { connected: boolean; error?: string };
+  let runtimeMode: "proxy" | "hybrid" | "edge" = "proxy";
+  let edgeEnabled = false;
   try {
     const result = await safeFetch<ProxyLive>("/api/live");
     if (result.ok) {
       database = result.data.database ?? { connected: true };
+      runtimeMode = result.data.runtime_mode ?? "proxy";
+      edgeEnabled = result.data.edge_enabled ?? false;
     } else {
       database = {
         connected: false,
@@ -34,6 +40,8 @@ export async function GET() {
       status: healthy ? "ok" : "error",
       version: APP_VERSION,
       component: "dashboard",
+      runtime_mode: runtimeMode,
+      edge_enabled: edgeEnabled,
       timestamp,
       uptime,
       database,

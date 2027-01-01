@@ -3,9 +3,9 @@
   "version": "4.0.11",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 7023",
+    "dev": "next dev -H ${RAVEN_DASHBOARD_HOST:-127.0.0.1} -p 7023",
     "build": "bun run typecheck && next build",
-    "start": "next start -p 7023",
+    "start": "next start -H ${RAVEN_DASHBOARD_HOST:-127.0.0.1} -p 7023",
     "lint": "bun lint --no-script --max-warnings=0 src test",
     "typecheck": "bun --bun next typegen && bun check --no-script",
     "test": "bun test --parallel --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=coverage",

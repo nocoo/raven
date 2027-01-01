@@ -11,10 +11,15 @@ describe("GET /api/live", () => {
     mockSafeFetch.mockReset();
   });
 
-  it("returns status ok when proxy reports healthy", async () => {
+  it("returns status ok and propagates runtime_mode / edge_enabled when proxy reports healthy", async () => {
     mockSafeFetch.mockResolvedValue({
       ok: true,
-      data: { status: "ok", database: { connected: true } },
+      data: {
+        status: "ok",
+        runtime_mode: "hybrid",
+        edge_enabled: true,
+        database: { connected: true },
+      },
     });
 
     const { GET } = await import("@/app/api/live/route");
@@ -26,6 +31,8 @@ describe("GET /api/live", () => {
       status: "ok",
       version: "1.2.3",
       component: "dashboard",
+      runtime_mode: "hybrid",
+      edge_enabled: true,
       database: { connected: true },
     });
     expect(res.headers.get("Cache-Control")).toBe("no-store");

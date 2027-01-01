@@ -1,5 +1,6 @@
 import type { RequestRecord } from "../../../proxy/src/core/api-types";
 import type { RetentionDays } from "../../../proxy/src/core/history-retention";
+import type { RuntimeMode } from "./runtime-mode";
 
 export type {
   ApiKeyCreated,
@@ -175,4 +176,104 @@ export interface SentinelStatus {
     llm401Other: number;
     cacheModels401: number;
   };
+}
+
+export type EdgeStrategy = "auto" | "order" | "balanced";
+export type EdgeCompressionMode = "auto" | "cas-zstd" | "zstd" | "off";
+
+export interface EdgeConfig {
+  strategy: EdgeStrategy;
+  origin_order: string[];
+  session_ttl_sec: number;
+  connect_timeout_ms: number;
+  request_deadline_ms: number;
+  stream_idle_timeout_ms: number;
+  cooldown_sec: number;
+  rate_limit_cooldown_sec: number;
+  compression: EdgeCompressionMode;
+}
+
+export interface EdgeOriginCapabilities {
+  server_version: string | null;
+  decompress: Array<"gzip" | "deflate" | "zstd">;
+  codecs: string[];
+  pre_dispatch_marker: boolean;
+}
+
+export interface EdgeOriginStatus {
+  id: string;
+  name: string;
+  url: string | null;
+  transport: "in-process" | "http";
+  enabled: boolean;
+  key_prefix: string | null;
+  revision: number;
+  state: "ready" | "cooling" | "error" | "disabled";
+  last_error: string | null;
+  cooldown_until: number | null;
+  inflight: number;
+  ewma_ttft_ms: number | null;
+  last_probed_at: number | null;
+  model_count: number;
+  server_version: string | null;
+  capabilities: EdgeOriginCapabilities;
+  negotiated_codec: "in-process" | "cas-v1+zstd" | "zstd" | "gzip" | "none";
+  legacy_no_compression: boolean;
+}
+
+export interface EdgeAggregatedModel {
+  id: string;
+  object: "model";
+  owned_by: string;
+  origins: string[];
+  supported_endpoints?: string[];
+  is_group?: boolean;
+  group_models?: string[];
+}
+
+export interface EdgeGroup {
+  id: string;
+  name: string;
+  models: string[];
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EdgeSession {
+  key_hash: string;
+  origin_id: string;
+  model: string;
+  protocol: string;
+  target: string;
+  expires_at: number;
+}
+
+export interface EdgeCompressionStats {
+  requests: number;
+  plain_bytes: number;
+  wire_bytes: number;
+  saved_pct: number;
+  cas_requests: number;
+  cas_reused_refs: number;
+  cas_total_refs: number;
+  cas_hit_rate: number;
+}
+
+export interface EdgeStatusSnapshot {
+  runtime_mode: RuntimeMode;
+  edge_version: string;
+  enabled: boolean;
+  ready: boolean;
+  config: EdgeConfig;
+  origins: EdgeOriginStatus[];
+  active_sessions: number;
+  compression_stats: EdgeCompressionStats;
+}
+
+export interface EdgeDashboardInitialData {
+  status: EdgeStatusSnapshot;
+  models: EdgeAggregatedModel[];
+  groups: EdgeGroup[];
+  sessions: EdgeSession[];
 }

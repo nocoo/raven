@@ -173,7 +173,12 @@ export async function runDashboardBrowser(options: BrowserOptions) {
     await expect(page.getByText("Custom providers connect directly")).toHaveCount(0);
     checkpoint("Settings Proxy renders Copilot SOCKS5 policy without custom providers");
 
-    // 7. Live logs dock via BFF SSE bridge
+    // 7. Edge Router page renders read-only notice cleanly in proxy mode
+    await page.goto(`${dashboardUrl}/edge`);
+    await expect(page.getByText("Raven Edge is disabled in proxy mode")).toBeVisible();
+    checkpoint("Edge Router renders proxy-mode read-only banner without errors");
+
+    // 8. Live logs dock via BFF SSE bridge
     await page.getByRole("button", { name: "Open live logs", exact: true }).click();
     const dock = page.getByRole("complementary", { name: "Live logs dock" });
     await expect(dock).toBeVisible();

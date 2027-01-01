@@ -42,6 +42,20 @@ describe("BFF catch-all /api/[...path]", () => {
       '{"host":"h"}',
     ],
     ["DELETE", DELETE, ["settings", "opt"], "/api/settings/opt", 200, undefined],
+    ["GET", GET, ["edge", "status"], "/api/edge/status", 200, undefined],
+    ["PUT", PUT, ["edge", "config"], "/api/edge/config", 200, '{"strategy":"balanced"}'],
+    ["POST", POST, ["edge", "origins", "jp4", "probe"], "/api/edge/origins/jp4/probe", 200, ""],
+    ["POST", POST, ["edge", "origins", "jp4", "reset"], "/api/edge/origins/jp4/reset", 200, ""],
+    [
+      "POST",
+      POST,
+      ["edge", "origins", "local", "reconnect"],
+      "/api/edge/origins/local/reconnect",
+      200,
+      "",
+    ],
+    ["POST", POST, ["edge", "models", "refresh"], "/api/edge/models/refresh", 200, ""],
+    ["DELETE", DELETE, ["edge", "sessions"], "/api/edge/sessions", 200, undefined],
   ] as const)(
     "forwards %s %j -> %s (status %i)",
     async (method, handler, path, expectedPath, status, body) => {
@@ -104,9 +118,47 @@ describe("BFF catch-all /api/[...path]", () => {
     [["copilot", "models", "refresh"]],
     [["settings", "socks5", "test"]],
     [["keys", "k1", "revoke"]],
+    [["edge", "origins", "jp4", "probe"]],
+    [["edge", "origins", "jp4", "reset"]],
+    [["edge", "origins", "local", "reconnect"]],
+    [["edge", "models", "refresh"]],
   ])("rejects GET on POST-only endpoint %j with 405", async (path) => {
     const res = await GET(new Request("http://dashboard.test/api/x"), ctx(path));
     expect(res.status).toBe(405);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects cross-origin mutations with 403 and enforces ALLOWED_EMAILS on OAuth Edge origin writes", async () => {
+    const crossOriginRes = await POST(
+      new Request("http://dashboard.test/api/edge/origins", {
+        method: "POST",
+        headers: { Origin: "https://evil.example", Host: "dashboard.test" },
+        body: JSON.stringify({ id: "jp4" }),
+      }),
+      ctx(["edge", "origins"]),
+    );
+    expect(crossOriginRes.status).toBe(403);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // When OAuth env vars are set without ALLOWED_EMAILS, origin writes must fail closed (403)
+    vi.stubEnv("GOOGLE_CLIENT_ID", "cid");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "csec");
+    vi.stubEnv("NEXTAUTH_SECRET", "nsec");
+    vi.stubEnv("ALLOWED_EMAILS", "");
+    const oauthNoAllowRes = await POST(
+      new Request("http://dashboard.test/api/edge/origins", {
+        method: "POST",
+        headers: { Origin: "http://dashboard.test", Host: "dashboard.test" },
+        body: JSON.stringify({
+          id: "jp4",
+          name: "JP4",
+          url: "https://jp4.via.mt",
+          api_key: "rk-1",
+        }),
+      }),
+      ctx(["edge", "origins"]),
+    );
+    expect(oauthNoAllowRes.status).toBe(403);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

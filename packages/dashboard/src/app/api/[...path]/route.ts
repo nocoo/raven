@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 const ALLOWED_PREFIXES = new Set([
   "connection-info",
   "copilot",
+  "edge",
   "ip-lookup",
   "ip-policy",
   "keys",
@@ -23,8 +24,91 @@ function isPostOnlySubpath(segments: string[]): boolean {
   return (
     joined === "settings/socks5/test" ||
     joined === "copilot/models/refresh" ||
-    (segments[0] === "keys" && segments.length === 3 && segments[2] === "revoke")
+    joined === "edge/origins/local/reconnect" ||
+    joined === "edge/models/refresh" ||
+    (segments[0] === "keys" && segments.length === 3 && segments[2] === "revoke") ||
+    (segments[0] === "edge" &&
+      segments[1] === "origins" &&
+      segments.length === 4 &&
+      (segments[3] === "probe" || segments[3] === "reset"))
   );
+}
+
+function isOriginSecretWrite(method: string, segments: string[]): boolean {
+  if (method !== "POST" && method !== "PUT" && method !== "DELETE") return false;
+  return (
+    segments[0] === "edge" &&
+    segments[1] === "origins" &&
+    (segments.length === 2 || segments.length === 3)
+  );
+}
+
+function checkSameOriginMutation(request: Request, method: string): NextResponse | null {
+  if (method !== "POST" && method !== "PUT" && method !== "DELETE") return null;
+  const origin = request.headers.get("origin");
+  if (!origin) return null;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return NextResponse.json(
+      { error: { message: "Invalid Origin header", type: "forbidden" } },
+      { status: 403 },
+    );
+  }
+  const expectedHost = (request.headers.get("host") ?? new URL(request.url).host).toLowerCase();
+  if (originHost !== expectedHost) {
+    return NextResponse.json(
+      { error: { message: "Cross-origin mutation rejected", type: "forbidden" } },
+      { status: 403 },
+    );
+  }
+  return null;
+}
+
+function isOAuthActive(): boolean {
+  return (
+    Boolean(process.env.GOOGLE_CLIENT_ID) &&
+    Boolean(process.env.GOOGLE_CLIENT_SECRET) &&
+    Boolean(process.env.NEXTAUTH_SECRET)
+  );
+}
+
+async function checkOAuthOriginWriteGuard(
+  method: string,
+  segments: string[],
+): Promise<NextResponse | null> {
+  if (!isOriginSecretWrite(method, segments) || !isOAuthActive()) return null;
+  const allowedEmails = (process.env.ALLOWED_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowedEmails.length === 0) {
+    return NextResponse.json(
+      {
+        error: {
+          message: "ALLOWED_EMAILS must be configured to modify Edge origins when OAuth is enabled",
+          type: "forbidden",
+        },
+      },
+      { status: 403 },
+    );
+  }
+  const { auth } = await import("@/auth");
+  const session = await auth();
+  const email = session?.user?.email?.toLowerCase() ?? "";
+  if (!email || !allowedEmails.includes(email)) {
+    return NextResponse.json(
+      {
+        error: {
+          message: "Signed-in user is not authorized to modify Edge origins",
+          type: "forbidden",
+        },
+      },
+      { status: 403 },
+    );
+  }
+  return null;
 }
 
 async function handle(
@@ -50,6 +134,12 @@ async function handle(
       { status: 405 },
     );
   }
+
+  const originDenied = checkSameOriginMutation(request, method);
+  if (originDenied) return originDenied;
+
+  const oauthDenied = await checkOAuthOriginWriteGuard(method, path);
+  if (oauthDenied) return oauthDenied;
 
   let body: string | undefined;
   if (method === "POST" || method === "PUT") {
