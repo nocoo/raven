@@ -39,18 +39,29 @@ export const getDefaultTokenPath = (): string =>
   process.env.RAVEN_TOKEN_PATH || path.join(getConfigDir(), "github_token");
 export const getDefaultDbPath = (): string =>
   process.env.RAVEN_DB_PATH || path.join(getDataDir(), "raven.db");
+export const getDefaultEdgeSecretsPath = (): string =>
+  process.env.RAVEN_EDGE_SECRETS_PATH || path.join(getConfigDir(), "edge_secrets.json");
 
 export const PATHS = {
   APP_DIR: getConfigDir(),
   GITHUB_TOKEN_PATH: getDefaultTokenPath(),
 };
 
-export async function ensurePaths(): Promise<void> {
-  await fs.mkdir(PATHS.APP_DIR, { recursive: true, mode: DIR_MODE });
+export async function ensureConfigDir(dir = getConfigDir()): Promise<void> {
+  await fs.mkdir(dir, { recursive: true, mode: DIR_MODE });
+}
+
+export async function ensureGitHubTokenFile(tokenPath = getDefaultTokenPath()): Promise<void> {
+  await ensureConfigDir(path.dirname(tokenPath));
   try {
-    await fs.access(PATHS.GITHUB_TOKEN_PATH, fs.constants.W_OK);
+    await fs.access(tokenPath, fs.constants.W_OK);
   } catch {
-    await fs.writeFile(PATHS.GITHUB_TOKEN_PATH, "");
-    await fs.chmod(PATHS.GITHUB_TOKEN_PATH, FILE_MODE);
+    await fs.writeFile(tokenPath, "");
+    await fs.chmod(tokenPath, FILE_MODE);
   }
+}
+
+export async function ensurePaths(): Promise<void> {
+  await ensureConfigDir(PATHS.APP_DIR);
+  await ensureGitHubTokenFile(PATHS.GITHUB_TOKEN_PATH);
 }

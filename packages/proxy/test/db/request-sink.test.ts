@@ -60,6 +60,10 @@ describe("request-sink", () => {
           cacheWriteTokens: 0,
           apiKeyId: "K1DUPKEY",
           serverToolsUsed: true,
+          originId: "jp4",
+          codec: "cas-v1+zstd",
+          plainBytes: 250000,
+          wireBytes: 24500,
         },
       }),
     );
@@ -103,6 +107,10 @@ describe("request-sink", () => {
       cache_write_tokens: 0,
       api_key_id: "K1DUPKEY",
       server_tools_used: 1,
+      origin_id: "jp4",
+      codec: "cas-v1+zstd",
+      plain_bytes: 250000,
+      wire_bytes: 24500,
     });
     expect(rows[1]).toMatchObject({
       id: "req_plain",
@@ -118,6 +126,10 @@ describe("request-sink", () => {
       cache_write_tokens: null,
       api_key_id: "",
       server_tools_used: 0,
+      origin_id: null,
+      codec: null,
+      plain_bytes: null,
+      wire_bytes: null,
     });
   });
 

@@ -40,6 +40,10 @@ export interface RequestRecord {
   stop_reason: string;
   tool_call_count: number;
   server_tools_used: number;
+  origin_id?: string | null;
+  codec?: string | null;
+  plain_bytes?: number | null;
+  wire_bytes?: number | null;
 }
 
 export type ProtocolMode = "native" | "translated" | "unknown";

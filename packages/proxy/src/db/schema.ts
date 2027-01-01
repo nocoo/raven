@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { initIPPolicies } from "./ip-policy";
 import { initSettings, setSetting } from "./settings";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const FRESH_SCHEMA = `
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -15,6 +15,27 @@ CREATE TABLE IF NOT EXISTS api_keys (
   revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
+`;
+
+const EDGE_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS edge_origins (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  key_prefix TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS edge_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  models_json TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 function verifyForeignKeys(db: Database): void {
@@ -91,13 +112,21 @@ function migrateV1ToV2(db: Database): void {
         DELETE FROM settings WHERE key = 'socks5_provider_policies';
       `);
       initIPPolicies(db);
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      db.exec("PRAGMA user_version = 2");
     }).immediate();
   } finally {
     db.exec("PRAGMA foreign_keys = ON");
   }
   assertForeignKeysEnabled(db);
   verifyForeignKeys(db);
+}
+
+function migrateV2ToV3(db: Database): void {
+  db.transaction(() => {
+    db.exec(EDGE_TABLES_SQL);
+    verifyForeignKeys(db);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }).immediate();
 }
 
 export function initSchema(db: Database): void {
@@ -111,14 +140,21 @@ export function initSchema(db: Database): void {
     verifyForeignKeys(db);
     initSettings(db);
     initIPPolicies(db);
+    db.exec(EDGE_TABLES_SQL);
     return;
   }
   if (version === 1) {
     migrateV1ToV2(db);
+    migrateV2ToV3(db);
+    return;
+  }
+  if (version === 2) {
+    migrateV2ToV3(db);
     return;
   }
   db.transaction(() => {
     db.exec(FRESH_SCHEMA);
+    db.exec(EDGE_TABLES_SQL);
     initSettings(db);
     initIPPolicies(db);
     verifyForeignKeys(db);

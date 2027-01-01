@@ -86,6 +86,10 @@ const EXTRA_COLUMNS: [string, string][] = [
   ["api_key_id", "TEXT NOT NULL DEFAULT ''"],
   ["server_tools_used", "INTEGER NOT NULL DEFAULT 0"],
   ["routing_details", "TEXT"],
+  ["origin_id", "TEXT"],
+  ["codec", "TEXT"],
+  ["plain_bytes", "INTEGER"],
+  ["wire_bytes", "INTEGER"],
 ];
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS requests (
@@ -177,6 +181,10 @@ const REQUEST_COLS: (keyof RequestRecord)[] = [
   "client_ip",
   "peer_ip",
   "ip_source",
+  "origin_id",
+  "codec",
+  "plain_bytes",
+  "wire_bytes",
 ];
 const INSERT_SQL = `INSERT INTO requests (${REQUEST_COLS.join(", ")}) VALUES (${REQUEST_COLS.map(() => "?").join(", ")})`;
 
