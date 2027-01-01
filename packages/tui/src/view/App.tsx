@@ -11,6 +11,7 @@ import {
   createInitialState,
   filterCopilotModels,
   groupLogEvents,
+  isCopilotLiveEnabled,
   isPrivateOrLoopbackIP,
   type ModalState,
   parseNonEmptyLines,
@@ -198,7 +199,7 @@ export function App({
         } else if (tab === "copilot") {
           const live = s.live ?? (await source.getLive());
           if (!s.live) dispatch({ type: "SET_LIVE", live });
-          if (live.runtime_mode === "edge") return;
+          if (!isCopilotLiveEnabled(live)) return;
           const [sentinel, modelsRes] = await Promise.all([
             source.getSentinelStatus(),
             source.getCopilotModels(),
@@ -225,17 +226,17 @@ export function App({
         } else if (tab === "settings") {
           const live = s.live ?? (await source.getLive());
           if (!s.live) dispatch({ type: "SET_LIVE", live });
-          const isEdgeOnly = live.runtime_mode === "edge";
+          const copilotEnabled = isCopilotLiveEnabled(live);
           const [settings, socks5, globalIp] = await Promise.all([
             source.getSettings(),
-            isEdgeOnly ? Promise.resolve(null) : source.getSocks5(),
+            copilotEnabled ? source.getSocks5() : Promise.resolve(null),
             source.getGlobalIPPolicy(),
           ]);
           dispatch({ type: "SET_SETTINGS_DATA", settings, socks5, globalIp });
         } else if (tab === "logs") {
           const live = s.live ?? (await source.getLive());
           if (!s.live) dispatch({ type: "SET_LIVE", live });
-          if (live.runtime_mode !== "edge") {
+          if (isCopilotLiveEnabled(live)) {
             const sentinel = await source.getSentinelStatus();
             dispatch({ type: "SET_SENTINEL", sentinel });
           }
@@ -467,8 +468,10 @@ export function App({
   const handleActivateSettingRow = useCallback(
     async (id: SettingRowItem["id"]) => {
       const s = stateRef.current;
-      if (!getVisibleSettingRows(s.live?.runtime_mode).some((r) => r.id === id)) {
-        showToast("Disabled in edge-only mode");
+      if (!getVisibleSettingRows(s.live).some((r) => r.id === id)) {
+        showToast(
+          s.live === null ? "Waiting for runtime mode discovery" : "Disabled in edge-only mode",
+        );
         return;
       }
       const st = s.settings;
@@ -981,8 +984,12 @@ export function App({
 
   const handleResetVersionSetting = useCallback(
     async (key: "vscode_version" | "copilot_chat_version") => {
-      if (stateRef.current.live?.runtime_mode === "edge") {
-        showToast("Disabled in edge-only mode");
+      if (!isCopilotLiveEnabled(stateRef.current.live)) {
+        showToast(
+          stateRef.current.live === null
+            ? "Waiting for runtime mode discovery"
+            : "Disabled in edge-only mode",
+        );
         return;
       }
       try {
@@ -1341,7 +1348,7 @@ export function App({
     }
 
     if (s.activeTab === "copilot") {
-      if (s.live?.runtime_mode === "edge") return;
+      if (!isCopilotLiveEnabled(s.live)) return;
       const visible = filterCopilotModels(s.copilotModels, s.copilotVendorFilter, s.copilotSearch);
       if (key.name === "r") {
         source
@@ -1437,8 +1444,8 @@ export function App({
     }
 
     if (s.activeTab === "settings") {
-      const isEdgeOnly = s.live?.runtime_mode === "edge";
-      const visibleRows = getVisibleSettingRows(s.live?.runtime_mode);
+      const copilotEnabled = isCopilotLiveEnabled(s.live);
+      const visibleRows = getVisibleSettingRows(s.live);
       if (key.name === "down" || key.name === "j") {
         dispatch({ type: "MOVE_SETTING_ROW", delta: 1, maxRows: visibleRows.length });
       } else if (key.name === "up" || key.name === "k") {
@@ -1447,11 +1454,11 @@ export function App({
         const row = visibleRows[s.selectedSettingRow];
         if (row) void handleActivateSettingRow(row.id);
       } else if (key.name === "t") {
-        if (!isEdgeOnly) void handleTestSocks5();
+        if (copilotEnabled) void handleTestSocks5();
       } else if (key.name === "g") {
         void handleOpenGlobalIP();
       } else if (key.shift && key.name === "r") {
-        if (isEdgeOnly) return;
+        if (!copilotEnabled) return;
         const row = visibleRows[s.selectedSettingRow];
         if (row?.id === "vscode_version" || row?.id === "copilot_chat_version") {
           void handleResetVersionSetting(row.id);
@@ -1708,6 +1715,7 @@ export function App({
             state={state}
             width={width}
             onRefreshAccount={() => {
+              if (!isCopilotLiveEnabled(stateRef.current.live)) return;
               void source
                 .getCopilotUser(true)
                 .then((user) => {
@@ -1722,6 +1730,7 @@ export function App({
                 .catch((err) => showToast(err instanceof Error ? err.message : "Refresh failed"));
             }}
             onRefreshCatalog={() => {
+              if (!isCopilotLiveEnabled(stateRef.current.live)) return;
               void source
                 .refreshCopilotModels()
                 .then((res) => {

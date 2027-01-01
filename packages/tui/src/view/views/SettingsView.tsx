@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/react */
-import type { TuiState } from "../../viewmodel/store.ts";
+import type { LiveInfo } from "../../model/types.ts";
+import { isCopilotLiveEnabled, type TuiState } from "../../viewmodel/store.ts";
 import { THEME } from "../../viewmodel/theme.ts";
 import { ChipButton, SectionHeader } from "../components/Primitives.tsx";
 
@@ -78,10 +79,8 @@ const EDGE_ONLY_SETTING_IDS = new Set<SettingRowItem["id"]>([
   "cors_clear_origins",
 ]);
 
-export function getVisibleSettingRows(
-  runtimeMode?: "proxy" | "hybrid" | "edge",
-): readonly SettingRowItem[] {
-  if (runtimeMode === "edge") {
+export function getVisibleSettingRows(live: LiveInfo | null): readonly SettingRowItem[] {
+  if (!isCopilotLiveEnabled(live)) {
     return SETTING_ROWS.filter((row) => EDGE_ONLY_SETTING_IDS.has(row.id));
   }
   return SETTING_ROWS;
@@ -99,8 +98,8 @@ export function SettingsView({
   const st = state.settings;
   const s5 = state.socks5;
   const gp = state.globalIpPolicy;
-  const isEdgeOnly = state.live?.runtime_mode === "edge";
-  const rows = getVisibleSettingRows(state.live?.runtime_mode);
+  const copilotEnabled = isCopilotLiveEnabled(state.live);
+  const rows = getVisibleSettingRows(state.live);
 
   const valueFor = (id: SettingRowItem["id"]): { text: string; fg: string } => {
     switch (id) {
@@ -196,11 +195,13 @@ export function SettingsView({
     <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       <box flexShrink={0} flexDirection="row" justifyContent="space-between" alignItems="center">
         <text fg={THEME.fgDim} wrapMode="none">
-          {isEdgeOnly
-            ? "Edge-only mode: Copilot, SOCKS5, and server tools are disabled. Use ↑↓ and Enter."
+          {!copilotEnabled
+            ? state.live === null
+              ? "Detecting runtime mode… Copilot and SOCKS5 controls stay locked until /api/live resolves."
+              : "Edge-only mode: Copilot, SOCKS5, and server tools are disabled. Use ↑↓ and Enter."
             : "Use ↑↓ to select row, Enter to edit/toggle, R to reset version override, t to test SOCKS5."}
         </text>
-        {!isEdgeOnly && <BoxQuickReset st={st} onResetVersion={onResetVersion} />}
+        {copilotEnabled && <BoxQuickReset st={st} onResetVersion={onResetVersion} />}
       </box>
       <scrollbox flexGrow={1} scrollY>
         {rows.map((row, idx) => {

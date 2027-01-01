@@ -5,6 +5,7 @@ import {
   filterCopilotModels,
   filterRequests,
   groupLogEvents,
+  isCopilotLiveEnabled,
   isNewModel,
   isPrivateOrLoopbackIP,
   NEW_MODEL_WINDOW_MS,
@@ -1009,5 +1010,39 @@ describe("store reducer and pure helpers", () => {
     s = reduceState(s, { type: "SELECT_EDGE_GROUP", id: null });
     expect(s.selectedEdgeOriginId).toBeNull();
     expect(s.selectedEdgeGroupId).toBeNull();
+
+    expect(isCopilotLiveEnabled(null)).toBe(false);
+    expect(
+      isCopilotLiveEnabled({
+        status: "ok",
+        version: "4.1.0",
+        component: "proxy",
+        timestamp: "t",
+        uptime: 1,
+        database: { connected: true },
+        runtime_mode: "edge",
+      }),
+    ).toBe(false);
+    expect(
+      isCopilotLiveEnabled({
+        status: "ok",
+        version: "4.1.0",
+        component: "proxy",
+        timestamp: "t",
+        uptime: 1,
+        database: { connected: true },
+        runtime_mode: "hybrid",
+      }),
+    ).toBe(true);
+    expect(
+      isCopilotLiveEnabled({
+        status: "ok",
+        version: "4.0.0",
+        component: "proxy",
+        timestamp: "t",
+        uptime: 1,
+        database: { connected: true },
+      }),
+    ).toBe(true);
   });
 });

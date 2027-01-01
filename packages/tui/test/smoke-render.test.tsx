@@ -11,8 +11,9 @@ import { CopilotView } from "../src/view/views/CopilotView.tsx";
 import { EdgeView } from "../src/view/views/EdgeView.tsx";
 import { LogsView } from "../src/view/views/LogsView.tsx";
 import { OverviewView } from "../src/view/views/OverviewView.tsx";
-import { SettingsView } from "../src/view/views/SettingsView.tsx";
-import { createInitialState } from "../src/viewmodel/store.ts";
+import { ModalLayer } from "../src/view/views/Modals.tsx";
+import { getVisibleSettingRows, SettingsView } from "../src/view/views/SettingsView.tsx";
+import { createInitialState, isCopilotLiveEnabled } from "../src/viewmodel/store.ts";
 
 function makeBreakdown(key: string, count: number, accountName?: string): BreakdownEntry {
   return {
@@ -1048,5 +1049,85 @@ describe("OpenTUI App smoke render", () => {
     expect(narrowNewCopilotFrame.split("\n").find((l) => l.includes("brand-new-model"))).toContain(
       " NEW ",
     );
+  });
+
+  it("renders six-field Edge config modal inside 80x24 and gates Copilot/Settings while live is unresolved", async () => {
+    const baseState = createInitialState();
+    const modalState = {
+      ...baseState,
+      modal: {
+        type: "edge-config-form" as const,
+        strategy: "auto" as const,
+        compression: "auto" as const,
+        sessionTtlSec: "1800",
+        cooldownSec: "30",
+        rateLimitCooldownSec: "60",
+        connectTimeoutMs: "8000",
+        requestDeadlineMs: "55000",
+        streamIdleTimeoutMs: "120000",
+        focusField: "streamIdleTimeoutMs" as const,
+      },
+    };
+    const modalSetup = await testRender(
+      <ModalLayer
+        state={modalState}
+        onClose={() => {}}
+        onLookupIP={() => {}}
+        onJumpRequestLogs={() => {}}
+        onUpdateModal={() => {}}
+        onSubmitCreateKey={() => {}}
+        onSaveIpPolicy={() => {}}
+        onConfirmDeleteKey={() => {}}
+        onSubmitEditValue={() => {}}
+        onSubmitEdgeOrigin={() => {}}
+        onSubmitEdgeGroup={() => {}}
+        onSubmitEdgeConfig={() => {}}
+        onConfirmDeleteEdgeOrigin={() => {}}
+        onConfirmDeleteEdgeGroup={() => {}}
+        onCopy={() => {}}
+      />,
+      { width: 80, height: 24 },
+    );
+    await act(async () => {
+      await modalSetup.renderOnce();
+    });
+    const frame = modalSetup.captureCharFrame();
+    modalSetup.renderer.destroy();
+    expect(frame).toContain("1800");
+    expect(frame).toContain("30");
+    expect(frame).toContain("60");
+    expect(frame).toContain("8000");
+    expect(frame).toContain("55000");
+    expect(frame).toContain("120000");
+    expect(frame).toContain("Save [Enter]");
+
+    // Unresolved live keeps Copilot & SOCKS5 settings locked (fail-closed)
+    expect(isCopilotLiveEnabled(null)).toBe(false);
+    expect(getVisibleSettingRows(null).some((r) => r.id === "socks5_enabled")).toBe(false);
+    expect(getVisibleSettingRows(null).some((r) => r.id === "retention")).toBe(true);
+
+    // Deferred getLive() during attach: switching to Copilot and pressing 'f' must NOT invoke refreshCopilotModels
+    let refreshCalled = 0;
+    const deferredSource: TuiDataSource = {
+      ...createMockSource(),
+      getLive: () => new Promise(() => {}),
+      refreshCopilotModels: async () => {
+        refreshCalled++;
+        return { data: [] };
+      },
+    };
+    const appSetup = await testRender(<App source={deferredSource} onQuit={() => {}} />, {
+      width: 100,
+      height: 30,
+    });
+    await act(async () => {
+      await appSetup.renderOnce();
+      appSetup.mockInput.pressKey("3");
+      await appSetup.renderOnce();
+      appSetup.mockInput.pressKey("f");
+      await appSetup.renderOnce();
+    });
+    appSetup.renderer.destroy();
+    expect(refreshCalled).toBe(0);
   });
 });

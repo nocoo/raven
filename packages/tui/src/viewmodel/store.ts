@@ -1077,3 +1077,9 @@ export function isPrivateOrLoopbackIP(ip: string | null | undefined): boolean {
   }
   return false;
 }
+
+export function isCopilotLiveEnabled(live: LiveInfo | null): boolean {
+  if (!live) return false;
+  const mode = live.runtime_mode ?? "proxy";
+  return mode === "proxy" || mode === "hybrid";
+}

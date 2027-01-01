@@ -532,7 +532,7 @@ export function ModalLayer({
     return (
       <ModalShell
         title="EDGE GLOBAL CONFIGURATION"
-        width={70}
+        width={74}
         onClose={onClose}
         footer={
           <>
@@ -568,95 +568,117 @@ export function ModalLayer({
           </>
         }
       >
-        <text fg={THEME.fgDim}>Session TTL (sec, 60..86400):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "sessionTtlSec" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "sessionTtlSec"}
-            value={modal.sessionTtlSec}
-            placeholder="1800"
-            onInput={(v) => onUpdateModal({ ...modal, sessionTtlSec: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
+        <box flexDirection="row" gap={2}>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>Session TTL (sec, 60..86400):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "sessionTtlSec" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "sessionTtlSec"}
+                value={modal.sessionTtlSec}
+                placeholder="1800"
+                onInput={(v) => onUpdateModal({ ...modal, sessionTtlSec: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>Base Cooldown (sec, 5..3600):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "cooldownSec" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "cooldownSec"}
+                value={modal.cooldownSec}
+                placeholder="30"
+                onInput={(v) => onUpdateModal({ ...modal, cooldownSec: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
         </box>
-        <text fg={THEME.fgDim}>Base Cooldown (sec, 5..3600):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "cooldownSec" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "cooldownSec"}
-            value={modal.cooldownSec}
-            placeholder="30"
-            onInput={(v) => onUpdateModal({ ...modal, cooldownSec: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
+        <box flexDirection="row" gap={2}>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>429 Cooldown (sec, 5..3600):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={
+                modal.focusField === "rateLimitCooldownSec" ? THEME.accent : THEME.hairline
+              }
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "rateLimitCooldownSec"}
+                value={modal.rateLimitCooldownSec}
+                placeholder="60"
+                onInput={(v) => onUpdateModal({ ...modal, rateLimitCooldownSec: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>Connect Timeout (ms, 1000..60000):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "connectTimeoutMs" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "connectTimeoutMs"}
+                value={modal.connectTimeoutMs}
+                placeholder="8000"
+                onInput={(v) => onUpdateModal({ ...modal, connectTimeoutMs: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
         </box>
-        <text fg={THEME.fgDim}>429 Cooldown (sec, 5..3600):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "rateLimitCooldownSec" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "rateLimitCooldownSec"}
-            value={modal.rateLimitCooldownSec}
-            placeholder="60"
-            onInput={(v) => onUpdateModal({ ...modal, rateLimitCooldownSec: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
-        </box>
-        <text fg={THEME.fgDim}>Connect Timeout (ms, 1000..60000):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "connectTimeoutMs" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "connectTimeoutMs"}
-            value={modal.connectTimeoutMs}
-            placeholder="8000"
-            onInput={(v) => onUpdateModal({ ...modal, connectTimeoutMs: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
-        </box>
-        <text fg={THEME.fgDim}>Request Deadline (ms, 5000..300000):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "requestDeadlineMs" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "requestDeadlineMs"}
-            value={modal.requestDeadlineMs}
-            placeholder="55000"
-            onInput={(v) => onUpdateModal({ ...modal, requestDeadlineMs: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
-        </box>
-        <text fg={THEME.fgDim}>Stream Idle Timeout (ms, 10000..600000):</text>
-        <box
-          border
-          borderStyle="single"
-          borderColor={modal.focusField === "streamIdleTimeoutMs" ? THEME.accent : THEME.hairline}
-          paddingX={1}
-        >
-          <input
-            focused={modal.focusField === "streamIdleTimeoutMs"}
-            value={modal.streamIdleTimeoutMs}
-            placeholder="120000"
-            onInput={(v) => onUpdateModal({ ...modal, streamIdleTimeoutMs: v })}
-            onSubmit={() => onSubmitEdgeConfig(modal)}
-          />
+        <box flexDirection="row" gap={2}>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>Request Deadline (ms, 5000..300000):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "requestDeadlineMs" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "requestDeadlineMs"}
+                value={modal.requestDeadlineMs}
+                placeholder="55000"
+                onInput={(v) => onUpdateModal({ ...modal, requestDeadlineMs: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
+          <box flexDirection="column" flexGrow={1}>
+            <text fg={THEME.fgDim}>Stream Idle (ms, 10000..600000):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={
+                modal.focusField === "streamIdleTimeoutMs" ? THEME.accent : THEME.hairline
+              }
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "streamIdleTimeoutMs"}
+                value={modal.streamIdleTimeoutMs}
+                placeholder="120000"
+                onInput={(v) => onUpdateModal({ ...modal, streamIdleTimeoutMs: v })}
+                onSubmit={() => onSubmitEdgeConfig(modal)}
+              />
+            </box>
+          </box>
         </box>
       </ModalShell>
     );
