@@ -118,7 +118,10 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     });
     expect(added.url).toBe("https://jp4.via.mt");
     expect(added.key_prefix).toBe("rk-orig...2222");
-    expect(await secretStore.get("jp4")).toBe("rk-origin-old-11112222");
+    expect(await secretStore.get("jp4")).toEqual({
+      key: "rk-origin-old-11112222",
+      url: "https://jp4.via.mt",
+    });
 
     // Wait for initial probe (call 1)
     await Bun.sleep(10);
@@ -139,7 +142,10 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     });
     expect(rotated.revision).toBe(2);
     expect(rotated.key_prefix).toBe("rk-orig...8888");
-    expect(await secretStore.get("jp4")).toBe("rk-origin-new-99998888");
+    expect(await secretStore.get("jp4")).toEqual({
+      key: "rk-origin-new-99998888",
+      url: "https://jp4-new.via.mt",
+    });
     await Bun.sleep(10);
     expect(svc.listAggregatedModels().map((m) => m.id)).toEqual(["new-model"]);
 
@@ -270,7 +276,10 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     ).rejects.toThrow(/name/);
 
     // Both persisted secret and runtime send snapshot must still pair key A with host A
-    expect(await secretStore.get("jp4")).toBe("rk-key-for-host-a-1111");
+    expect(await secretStore.get("jp4")).toEqual({
+      key: "rk-key-for-host-a-1111",
+      url: "https://jp4-a.via.mt",
+    });
     const snap = svc.snapshotOriginForSend("jp4");
     expect(snap?.snapshot.url).toBe("https://jp4-a.via.mt");
     expect(snap?.snapshot.apiKey).toBe("rk-key-for-host-a-1111");
@@ -377,5 +386,120 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     expect(afterExplicitReset.state).toBe("ready");
     expect(afterExplicitReset.cooldown_until).toBeNull();
     svc.stop();
+  });
+
+  test("fails closed on restart after interrupted URL rotation, guards local generation, and preserves Retry-After across failed probes & overlapping sends", async () => {
+    // 1. Simulate crash right between DB URL commit (B) and secret file rename (still A)
+    const probedUrls: string[] = [];
+    const svc1 = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: mockRemoteFetch([{ id: "m1", supported_endpoints: ["/chat/completions"] }]),
+    });
+    await svc1.start();
+    await svc1.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4-a.via.mt",
+      api_key: "rk-key-a-11112222",
+    });
+    svc1.stop();
+
+    // Mutate DB URL directly to host B while edge_secrets.json still binds key A to host A
+    db.query("UPDATE edge_origins SET url = ?, key_prefix = ?, revision = 2 WHERE id = ?").run(
+      "https://jp4-b.via.mt",
+      "rk-key-...9999",
+      "jp4",
+    );
+
+    const svcRestart = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        probedUrls.push(url);
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await svcRestart.start();
+    await Bun.sleep(10);
+    // MUST fail closed and NEVER send key A to host B
+    expect(probedUrls).toEqual([]);
+    expect(svcRestart.listOrigins()[0]?.state).toBe("error");
+    expect(svcRestart.listOrigins()[0]?.last_error).toContain("mismatch");
+    expect(svcRestart.snapshotOriginForSend("jp4")).toBeNull();
+    svcRestart.stop();
+
+    // 2. Late local completion after failed bootstrap or disable/re-enable cannot restore ready or sticky
+    const hybridSvc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "hybrid",
+      probeIntervalMs: 0,
+      getLocalModels: () => [{ id: "local-gpt", supported_endpoints: ["/chat/completions"] }],
+    });
+    await hybridSvc.start();
+    hybridSvc.setLocalState({
+      ready: true,
+      models: [{ id: "local-gpt", supported_endpoints: ["/chat/completions"] }],
+    });
+    const localRevBefore = hybridSvc.listOrigins().find((o) => o.id === "local")!.revision;
+    hybridSvc.setLocalState({ ready: false, error: "reconnect failed" });
+    // Late completion with prior revision MUST NOT restore local to ready
+    hybridSvc.recordSuccess("local", 10, undefined, { revision: localRevBefore });
+    hybridSvc.setSticky("sess-1", "local", "local-gpt", "chat", "local-gpt", {
+      revision: localRevBefore,
+    });
+    expect(hybridSvc.listOrigins().find((o) => o.id === "local")?.state).toBe("error");
+    expect(hybridSvc.listSessions()).toHaveLength(0);
+    hybridSvc.stop();
+
+    // 3. Failed probe and earlier overlapping send completion both preserve unexpired Retry-After
+    let clock = 50_000;
+    let probeShouldFail = false;
+    const raSvc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      now: () => clock,
+      fetchImpl: async () => {
+        if (probeShouldFail) {
+          return new Response("Server error", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({ data: [{ id: "m1", supported_endpoints: ["/chat/completions"] }] }),
+          { status: 200, headers: { "x-raven-version": "4.1.0" } },
+        );
+      },
+    });
+    await raSvc.start();
+    await raSvc.addOrigin({
+      id: "jp6",
+      name: "JP6",
+      url: "https://jp6.via.mt",
+      api_key: "rk-jp6-11112222",
+    });
+    await raSvc.probeOrigin("jp6");
+    const earlierStart = clock;
+    clock = 51_000;
+    raSvc.recordFailure("jp6", { status: 429, retryAfterHeader: "120" });
+    const embargoUntil = clock + 120_000;
+
+    // Failed routine probe (503) must preserve active Retry-After
+    probeShouldFail = true;
+    const afterFailedProbe = await raSvc.probeOrigin("jp6");
+    expect(afterFailedProbe.state).toBe("cooling");
+    expect(afterFailedProbe.cooldown_until).toBe(embargoUntil);
+
+    // Earlier concurrent send finishing at t=52_000 must preserve Retry-After set at t=51_000
+    clock = 52_000;
+    raSvc.recordSuccess("jp6", 50, undefined, undefined, earlierStart);
+    expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.state).toBe("cooling");
+    expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.cooldown_until).toBe(embargoUntil);
+    raSvc.stop();
   });
 });

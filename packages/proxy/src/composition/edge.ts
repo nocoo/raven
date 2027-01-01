@@ -229,11 +229,14 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
 
 function findSseFrameEnd(buf: Uint8Array): number {
   for (let i = 0; i < buf.byteLength - 1; i++) {
-    if (buf[i] === 0x0a && buf[i + 1] === 0x0a) return i + 2;
+    const b0 = buf[i];
+    const b1 = buf[i + 1];
+    if (b0 === 0x0a && b1 === 0x0a) return i + 2;
+    if (b0 === 0x0d && b1 === 0x0d) return i + 2;
     if (
-      i < buf.byteLength - 3 &&
-      buf[i] === 0x0d &&
-      buf[i + 1] === 0x0a &&
+      b0 === 0x0d &&
+      b1 === 0x0a &&
+      i + 3 < buf.byteLength &&
       buf[i + 2] === 0x0d &&
       buf[i + 3] === 0x0a
     ) {
@@ -243,74 +246,199 @@ function findSseFrameEnd(buf: Uint8Array): number {
   return -1;
 }
 
-function inspectSseErrorFrame(frameText: string): { isError: boolean; message: string } {
-  const lines = frameText.split(/\r?\n/);
+const NON_NULL_ERROR_FIELD_RE = /"error"\s*:\s*(?!null\b)/i;
+const KNOWN_NORMAL_SSE_EVENTS = new Set([
+  "response.created",
+  "response.in_progress",
+  "response.completed",
+  "response.incomplete",
+  "response.output_item.added",
+  "response.output_item.done",
+  "response.content_part.added",
+  "response.content_part.done",
+  "response.output_text.delta",
+  "response.output_text.done",
+  "response.function_call_arguments.delta",
+  "response.function_call_arguments.done",
+  "message_start",
+  "content_block_start",
+  "content_block_delta",
+  "content_block_stop",
+  "message_delta",
+  "message_stop",
+  "ping",
+]);
+
+function extractSseMeta(text: string): { eventName: string; eventId: string | null } {
+  const lines = text.split(/\r\n|\r|\n/);
   let eventName = "";
+  let eventId: string | null = null;
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith("id:") && eventId === null) {
+      const rawId = line.slice(3).trim();
+      if (rawId && /^[a-zA-Z0-9._:/-]{1,128}$/.test(rawId)) {
+        eventId = rawId;
+      }
+    }
+  }
+  return { eventName, eventId };
+}
+
+function inspectSseErrorFrame(frameText: string): {
+  isError: boolean;
+  eventName: string;
+  eventId: string | null;
+  message: string;
+} {
+  const lines = frameText.split(/\r\n|\r|\n/);
+  let eventName = "";
+  let eventId: string | null = null;
   const dataLines: string[] = [];
   for (const line of lines) {
     if (line.startsWith("event:")) {
-      eventName = line.slice(6).trim().toLowerCase();
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith("id:") && eventId === null) {
+      const rawId = line.slice(3).trim();
+      if (rawId && /^[a-zA-Z0-9._:/-]{1,128}$/.test(rawId)) {
+        eventId = rawId;
+      }
     } else if (line.startsWith("data:")) {
       const rest = line.slice(5);
       dataLines.push(rest.startsWith(" ") ? rest.slice(1) : rest);
     }
   }
+  const eventLower = eventName.toLowerCase();
   const dataStr = dataLines.join("\n").trim();
-  if (eventName === "error" || eventName === "response.failed") {
-    return { isError: true, message: dataStr || `SSE ${eventName} event` };
+  if (eventLower === "error" || eventLower === "response.failed") {
+    return {
+      isError: true,
+      eventName: eventName || "error",
+      eventId,
+      message: dataStr || `SSE ${eventLower} event`,
+    };
   }
   if (!dataStr || dataStr === "[DONE]" || !dataStr.startsWith("{")) {
-    return { isError: false, message: "" };
+    return { isError: false, eventName, eventId, message: "" };
   }
   try {
     const parsed = JSON.parse(dataStr) as unknown;
-    if (!isRecord(parsed)) return { isError: false, message: "" };
+    if (!isRecord(parsed)) return { isError: false, eventName, eventId, message: "" };
     if (parsed.type === "error" || parsed.type === "response.failed") {
-      return { isError: true, message: dataStr };
+      return {
+        isError: true,
+        eventName: eventName || String(parsed.type),
+        eventId,
+        message: dataStr,
+      };
     }
     if (parsed.error !== undefined && parsed.error !== null) {
-      return { isError: true, message: dataStr };
+      return { isError: true, eventName: eventName || "error", eventId, message: dataStr };
     }
   } catch {
     // Non-JSON data payload
   }
-  return { isError: false, message: "" };
+  return { isError: false, eventName, eventId, message: "" };
 }
 
-function looksLikeSseErrorPrefix(prefixText: string): boolean {
-  const lower = prefixText.toLowerCase();
-  return (
-    lower.includes("event: error") ||
-    lower.includes("event:error") ||
-    lower.includes("event: response.failed") ||
-    lower.includes('"type":"error"') ||
-    lower.includes('"type": "error"') ||
-    lower.includes('"type":"response.failed"') ||
-    lower.includes('"type": "response.failed"') ||
-    lower.includes('"error":')
+function classifyOversizedSseBuffer(buf: Uint8Array): {
+  classification: "normal" | "error" | "unknown";
+  eventName: string;
+  eventId: string | null;
+} {
+  const headText = textDecoder.decode(buf.subarray(0, Math.min(buf.byteLength, 4096)));
+  const { eventName, eventId } = extractSseMeta(headText);
+  const eventLower = eventName.toLowerCase();
+  if (eventLower === "error" || eventLower === "response.failed") {
+    return { classification: "error", eventName: eventName || "error", eventId };
+  }
+  const fullInspectText = textDecoder.decode(
+    buf.subarray(0, Math.min(buf.byteLength, MAX_SSE_ERROR_INSPECT_BYTES)),
   );
+  if (
+    /"type"\s*:\s*"(error|response\.failed)"/.test(headText) ||
+    NON_NULL_ERROR_FIELD_RE.test(fullInspectText)
+  ) {
+    return { classification: "error", eventName: eventName || "error", eventId };
+  }
+  if (
+    (eventLower && KNOWN_NORMAL_SSE_EVENTS.has(eventLower)) ||
+    /"type"\s*:\s*"(response\.completed|response\.output_text\.delta|response\.output_item\.done|content_block_delta|message_delta|message_start)"/.test(
+      headText,
+    ) ||
+    /"choices"\s*:\s*\[/.test(headText) ||
+    /"candidates"\s*:\s*\[/.test(headText)
+  ) {
+    return { classification: "normal", eventName, eventId };
+  }
+  return { classification: "unknown", eventName: eventName || "error", eventId };
+}
+
+function buildSafeSseEventFrame(opts: {
+  eventName: string;
+  eventId: string | null;
+  message: string;
+  secrets: readonly string[];
+}): Uint8Array {
+  const safeEvent =
+    opts.eventName.toLowerCase() === "response.failed" ? "response.failed" : "error";
+  const redactedId =
+    opts.eventId && redactUpstreamText(opts.eventId, opts.secrets) === opts.eventId
+      ? opts.eventId
+      : null;
+  const headerPrefix = `${redactedId ? `id: ${redactedId}\n` : ""}event: ${safeEvent}\ndata: `;
+  const suffix = "\n\n";
+  const wrap = (msg: string) =>
+    `${headerPrefix}${JSON.stringify({
+      ...(safeEvent === "response.failed" ? { type: "response.failed" } : {}),
+      error: { type: "upstream_error", message: msg },
+    })}${suffix}`;
+
+  let maxMsgBytes = 4096;
+  let candidate = wrap(truncateUtf8Bytes(opts.message, maxMsgBytes));
+  while (Buffer.byteLength(candidate, "utf8") > MAX_SSE_ERROR_OUTPUT_BYTES && maxMsgBytes > 64) {
+    maxMsgBytes = Math.floor(maxMsgBytes / 2);
+    candidate = wrap(truncateUtf8Bytes(opts.message, maxMsgBytes));
+  }
+  if (Buffer.byteLength(candidate, "utf8") > MAX_SSE_ERROR_OUTPUT_BYTES) {
+    candidate = wrap("Upstream error response truncated");
+  }
+  return textEncoder.encode(candidate);
 }
 
 function buildSanitizedSseErrorFrame(
   rawText: string,
   secrets: readonly string[],
   oversized: boolean,
+  meta: { eventName: string; eventId: string | null },
 ): { bytes: Uint8Array; errorSummary: string } {
   if (oversized) {
     const msg = "Upstream returned an oversized error response";
-    const payload = `event: error\ndata: ${JSON.stringify({ error: { type: "upstream_error", message: msg } })}\n\n`;
-    return { bytes: textEncoder.encode(payload), errorSummary: msg };
+    return {
+      bytes: buildSafeSseEventFrame({
+        eventName: meta.eventName,
+        eventId: meta.eventId,
+        message: msg,
+        secrets,
+      }),
+      errorSummary: msg,
+    };
   }
   const redacted = redactUpstreamText(rawText, secrets);
   if (Buffer.byteLength(redacted, "utf8") <= MAX_SSE_ERROR_OUTPUT_BYTES) {
     const summary = truncateUtf8Bytes(redacted.replace(/\s+/g, " ").trim(), 512);
     return { bytes: textEncoder.encode(redacted), errorSummary: summary };
   }
-  const truncatedMsg = truncateUtf8Bytes(redacted, 4096);
-  const payload = `event: error\ndata: ${JSON.stringify({ error: { type: "upstream_error", message: truncatedMsg } })}\n\n`;
+  const bytes = buildSafeSseEventFrame({
+    eventName: meta.eventName,
+    eventId: meta.eventId,
+    message: redacted,
+    secrets,
+  });
   return {
-    bytes: textEncoder.encode(payload),
-    errorSummary: truncateUtf8Bytes(truncatedMsg.replace(/\s+/g, " ").trim(), 512),
+    bytes,
+    errorSummary: truncateUtf8Bytes(redacted.replace(/\s+/g, " ").trim(), 512),
   };
 }
 
@@ -343,7 +471,11 @@ function createControlledStreamResponse(opts: {
   let finalized = false;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let ssePending: Uint8Array = new Uint8Array(0);
-  let droppingOversizedError = false;
+  let oversizedMode: "none" | "dropping_error" | "passing_normal" = "none";
+  let oversizedMeta: { eventName: string; eventId: string | null } = {
+    eventName: "error",
+    eventId: null,
+  };
   let inlineErrorMsg: string | null = null;
 
   const clearIdle = () => {
@@ -382,13 +514,30 @@ function createControlledStreamResponse(opts: {
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): boolean => {
     if (frameBytes.byteLength === 0) return false;
+    if (frameBytes.byteLength > MAX_SSE_ERROR_INSPECT_BYTES) {
+      const classified = classifyOversizedSseBuffer(frameBytes);
+      if (classified.classification === "normal") {
+        controller.enqueue(frameBytes);
+        return true;
+      }
+      const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true, {
+        eventName: classified.eventName,
+        eventId: classified.eventId,
+      });
+      inlineErrorMsg ??= sanitized.errorSummary;
+      controller.enqueue(sanitized.bytes);
+      return true;
+    }
     const frameText = textDecoder.decode(frameBytes);
     const inspected = inspectSseErrorFrame(frameText);
     if (!inspected.isError) {
       controller.enqueue(frameBytes);
       return true;
     }
-    const sanitized = buildSanitizedSseErrorFrame(frameText, redactSecrets, false);
+    const sanitized = buildSanitizedSseErrorFrame(frameText, redactSecrets, false, {
+      eventName: inspected.eventName,
+      eventId: inspected.eventId,
+    });
     inlineErrorMsg ??= sanitized.errorSummary;
     controller.enqueue(sanitized.bytes);
     return true;
@@ -405,32 +554,38 @@ function createControlledStreamResponse(opts: {
       if (end < 0) break;
       const frame = ssePending.subarray(0, end);
       ssePending = ssePending.subarray(end);
-      if (droppingOversizedError) {
-        droppingOversizedError = false;
-        const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true);
+      if (oversizedMode === "dropping_error") {
+        oversizedMode = "none";
+        const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true, oversizedMeta);
         inlineErrorMsg ??= sanitized.errorSummary;
         controller.enqueue(sanitized.bytes);
         emitted = true;
+      } else if (oversizedMode === "passing_normal") {
+        oversizedMode = "none";
+        if (frame.byteLength > 0) {
+          controller.enqueue(frame);
+          emitted = true;
+        }
       } else if (processCompleteFrame(frame, controller)) {
         emitted = true;
       }
     }
 
     if (ssePending.byteLength > MAX_SSE_ERROR_INSPECT_BYTES) {
-      if (droppingOversizedError) {
+      if (oversizedMode === "none") {
+        const classified = classifyOversizedSseBuffer(ssePending);
+        oversizedMeta = { eventName: classified.eventName, eventId: classified.eventId };
+        oversizedMode =
+          classified.classification === "normal" ? "passing_normal" : "dropping_error";
+      }
+      if (oversizedMode === "dropping_error") {
         ssePending = ssePending.subarray(ssePending.byteLength - 3);
       } else {
-        const prefix = textDecoder.decode(ssePending.subarray(0, 512));
-        if (looksLikeSseErrorPrefix(prefix)) {
-          droppingOversizedError = true;
-          ssePending = ssePending.subarray(ssePending.byteLength - 3);
-        } else {
-          const safeFlush = ssePending.subarray(0, ssePending.byteLength - 3);
-          ssePending = ssePending.subarray(ssePending.byteLength - 3);
-          if (safeFlush.byteLength > 0) {
-            controller.enqueue(safeFlush);
-            emitted = true;
-          }
+        const safeFlush = ssePending.subarray(0, ssePending.byteLength - 3);
+        ssePending = ssePending.subarray(ssePending.byteLength - 3);
+        if (safeFlush.byteLength > 0) {
+          controller.enqueue(safeFlush);
+          emitted = true;
         }
       }
     }
@@ -457,10 +612,18 @@ function createControlledStreamResponse(opts: {
           }
           if (done) {
             if (inspectSseErrors) {
-              if (droppingOversizedError) {
-                const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true);
+              if (oversizedMode === "dropping_error") {
+                const sanitized = buildSanitizedSseErrorFrame(
+                  "",
+                  redactSecrets,
+                  true,
+                  oversizedMeta,
+                );
                 inlineErrorMsg ??= sanitized.errorSummary;
                 controller.enqueue(sanitized.bytes);
+              } else if (oversizedMode === "passing_normal") {
+                if (ssePending.byteLength > 0) controller.enqueue(ssePending);
+                ssePending = new Uint8Array(0);
               } else if (ssePending.byteLength > 0) {
                 processCompleteFrame(ssePending, controller);
                 ssePending = new Uint8Array(0);
@@ -477,7 +640,6 @@ function createControlledStreamResponse(opts: {
           if (value && value.byteLength > 0) {
             if (inspectSseErrors) {
               if (handleSseChunk(value, controller)) return;
-              // Frame incomplete across chunk boundary: continue reading until a frame emits or EOF
               continue;
             }
             controller.enqueue(value);
@@ -617,6 +779,7 @@ async function dispatchThroughEdge(opts: {
     const maxAttempts = isNativeRoute(routeKind) ? 1 : 3;
     const excludeOriginIds = new Set<string>();
     const cfg = edgeService.getConfig();
+    const logicalDeadlineAt = Date.now() + cfg.request_deadline_ms;
     const inboundHop = c.get("ravenHop") ?? 0;
     const contentType = c.req.header("content-type") ?? null;
     const isConvJson = isConversationalRoute(routeKind) && isJsonContentType(contentType);
@@ -681,6 +844,7 @@ async function dispatchThroughEdge(opts: {
 
       // --- In-process local continuation ---
       if (candidate.origin.transport === "in-process") {
+        const attemptStartedAt = Date.now();
         const releaseLocal = edgeService.beginInflight(originId);
         let localReturned = false;
         let localPendingOutcome: RequestOutcome | null = null;
@@ -698,7 +862,13 @@ async function dispatchThroughEdge(opts: {
           if (!localAccounted) {
             localAccounted = true;
             if (outcome.level === "info" && statusCode < 400) {
-              edgeService.recordSuccess(originId, ttftMs, undefined, candidateGen);
+              edgeService.recordSuccess(
+                originId,
+                ttftMs,
+                undefined,
+                candidateGen,
+                attemptStartedAt,
+              );
               if (sessionKey) {
                 edgeService.setSticky(
                   sessionKey,
@@ -869,6 +1039,8 @@ async function dispatchThroughEdge(opts: {
       );
 
       disableRequestIdleTimeout(c.env);
+      const attemptStartedAt = Date.now();
+      const remainingDeadlineMs = Math.max(1, logicalDeadlineAt - attemptStartedAt);
       const releaseRemote = edgeService.beginInflight(originId);
       let streamOwnsRelease = false;
       let releaseTransport: (() => void) | null = null;
@@ -891,7 +1063,7 @@ async function dispatchThroughEdge(opts: {
             allowRollbackPlaintextRetry,
             compressionMode: cfg.compression,
             connectTimeoutMs: cfg.connect_timeout_ms,
-            requestDeadlineMs: cfg.request_deadline_ms,
+            requestDeadlineMs: remainingDeadlineMs,
             signal: c.req.raw.signal,
           },
           {
@@ -1001,6 +1173,7 @@ async function dispatchThroughEdge(opts: {
               sendResult.metrics.ttftMs,
               sendResult.metrics,
               remoteGen,
+              attemptStartedAt,
             );
             if (sessionKey) {
               edgeService.setSticky(
@@ -1102,7 +1275,13 @@ async function dispatchThroughEdge(opts: {
             onFinalize: (outcome) => {
               releaseRemote();
               if (outcome.ok) {
-                edgeService.recordSuccess(originId, metrics.ttftMs, metrics, remoteGen);
+                edgeService.recordSuccess(
+                  originId,
+                  metrics.ttftMs,
+                  metrics,
+                  remoteGen,
+                  attemptStartedAt,
+                );
                 if (sessionKey) {
                   edgeService.setSticky(
                     sessionKey,
@@ -1202,6 +1381,7 @@ async function dispatchThroughEdge(opts: {
           sendResult.metrics.ttftMs,
           sendResult.metrics,
           remoteGen,
+          attemptStartedAt,
         );
         if (sessionKey) {
           edgeService.setSticky(

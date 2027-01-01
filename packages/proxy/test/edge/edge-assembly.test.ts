@@ -900,4 +900,135 @@ describe("Raven Edge full HTTP assembly", () => {
     expect(dynamicTried).toEqual(["a.via.mt"]);
     dynSvc.stop();
   });
+
+  test("preserves large response.completed with error:null across chunk splits, catches bare-CR & oversized errors, and preserves SSE id/event within 8192 bytes", async () => {
+    const SECRET = "rk-sse-r2-secret-55556666";
+    let scenario:
+      "large-ok-split" | "large-ok-one" | "bare-cr-err" | "failed-id-9k" | "oversized-late-err" =
+      "large-ok-split";
+
+    const largeCompletedPayload = `event: response.completed\ndata: ${JSON.stringify({
+      type: "response.completed",
+      response: { id: "resp_1", error: null, output_text: "A".repeat(300 * 1024) },
+    })}\n\n`;
+
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"] }],
+            }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            if (scenario === "large-ok-one") {
+              ctrl.enqueue(enc.encode(largeCompletedPayload));
+            } else if (scenario === "large-ok-split") {
+              const all = enc.encode(largeCompletedPayload);
+              ctrl.enqueue(all.subarray(0, 270 * 1024));
+              ctrl.enqueue(all.subarray(270 * 1024));
+            } else if (scenario === "bare-cr-err") {
+              ctrl.enqueue(
+                enc.encode(
+                  `data: {"error":{"message":"first ${SECRET}"}}\r\rdata: {"error":{"message":"second ${SECRET}"}}\r\r`,
+                ),
+              );
+            } else if (scenario === "failed-id-9k") {
+              const quoted = `"\\`.repeat(2500);
+              ctrl.enqueue(
+                enc.encode(
+                  `id: evt_42\nevent: response.failed\ndata: ${JSON.stringify({
+                    type: "response.failed",
+                    error: { message: `leaked ${SECRET} ${quoted}` },
+                  })}\n\n`,
+                ),
+              );
+            } else {
+              // Unclassifiable > 256 KiB data-only JSON with error placed after byte 265 KiB
+              const huge = `data: {"meta":"${"M".repeat(265 * 1024)}","error":{"message":"late ${SECRET}"}}\n\n`;
+              const all = enc.encode(huge);
+              ctrl.enqueue(all.subarray(0, 260 * 1024));
+              ctrl.enqueue(all.subarray(260 * 1024));
+            }
+            ctrl.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: SECRET,
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+    const reqInit = (sess: string) => ({
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${CLIENT_KEY}`,
+        "Content-Type": "application/json",
+        "Session-Id": sess,
+      },
+      body: JSON.stringify({ model: "gpt-5.6-sol", stream: true, input: "hello" }),
+    });
+
+    // 1. Large 300 KiB response.completed with error:null passes verbatim in both 1 chunk & split chunks
+    scenario = "large-ok-one";
+    const oneText = await (await edgeApp.request("/v1/responses", reqInit("s1"))).text();
+    expect(oneText).toBe(largeCompletedPayload);
+    expect(edgeService.listOrigins()[0]?.state).toBe("ready");
+
+    scenario = "large-ok-split";
+    const splitText = await (await edgeApp.request("/v1/responses", reqInit("s2"))).text();
+    expect(splitText).toBe(largeCompletedPayload);
+    expect(edgeService.listOrigins()[0]?.state).toBe("ready");
+
+    // 2. Bare CR SSE error frames are redacted & never establish sticky sessions
+    edgeService.clearSessions();
+    scenario = "bare-cr-err";
+    const crText = await (await edgeApp.request("/v1/responses", reqInit("s-cr"))).text();
+    expect(crText).not.toContain(SECRET);
+    expect(crText).toContain("[REDACTED]");
+    expect(edgeService.listSessions()).toHaveLength(0);
+
+    // 3. response.failed > 8 KiB with quotes preserves id: evt_42, event: response.failed, and <= 8192 bytes
+    await edgeService.resetOrigin("jp4");
+    scenario = "failed-id-9k";
+    const failedText = await (await edgeApp.request("/v1/responses", reqInit("s-fail"))).text();
+    expect(failedText).toContain("id: evt_42\n");
+    expect(failedText).toContain("event: response.failed\n");
+    expect(failedText).not.toContain(SECRET);
+    expect(Buffer.byteLength(failedText, "utf8")).toBeLessThanOrEqual(8192);
+
+    // 4. Oversized (> 256 KiB) unclassifiable frame with late error never leaks secret or binds sticky
+    await edgeService.resetOrigin("jp4");
+    edgeService.clearSessions();
+    scenario = "oversized-late-err";
+    const lateText = await (await edgeApp.request("/v1/responses", reqInit("s-late"))).text();
+    expect(lateText).not.toContain(SECRET);
+    expect(lateText).toContain("oversized error response");
+    expect(edgeService.listSessions()).toHaveLength(0);
+    edgeService.stop();
+  });
 });

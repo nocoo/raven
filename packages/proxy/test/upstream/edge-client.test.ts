@@ -9,6 +9,7 @@ import {
   probeRemoteOrigin,
   sanitizeRemoteErrorBody,
   sendToRemoteOrigin,
+  shouldUseProxyForUrl,
 } from "../../src/upstream/edge-client";
 
 const FULL_CAPS = parseCapabilitiesHeader(
@@ -352,6 +353,48 @@ describe("sendToRemoteOrigin", () => {
       } finally {
         srv.stop(true);
       }
+
+      // Shorter requestDeadlineMs < connectTimeoutMs MUST be classified as non-retryable deadline timeout
+      const deadlineRes = await sendToRemoteOrigin(
+        makeSnapshot({ url: `https://127.0.0.1:${port}` }),
+        makeReq({ connectTimeoutMs: 5000, requestDeadlineMs: 120 }),
+      );
+      expect(deadlineRes.kind).toBe("transport_error");
+      if (deadlineRes.kind === "transport_error") {
+        expect(deadlineRes.timedOut).toBe(true);
+        expect(deadlineRes.preSendConnectFailure).toBe(false);
+      }
+
+      // Truncated/aborted direct gzip response propagates error cleanly to reader without hanging
+      const badGzSrv = net.createServer((sock) => {
+        sock.once("data", () => {
+          const partialGz = Bun.gzipSync(new TextEncoder().encode("x".repeat(4096))).subarray(
+            0,
+            20,
+          );
+          sock.write(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 9999\r\n\r\n",
+          );
+          sock.write(partialGz);
+          sock.destroy();
+        });
+      });
+      await new Promise<void>((r) => badGzSrv.listen(0, "127.0.0.1", r));
+      const badGzPort = (badGzSrv.address() as net.AddressInfo).port;
+      try {
+        const gzRes = await sendToRemoteOrigin(
+          makeSnapshot({ url: `http://127.0.0.1:${badGzPort}` }),
+          makeReq({ connectTimeoutMs: 2000, requestDeadlineMs: 3000 }),
+        );
+        if (gzRes.kind === "response") {
+          await expect(gzRes.response.text()).rejects.toThrow();
+          gzRes.releaseTransport();
+        } else {
+          expect(gzRes.kind).toBe("transport_error");
+        }
+      } finally {
+        badGzSrv.close();
+      }
     } finally {
       for (const [k, v] of Object.entries(savedProxy)) {
         if (v !== undefined) process.env[k] = v;
@@ -520,5 +563,27 @@ describe("probeRemoteOrigin", () => {
         new Response(null, { status: 301, headers: { location: "https://x" } }),
     });
     expect(redirErr).toMatchObject({ ok: false, status: 502, isAuthError: false });
+  });
+
+  test("shouldUseProxyForUrl respects scheme and NO_PROXY exclusions", () => {
+    expect(shouldUseProxyForUrl("https://jp4.via.mt/v1/chat", {})).toBe(false);
+    expect(
+      shouldUseProxyForUrl("https://jp4.via.mt/v1/chat", { HTTP_PROXY: "http://127.0.0.1:7890" }),
+    ).toBe(false);
+    expect(
+      shouldUseProxyForUrl("https://jp4.via.mt/v1/chat", { HTTPS_PROXY: "http://127.0.0.1:7890" }),
+    ).toBe(true);
+    expect(
+      shouldUseProxyForUrl("https://jp4.via.mt/v1/chat", {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "localhost,127.0.0.1,.via.mt",
+      }),
+    ).toBe(false);
+    expect(
+      shouldUseProxyForUrl("http://127.0.0.1:7024/v1/chat", {
+        ALL_PROXY: "http://127.0.0.1:7890",
+        no_proxy: "127.0.0.1",
+      }),
+    ).toBe(false);
   });
 });

@@ -21,7 +21,7 @@ import {
   updateEdgeGroup,
   updateEdgeOrigin,
 } from "../db/edge";
-import { type EdgeSecretStore, redactKeyPrefix } from "../lib/edge-secrets";
+import { type EdgeSecretEntry, type EdgeSecretStore, redactKeyPrefix } from "../lib/edge-secrets";
 import { ApiError, type ClientInputError } from "../lib/error";
 import { RAVEN_VERSION, type RuntimeMode } from "../lib/version";
 import {
@@ -125,7 +125,7 @@ export class EdgeService {
   private localBootstrapReady = false;
   private localBootstrapError: string | null = "Local Copilot initializing";
   private readonly origins = new Map<string, OriginRuntimeSnapshot>();
-  private readonly secrets = new Map<string, string>();
+  private readonly secrets = new Map<string, EdgeSecretEntry>();
   private readonly knownHashes = new Map<
     string,
     { instanceId: number; revision: number; cache: OriginKnownHashCache }
@@ -169,9 +169,6 @@ export class EdgeService {
   async start(): Promise<void> {
     const loadedSecrets = await this.secretStore.load();
     this.secrets.clear();
-    for (const [id, key] of Object.entries(loadedSecrets)) {
-      this.secrets.set(id, key);
-    }
 
     this.origins.clear();
     if (this.runtimeMode === "hybrid") {
@@ -192,6 +189,7 @@ export class EdgeService {
         last_error: !localEnabled ? null : this.localBootstrapError,
         cooldown_until: null,
         cooldown_is_retry_after: false,
+        retry_after_set_at: null,
         consecutive_failures: 0,
         inflight: 0,
         ewma_ttft_ms: null,
@@ -202,7 +200,20 @@ export class EdgeService {
     }
 
     for (const rec of listEdgeOrigins(this.db)) {
-      const hasSecret = this.secrets.has(rec.id);
+      const rawSecret = loadedSecrets[rec.id];
+      const secretValid = Boolean(
+        rawSecret && rawSecret.url === rec.url && redactKeyPrefix(rawSecret.key) === rec.key_prefix,
+      );
+      if (secretValid && rawSecret) {
+        this.secrets.set(rec.id, rawSecret);
+      }
+      const errorLabel = !rec.enabled
+        ? null
+        : secretValid
+          ? "Pending probe"
+          : rawSecret
+            ? "Secret destination mismatch; re-enter API key"
+            : "Missing API key secret";
       this.origins.set(rec.id, {
         id: rec.id,
         instanceId: ++this.nextInstanceId,
@@ -213,9 +224,10 @@ export class EdgeService {
         key_prefix: rec.key_prefix,
         revision: rec.revision,
         state: !rec.enabled ? "disabled" : "error",
-        last_error: !rec.enabled ? null : hasSecret ? "Pending probe" : "Missing API key secret",
+        last_error: errorLabel,
         cooldown_until: null,
         cooldown_is_retry_after: false,
+        retry_after_set_at: null,
         consecutive_failures: 0,
         inflight: 0,
         ewma_ttft_ms: null,
@@ -274,14 +286,17 @@ export class EdgeService {
       local.models = [...update.models];
     }
     if (update.ready === true) {
+      if (!this.localBootstrapReady) local.revision++;
       this.localBootstrapReady = true;
       this.localBootstrapError = null;
       this.applyLocalHealthState(local);
       return;
     }
     if (update.ready === false || (update.error !== undefined && update.error !== null)) {
+      local.revision++;
       this.localBootstrapReady = false;
       this.localBootstrapError = update.error ?? "Local Copilot unavailable";
+      this.sessions.invalidateOrigin("local");
       this.applyLocalHealthState(local);
     }
   }
@@ -442,12 +457,12 @@ export class EdgeService {
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       });
       try {
-        await this.secretStore.set(record.id, apiKey);
+        await this.secretStore.set(record.id, apiKey, record.url);
       } catch (err) {
         deleteEdgeOrigin(this.db, record.id);
         throw err;
       }
-      this.secrets.set(record.id, apiKey);
+      this.secrets.set(record.id, { key: apiKey, url: record.url });
       const runtime: OriginRuntimeSnapshot = {
         id: record.id,
         instanceId: ++this.nextInstanceId,
@@ -502,6 +517,9 @@ export class EdgeService {
         setEdgeLocalEnabled(this.db, patch.enabled);
         const local = this.origins.get("local");
         if (!local) throw new ApiError("Local origin not initialized", "not_found", 404);
+        if (local.enabled !== patch.enabled) {
+          local.revision++;
+        }
         local.enabled = patch.enabled;
         if (!patch.enabled) {
           local.state = "disabled";
@@ -548,12 +566,12 @@ export class EdgeService {
 
       if (keyChanged && nextKey) {
         try {
-          await this.secretStore.set(id, nextKey);
+          await this.secretStore.set(id, nextKey, updated.url);
         } catch (err) {
           restoreEdgeOrigin(this.db, existing);
           throw err;
         }
-        this.secrets.set(id, nextKey);
+        this.secrets.set(id, { key: nextKey, url: updated.url });
       }
 
       const runtime = this.origins.get(id);
@@ -614,12 +632,17 @@ export class EdgeService {
     if (!origin.enabled) {
       return this.toPublicOrigin(origin, this.getConfig());
     }
-    const apiKey = this.secrets.get(id);
-    if (!apiKey || !origin.url) {
+    const secret = this.secrets.get(id);
+    if (!secret || !origin.url || secret.url !== origin.url) {
       origin.state = "error";
-      origin.last_error = "Missing API key secret";
+      origin.last_error = secret
+        ? "Secret destination mismatch; re-enter API key"
+        : origin.last_error?.includes("mismatch")
+          ? origin.last_error
+          : "Missing API key secret";
       return this.toPublicOrigin(origin, this.getConfig());
     }
+    const apiKey = secret.key;
 
     const snapInstanceId = origin.instanceId;
     const snapRevision = origin.revision;
@@ -655,24 +678,31 @@ export class EdgeService {
         current.consecutive_failures = 0;
         current.cooldown_until = null;
         current.cooldown_is_retry_after = false;
+        current.retry_after_set_at = null;
         current.state = current.enabled ? "ready" : "disabled";
       }
     } else {
       current.last_error = res.error;
+      const activeRetryAfter =
+        current.state === "cooling" &&
+        current.cooldown_is_retry_after &&
+        current.cooldown_until !== null &&
+        current.cooldown_until > nowTs;
       if (res.isAuthError || current.models.length === 0) {
         current.state = "error";
-      } else {
+      } else if (!activeRetryAfter) {
         current.consecutive_failures++;
         const cd = computeCooldown({
           consecutiveFailures: current.consecutive_failures,
           cooldownSec: cfg.cooldown_sec,
           rateLimitCooldownSec: cfg.rate_limit_cooldown_sec,
           status: res.status,
-          now: this.now(),
+          now: nowTs,
         });
         current.state = "cooling";
-        current.cooldown_until = this.now() + cd.cooldownMs;
+        current.cooldown_until = nowTs + cd.cooldownMs;
         current.cooldown_is_retry_after = cd.isRetryAfter;
+        current.retry_after_set_at = cd.isRetryAfter ? nowTs : null;
       }
     }
     return this.toPublicOrigin(current, this.getConfig());
@@ -697,6 +727,7 @@ export class EdgeService {
     origin.consecutive_failures = 0;
     origin.cooldown_until = null;
     origin.cooldown_is_retry_after = false;
+    origin.retry_after_set_at = null;
     if (origin.transport === "http") {
       if (origin.models.length > 0 && origin.state === "cooling") {
         origin.state = "ready";
@@ -917,8 +948,9 @@ export class EdgeService {
     if (!this.matchesGeneration(origin, expected)) return null;
     if (origin.models.length === 0) return null;
     if (classifyOriginRunnability(origin, this.now()) === "unavailable") return null;
-    const apiKey = this.secrets.get(originId);
-    if (!apiKey) return null;
+    const secret = this.secrets.get(originId);
+    if (!secret || secret.url !== origin.url) return null;
+    const apiKey = secret.key;
 
     const instanceId = origin.instanceId ?? 0;
     let entry = this.knownHashes.get(originId);
@@ -982,14 +1014,31 @@ export class EdgeService {
     ttftMs: number | null,
     metrics?: EdgeSendMetrics,
     gen?: OriginGeneration,
+    attemptStartedAt?: number,
   ): void {
     const origin = this.origins.get(originId);
     if (origin && origin.enabled && this.matchesGeneration(origin, gen)) {
-      origin.consecutive_failures = 0;
-      origin.cooldown_until = null;
-      origin.cooldown_is_retry_after = false;
-      origin.last_error = null;
-      origin.state = "ready";
+      if (originId === "local" && (!this.localBootstrapReady || origin.models.length === 0)) {
+        if (metrics) this.recordCompressionMetrics(metrics);
+        return;
+      }
+      const nowTs = this.now();
+      const preserveNewerRetryAfter =
+        origin.state === "cooling" &&
+        origin.cooldown_is_retry_after &&
+        origin.cooldown_until !== null &&
+        origin.cooldown_until > nowTs &&
+        attemptStartedAt !== undefined &&
+        origin.retry_after_set_at != null &&
+        origin.retry_after_set_at > attemptStartedAt;
+      if (!preserveNewerRetryAfter) {
+        origin.consecutive_failures = 0;
+        origin.cooldown_until = null;
+        origin.cooldown_is_retry_after = false;
+        origin.retry_after_set_at = null;
+        origin.last_error = null;
+        origin.state = "ready";
+      }
       if (ttftMs !== null) {
         origin.ewma_ttft_ms = updateEwmaTtft(origin.ewma_ttft_ms, ttftMs);
       }
@@ -1017,6 +1066,7 @@ export class EdgeService {
       return;
     }
     const cfg = this.getConfig();
+    const nowTs = this.now();
     origin.consecutive_failures++;
     const cd = computeCooldown({
       consecutiveFailures: origin.consecutive_failures,
@@ -1024,11 +1074,24 @@ export class EdgeService {
       rateLimitCooldownSec: cfg.rate_limit_cooldown_sec,
       status: opts.status ?? null,
       retryAfterHeader: opts.retryAfterHeader ?? null,
-      now: this.now(),
+      now: nowTs,
     });
+    const nextUntil = nowTs + cd.cooldownMs;
+    const keepExistingRetryAfter =
+      origin.state === "cooling" &&
+      origin.cooldown_is_retry_after &&
+      origin.cooldown_until !== null &&
+      origin.cooldown_until > nowTs &&
+      !cd.isRetryAfter;
     origin.state = "cooling";
-    origin.cooldown_until = this.now() + cd.cooldownMs;
-    origin.cooldown_is_retry_after = cd.isRetryAfter;
+    if (keepExistingRetryAfter) {
+      origin.cooldown_until = Math.max(origin.cooldown_until ?? nextUntil, nextUntil);
+      origin.cooldown_is_retry_after = true;
+    } else {
+      origin.cooldown_until = nextUntil;
+      origin.cooldown_is_retry_after = cd.isRetryAfter;
+      if (cd.isRetryAfter) origin.retry_after_set_at = nowTs;
+    }
     if (opts.errorMessage) origin.last_error = opts.errorMessage;
   }
 
@@ -1058,6 +1121,7 @@ export class EdgeService {
   ): void {
     const origin = this.origins.get(originId);
     if (!origin || !origin.enabled || !this.matchesGeneration(origin, gen)) return;
+    if (originId === "local" && (!this.localBootstrapReady || origin.models.length === 0)) return;
     const ttlMs = this.getConfig().session_ttl_sec * 1000;
     this.sessions.set(sessionKey, { originId, model, protocol, target }, ttlMs, this.now());
   }

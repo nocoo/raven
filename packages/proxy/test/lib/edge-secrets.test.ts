@@ -35,14 +35,20 @@ describe("EdgeSecretStore", () => {
     expect(await store.listIds()).toEqual([]);
   });
 
-  test("writes secrets atomically with 0o600 permissions and supports get/list/delete", async () => {
-    await store.set("jp4", "rk-test-jp4-111122223333");
-    await store.set("jp6", "rk-test-jp6-444455556666");
+  test("writes destination-bound secrets atomically with 0o600 permissions and supports get/list/delete", async () => {
+    await store.set("jp4", "rk-test-jp4-111122223333", "https://jp4.via.mt");
+    await store.set("jp6", "rk-test-jp6-444455556666", "https://jp6.via.mt");
 
     const stat = await fs.stat(secretsPath);
     expect(stat.mode & 0o777).toBe(FILE_MODE);
-    expect(await store.get("jp4")).toBe("rk-test-jp4-111122223333");
-    expect(await store.get("jp6")).toBe("rk-test-jp6-444455556666");
+    expect(await store.get("jp4")).toEqual({
+      key: "rk-test-jp4-111122223333",
+      url: "https://jp4.via.mt",
+    });
+    expect(await store.get("jp6")).toEqual({
+      key: "rk-test-jp6-444455556666",
+      url: "https://jp6.via.mt",
+    });
     expect(await store.listIds()).toEqual(["jp4", "jp6"]);
 
     expect(await store.delete("missing")).toBe(false);
@@ -57,19 +63,20 @@ describe("EdgeSecretStore", () => {
 
   test("serializes concurrent writes safely", async () => {
     await Promise.all([
-      store.set("a", "rk-aaa-11111111"),
-      store.set("b", "rk-bbb-22222222"),
-      store.set("c", "rk-ccc-33333333"),
+      store.set("a", "rk-aaa-11111111", "https://a.via.mt"),
+      store.set("b", "rk-bbb-22222222", "https://b.via.mt"),
+      store.set("c", "rk-ccc-33333333", "https://c.via.mt"),
     ]);
     expect(await store.load()).toEqual({
-      a: "rk-aaa-11111111",
-      b: "rk-bbb-22222222",
-      c: "rk-ccc-33333333",
+      a: { key: "rk-aaa-11111111", url: "https://a.via.mt" },
+      b: { key: "rk-bbb-22222222", url: "https://b.via.mt" },
+      c: { key: "rk-ccc-33333333", url: "https://c.via.mt" },
     });
   });
 
-  test("rejects empty keys and throws on corrupted JSON or schema", async () => {
-    await expect(store.set("jp4", "   ")).rejects.toThrow(/empty/);
+  test("rejects empty keys/urls and throws on corrupted JSON or schema", async () => {
+    await expect(store.set("jp4", "   ", "https://jp4.via.mt")).rejects.toThrow(/empty/);
+    await expect(store.set("jp4", "rk-valid-1234", "  ")).rejects.toThrow(/empty/);
 
     await fs.mkdir(path.dirname(secretsPath), { recursive: true });
     await fs.writeFile(secretsPath, "{bad json");

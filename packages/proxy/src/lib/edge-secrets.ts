@@ -3,9 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ensureConfigDir, FILE_MODE } from "./paths";
 
+export interface EdgeSecretEntry {
+  key: string;
+  url: string;
+}
+
 interface SecretFilePayload {
   version: 1;
-  secrets: Record<string, string>;
+  secrets: Record<string, EdgeSecretEntry>;
 }
 
 export function redactKeyPrefix(rawKey: string): string {
@@ -15,7 +20,7 @@ export function redactKeyPrefix(rawKey: string): string {
   return "***";
 }
 
-function parsePayload(raw: string): Record<string, string> {
+function parsePayload(raw: string): Record<string, EdgeSecretEntry> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -32,9 +37,21 @@ function parsePayload(raw: string): Record<string, string> {
   ) {
     throw new Error("Corrupted edge_secrets.json: unexpected structure");
   }
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries((parsed as SecretFilePayload).secrets)) {
-    if (typeof v === "string" && v.length > 0) out[k] = v;
+  const out: Record<string, EdgeSecretEntry> = {};
+  for (const [k, v] of Object.entries((parsed as { secrets: Record<string, unknown> }).secrets)) {
+    if (
+      v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      typeof (v as { key?: unknown }).key === "string" &&
+      typeof (v as { url?: unknown }).url === "string"
+    ) {
+      const key = (v as { key: string }).key.trim();
+      const url = (v as { url: string }).url.trim();
+      if (key.length > 0 && url.length > 0) {
+        out[k] = { key, url };
+      }
+    }
   }
   return out;
 }
@@ -48,7 +65,7 @@ export class EdgeSecretStore {
     return this.filePath;
   }
 
-  async load(): Promise<Record<string, string>> {
+  async load(): Promise<Record<string, EdgeSecretEntry>> {
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
       return parsePayload(raw);
@@ -58,7 +75,7 @@ export class EdgeSecretStore {
     }
   }
 
-  async get(originId: string): Promise<string | null> {
+  async get(originId: string): Promise<EdgeSecretEntry | null> {
     const secrets = await this.load();
     return secrets[originId] ?? null;
   }
@@ -68,12 +85,14 @@ export class EdgeSecretStore {
     return Object.keys(secrets).sort();
   }
 
-  async set(originId: string, apiKey: string): Promise<void> {
-    const trimmed = apiKey.trim();
-    if (!trimmed) throw new Error("API key must not be empty");
+  async set(originId: string, apiKey: string, url: string): Promise<void> {
+    const trimmedKey = apiKey.trim();
+    const trimmedUrl = url.trim();
+    if (!trimmedKey) throw new Error("API key must not be empty");
+    if (!trimmedUrl) throw new Error("Origin URL must not be empty");
     await this.enqueue(async () => {
       const secrets = await this.load();
-      secrets[originId] = trimmed;
+      secrets[originId] = { key: trimmedKey, url: trimmedUrl };
       await this.writeAtomic(secrets);
     });
   }
@@ -82,7 +101,7 @@ export class EdgeSecretStore {
     return this.enqueue(async () => {
       const secrets = await this.load();
       if (!(originId in secrets)) return false;
-      const next: Record<string, string> = {};
+      const next: Record<string, EdgeSecretEntry> = {};
       for (const [k, v] of Object.entries(secrets)) {
         if (k !== originId) next[k] = v;
       }
@@ -100,7 +119,7 @@ export class EdgeSecretStore {
     return next;
   }
 
-  private async writeAtomic(secrets: Record<string, string>): Promise<void> {
+  private async writeAtomic(secrets: Record<string, EdgeSecretEntry>): Promise<void> {
     const dir = path.dirname(this.filePath);
     await ensureConfigDir(dir);
     const tmpPath = path.join(

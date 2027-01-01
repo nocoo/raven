@@ -43,6 +43,7 @@ export interface OriginRuntimeSnapshot {
   last_error: string | null;
   cooldown_until: number | null;
   cooldown_is_retry_after: boolean;
+  retry_after_set_at?: number | null;
   consecutive_failures: number;
   inflight: number;
   ewma_ttft_ms: number | null;

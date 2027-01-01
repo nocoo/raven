@@ -371,15 +371,42 @@ type ExecuteAttemptResult =
       error: Error;
     };
 
-function hasProxyEnv(): boolean {
-  return Boolean(
-    process.env.HTTP_PROXY ||
-    process.env.HTTPS_PROXY ||
-    process.env.ALL_PROXY ||
-    process.env.http_proxy ||
-    process.env.https_proxy ||
-    process.env.all_proxy,
-  );
+function hostMatchesNoProxy(hostname: string, noProxyRaw: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  for (const rawEntry of noProxyRaw.split(",")) {
+    const entry = rawEntry.trim().toLowerCase();
+    if (!entry) continue;
+    if (entry === "*") return true;
+    const cleaned = entry.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+    if (!cleaned) continue;
+    if (cleaned.startsWith(".")) {
+      const suffix = cleaned.slice(1);
+      if (host === suffix || host.endsWith(cleaned)) return true;
+    } else if (host === cleaned || host.endsWith(`.${cleaned}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function shouldUseProxyForUrl(
+  targetUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  const schemeProxy =
+    parsed.protocol === "https:"
+      ? env.HTTPS_PROXY || env.https_proxy || env.ALL_PROXY || env.all_proxy
+      : env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy;
+  if (!schemeProxy || !schemeProxy.trim()) return false;
+  const noProxy = env.NO_PROXY || env.no_proxy || "";
+  if (noProxy && hostMatchesNoProxy(parsed.hostname, noProxy)) return false;
+  return true;
 }
 
 function incomingHeadersToHeaders(raw: http.IncomingHttpHeaders): Headers {
@@ -497,9 +524,11 @@ async function executeDirectHttpAttempt(
 
     const destroyActive = (err: Error) => {
       req.destroy(err);
-      activeRes?.destroy(err);
       if (activeStream && activeStream !== activeRes) {
         activeStream.destroy(err);
+      }
+      if (activeRes && !activeRes.destroyed) {
+        activeRes.destroy();
       }
     };
 
@@ -534,16 +563,27 @@ async function executeDirectHttpAttempt(
         const enc = respHeaders.get("content-encoding")?.trim().toLowerCase() ?? "";
         let bodySource: Readable = res;
         if (status !== 204 && status !== 304) {
-          if (enc === "gzip" || enc === "x-gzip") {
-            const gunzip = createGunzip();
-            res.pipe(gunzip);
-            bodySource = gunzip;
-            respHeaders.delete("content-encoding");
-            respHeaders.delete("content-length");
-          } else if (enc === "deflate") {
-            const inflate = createInflate();
-            res.pipe(inflate);
-            bodySource = inflate;
+          if (enc === "gzip" || enc === "x-gzip" || enc === "deflate") {
+            const decompressor = enc === "deflate" ? createInflate() : createGunzip();
+            let resEndedNormally = false;
+            res.on("end", () => {
+              resEndedNormally = true;
+            });
+            res.on("error", (err) => {
+              if (!decompressor.destroyed) decompressor.destroy(err);
+            });
+            res.on("aborted", () => {
+              if (!decompressor.destroyed) {
+                decompressor.destroy(new Error("Upstream compressed response aborted"));
+              }
+            });
+            res.on("close", () => {
+              if (!resEndedNormally && !decompressor.destroyed) {
+                decompressor.destroy(new Error("Upstream compressed response closed prematurely"));
+              }
+            });
+            res.pipe(decompressor);
+            bodySource = decompressor;
             respHeaders.delete("content-encoding");
             respHeaders.delete("content-length");
           }
@@ -554,7 +594,11 @@ async function executeDirectHttpAttempt(
           status === 204 || status === 304
             ? null
             : nodeStreamToWebStream(bodySource, () => {
-                res.destroy();
+                if (bodySource !== res && !bodySource.destroyed) {
+                  res.unpipe(bodySource as unknown as NodeJS.WritableStream);
+                  bodySource.destroy();
+                }
+                if (!res.destroyed) res.destroy();
               });
 
         const response = new Response(webBody, { status, headers: respHeaders });
@@ -570,18 +614,27 @@ async function executeDirectHttpAttempt(
       },
     );
 
-    const effectiveConnectMs = Math.max(1, Math.min(connectTimeoutMs, deadlineMs));
-    connectTimer = setTimeout(() => {
-      if (!connected) {
-        connectTimedOut = true;
-        destroyActive(new DOMException("Upstream connect timeout", "TimeoutError"));
-      }
-    }, effectiveConnectMs);
+    // Arm a separate connect timeout ONLY when it expires strictly before the request deadline
+    if (connectTimeoutMs < deadlineMs) {
+      connectTimer = setTimeout(
+        () => {
+          if (!connected && !deadlineTimedOut) {
+            connectTimedOut = true;
+            destroyActive(new DOMException("Upstream connect timeout", "TimeoutError"));
+          }
+        },
+        Math.max(1, connectTimeoutMs),
+      );
+    }
 
-    deadlineTimer = setTimeout(() => {
-      deadlineTimedOut = true;
-      destroyActive(new DOMException("Upstream request deadline exceeded", "TimeoutError"));
-    }, deadlineMs);
+    deadlineTimer = setTimeout(
+      () => {
+        deadlineTimedOut = true;
+        clearConnectTimer();
+        destroyActive(new DOMException("Upstream request deadline exceeded", "TimeoutError"));
+      },
+      Math.max(1, deadlineMs),
+    );
 
     req.on("socket", (sock) => {
       const tlsSock = sock as tls.TLSSocket;
@@ -603,8 +656,8 @@ async function executeDirectHttpAttempt(
       const error = err instanceof Error ? err : new Error(String(err));
       const isConnectFail =
         !cancelled &&
-        ((connectTimedOut && !connected) ||
-          (!deadlineTimedOut && (!connected || isPreSendConnectError(error))));
+        !deadlineTimedOut &&
+        ((connectTimedOut && !connected) || !connected || isPreSendConnectError(error));
       resolve({
         ok: false,
         preSendConnectFailure: isConnectFail,
@@ -709,7 +762,7 @@ export async function sendToRemoteOrigin(
   const now = callbacks.now ?? Date.now;
   const targetUrl = `${snapshot.url}${req.path}`;
   const plainBytes = req.plainBody.byteLength;
-  const useFetch = Boolean(callbacks.fetchImpl) || hasProxyEnv();
+  const useFetch = Boolean(callbacks.fetchImpl) || shouldUseProxyForUrl(targetUrl);
   const fetchImpl = callbacks.fetchImpl ?? defaultFetch;
   const connectTimeoutMs = req.connectTimeoutMs ?? req.requestDeadlineMs;
 
