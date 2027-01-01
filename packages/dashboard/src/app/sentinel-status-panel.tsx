@@ -59,6 +59,18 @@ export function SentinelStatusPanel({
     );
   }
 
+  if (!data.counters) {
+    return (
+      <SectionRule title="Token Refresh Sentinel">
+        <LayerCard>
+          <p className="text-meta text-basalt-muted-foreground">
+            Copilot token sentinel is disabled in edge-only mode.
+          </p>
+        </LayerCard>
+      </SectionRule>
+    );
+  }
+
   const c = data.counters;
   const inCooldown = data.cooldownRemainingMs > 0;
   const total401 = c.llm401TokenExpired + c.llm401Other + c.cacheModels401;

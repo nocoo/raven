@@ -235,7 +235,13 @@ function CorsCard({ data }: { data: CorsInfo }) {
   );
 }
 
-export function GeneralSettingsContent({ data }: { data: SettingsData }) {
+export function GeneralSettingsContent({
+  data,
+  isEdgeOnly = false,
+}: {
+  data: SettingsData;
+  isEdgeOnly?: boolean;
+}) {
   const retention = useHistoryRetention(data.history_retention_days);
   return (
     <div className="settings-grid">
@@ -278,28 +284,32 @@ export function GeneralSettingsContent({ data }: { data: SettingsData }) {
         )}
       </SettingsCard>
 
-      <SettingsCard title="Version overrides" icon={Tags} tone="purple">
-        {VERSION_FIELDS.map((f) =>
-          data[f.key] ? (
-            <VersionRow
-              key={f.key}
-              settingKey={f.key}
-              label={f.label}
-              description={f.description}
-              info={data[f.key]}
-            />
-          ) : null,
-        )}
-      </SettingsCard>
+      {!isEdgeOnly ? (
+        <>
+          <SettingsCard title="Version overrides" icon={Tags} tone="purple">
+            {VERSION_FIELDS.map((f) =>
+              data[f.key] ? (
+                <VersionRow
+                  key={f.key}
+                  settingKey={f.key}
+                  label={f.label}
+                  description={f.description}
+                  info={data[f.key]}
+                />
+              ) : null,
+            )}
+          </SettingsCard>
 
-      <ToggleSettingsCard
-        title="Request optimizations"
-        icon={Zap}
-        tone="orange"
-        prefix="opt"
-        items={OPTIMIZATION_ITEMS}
-        data={data.optimizations}
-      />
+          <ToggleSettingsCard
+            title="Request optimizations"
+            icon={Zap}
+            tone="orange"
+            prefix="opt"
+            items={OPTIMIZATION_ITEMS}
+            data={data.optimizations}
+          />
+        </>
+      ) : null}
 
       <SettingsCard title="IP access" icon={ShieldCheck} tone="teal" action={<IPPolicyDialog />}>
         <SettingNote>
