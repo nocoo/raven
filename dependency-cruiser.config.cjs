@@ -23,7 +23,13 @@ module.exports = {
       severity: "error",
       from: { path: "^packages/proxy/src/core/" },
       to: {
-        path: ["^packages/proxy/src/strategies/", "^packages/proxy/src/upstream/"],
+        path: [
+          "^packages/proxy/src/strategies/",
+          "^packages/proxy/src/upstream/",
+          "^packages/proxy/src/edge/",
+          "^packages/proxy/src/middleware/",
+          "^packages/proxy/src/middleware\\.ts$",
+        ],
       },
     },
     {
@@ -50,8 +56,22 @@ module.exports = {
           "^packages/proxy/src/lib/state",
           "^packages/proxy/src/util/log-emitter",
           "^packages/proxy/src/util/logger",
+          "^packages/proxy/src/db/",
+          "^packages/proxy/src/edge/",
+          "^packages/proxy/src/middleware/",
+          "^packages/proxy/src/middleware\\.ts$",
           "^hono/streaming$",
         ],
+      },
+    },
+    {
+      name: "protocols-no-upstream-value",
+      comment: "protocols/ may import shared payload types from upstream/, never runtime values.",
+      severity: "error",
+      from: { path: "^packages/proxy/src/protocols/" },
+      to: {
+        path: "^packages/proxy/src/upstream/",
+        dependencyTypesNot: ["type-only"],
       },
     },
     {
@@ -74,6 +94,25 @@ module.exports = {
       to: {
         path: "^packages/proxy/src/upstream/",
         dependencyTypesNot: ["type-only"],
+      },
+    },
+    {
+      name: "routes-no-edge-concrete",
+      comment: "routes/ reaches edge/ only through composition/.",
+      severity: "error",
+      from: { path: "^packages/proxy/src/routes/" },
+      to: {
+        path: "^packages/proxy/src/edge/",
+        dependencyTypesNot: ["type-only"],
+      },
+    },
+    {
+      name: "edge-no-composition-or-routes",
+      comment: "edge/ stays decoupled from composition/ and routes/; local dispatch is injected.",
+      severity: "error",
+      from: { path: "^packages/proxy/src/edge/" },
+      to: {
+        path: ["^packages/proxy/src/composition/", "^packages/proxy/src/routes/"],
       },
     },
   ],
