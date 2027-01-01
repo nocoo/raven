@@ -35,14 +35,18 @@ import {
 } from "../protocols/gemini/request";
 import { geminiError } from "../protocols/gemini/response";
 import {
+  decisionsFailed,
   decisionsInputError,
   type ImageEndpoint,
   imagesInputError,
+  nativeJsonError,
   parseImageEdits,
   parseNativeJson,
   parseSystemoneJson,
+  systemoneFailed,
   systemoneInputError,
 } from "../protocols/native-json";
+import { redactUpstreamText } from "../lib/redact";
 import { isRecord } from "../protocols/shared";
 import { translateToOpenAI } from "../protocols/translate/non-stream-translation";
 import type { Model } from "../services/github";
@@ -189,18 +193,158 @@ function buildOutboundPath(
   return `${url.pathname}${url.search}`;
 }
 
+const MAX_SSE_ERROR_INSPECT_BYTES = 256 * 1024;
+const MAX_SSE_ERROR_OUTPUT_BYTES = 8192;
+
+function detectNativePayloadError(routeKind: EdgeRouteKind, bytes: Uint8Array): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(textDecoder.decode(bytes));
+  } catch {
+    return null;
+  }
+  if (routeKind === "decisions") {
+    return decisionsFailed(parsed) ? "Decisions refusal or error" : null;
+  }
+  if (routeKind === "systemone") {
+    return systemoneFailed(parsed) ? "Systemone refusal or error" : null;
+  }
+  return nativeJsonError(parsed) ? "Upstream native error" : null;
+}
+
+function truncateUtf8Bytes(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.byteLength <= maxBytes) return text;
+  return new TextDecoder("utf-8", { fatal: false }).decode(buf.subarray(0, maxBytes));
+}
+
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (a.byteLength === 0) return b;
+  if (b.byteLength === 0) return a;
+  const out = new Uint8Array(a.byteLength + b.byteLength);
+  out.set(a, 0);
+  out.set(b, a.byteLength);
+  return out;
+}
+
+function findSseFrameEnd(buf: Uint8Array): number {
+  for (let i = 0; i < buf.byteLength - 1; i++) {
+    if (buf[i] === 0x0a && buf[i + 1] === 0x0a) return i + 2;
+    if (
+      i < buf.byteLength - 3 &&
+      buf[i] === 0x0d &&
+      buf[i + 1] === 0x0a &&
+      buf[i + 2] === 0x0d &&
+      buf[i + 3] === 0x0a
+    ) {
+      return i + 4;
+    }
+  }
+  return -1;
+}
+
+function inspectSseErrorFrame(frameText: string): { isError: boolean; message: string } {
+  const lines = frameText.split(/\r?\n/);
+  let eventName = "";
+  const dataLines: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim().toLowerCase();
+    } else if (line.startsWith("data:")) {
+      const rest = line.slice(5);
+      dataLines.push(rest.startsWith(" ") ? rest.slice(1) : rest);
+    }
+  }
+  const dataStr = dataLines.join("\n").trim();
+  if (eventName === "error" || eventName === "response.failed") {
+    return { isError: true, message: dataStr || `SSE ${eventName} event` };
+  }
+  if (!dataStr || dataStr === "[DONE]" || !dataStr.startsWith("{")) {
+    return { isError: false, message: "" };
+  }
+  try {
+    const parsed = JSON.parse(dataStr) as unknown;
+    if (!isRecord(parsed)) return { isError: false, message: "" };
+    if (parsed.type === "error" || parsed.type === "response.failed") {
+      return { isError: true, message: dataStr };
+    }
+    if (parsed.error !== undefined && parsed.error !== null) {
+      return { isError: true, message: dataStr };
+    }
+  } catch {
+    // Non-JSON data payload
+  }
+  return { isError: false, message: "" };
+}
+
+function looksLikeSseErrorPrefix(prefixText: string): boolean {
+  const lower = prefixText.toLowerCase();
+  return (
+    lower.includes("event: error") ||
+    lower.includes("event:error") ||
+    lower.includes("event: response.failed") ||
+    lower.includes('"type":"error"') ||
+    lower.includes('"type": "error"') ||
+    lower.includes('"type":"response.failed"') ||
+    lower.includes('"type": "response.failed"') ||
+    lower.includes('"error":')
+  );
+}
+
+function buildSanitizedSseErrorFrame(
+  rawText: string,
+  secrets: readonly string[],
+  oversized: boolean,
+): { bytes: Uint8Array; errorSummary: string } {
+  if (oversized) {
+    const msg = "Upstream returned an oversized error response";
+    const payload = `event: error\ndata: ${JSON.stringify({ error: { type: "upstream_error", message: msg } })}\n\n`;
+    return { bytes: textEncoder.encode(payload), errorSummary: msg };
+  }
+  const redacted = redactUpstreamText(rawText, secrets);
+  if (Buffer.byteLength(redacted, "utf8") <= MAX_SSE_ERROR_OUTPUT_BYTES) {
+    const summary = truncateUtf8Bytes(redacted.replace(/\s+/g, " ").trim(), 512);
+    return { bytes: textEncoder.encode(redacted), errorSummary: summary };
+  }
+  const truncatedMsg = truncateUtf8Bytes(redacted, 4096);
+  const payload = `event: error\ndata: ${JSON.stringify({ error: { type: "upstream_error", message: truncatedMsg } })}\n\n`;
+  return {
+    bytes: textEncoder.encode(payload),
+    errorSummary: truncateUtf8Bytes(truncatedMsg.replace(/\s+/g, " ").trim(), 512),
+  };
+}
+
 function createControlledStreamResponse(opts: {
   upstreamBody: ReadableStream<Uint8Array>;
   status: number;
   headers: Headers;
   idleTimeoutMs: number;
   clientSignal: AbortSignal;
-  onFinalize: (outcome: { ok: boolean; cancelled: boolean; error?: string }) => void;
+  inspectSseErrors?: boolean;
+  redactSecrets?: readonly string[];
+  onFinalize: (outcome: {
+    ok: boolean;
+    cancelled: boolean;
+    inlineError?: boolean;
+    error?: string;
+  }) => void;
 }): Response {
-  const { upstreamBody, status, headers, idleTimeoutMs, clientSignal, onFinalize } = opts;
+  const {
+    upstreamBody,
+    status,
+    headers,
+    idleTimeoutMs,
+    clientSignal,
+    inspectSseErrors = false,
+    redactSecrets = [],
+    onFinalize,
+  } = opts;
   const reader = upstreamBody.getReader();
   let finalized = false;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let ssePending: Uint8Array = new Uint8Array(0);
+  let droppingOversizedError = false;
+  let inlineErrorMsg: string | null = null;
 
   const clearIdle = () => {
     if (idleTimer !== null) {
@@ -209,7 +353,12 @@ function createControlledStreamResponse(opts: {
     }
   };
 
-  const finish = (outcome: { ok: boolean; cancelled: boolean; error?: string }) => {
+  const finish = (outcome: {
+    ok: boolean;
+    cancelled: boolean;
+    inlineError?: boolean;
+    error?: string;
+  }) => {
     if (finalized) return;
     finalized = true;
     clearIdle();
@@ -228,44 +377,126 @@ function createControlledStreamResponse(opts: {
     clientSignal.addEventListener("abort", onClientAbort, { once: true });
   }
 
+  const processCompleteFrame = (
+    frameBytes: Uint8Array,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean => {
+    if (frameBytes.byteLength === 0) return false;
+    const frameText = textDecoder.decode(frameBytes);
+    const inspected = inspectSseErrorFrame(frameText);
+    if (!inspected.isError) {
+      controller.enqueue(frameBytes);
+      return true;
+    }
+    const sanitized = buildSanitizedSseErrorFrame(frameText, redactSecrets, false);
+    inlineErrorMsg ??= sanitized.errorSummary;
+    controller.enqueue(sanitized.bytes);
+    return true;
+  };
+
+  const handleSseChunk = (
+    chunk: Uint8Array,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean => {
+    let emitted = false;
+    ssePending = concatBytes(ssePending, chunk);
+    while (true) {
+      const end = findSseFrameEnd(ssePending);
+      if (end < 0) break;
+      const frame = ssePending.subarray(0, end);
+      ssePending = ssePending.subarray(end);
+      if (droppingOversizedError) {
+        droppingOversizedError = false;
+        const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true);
+        inlineErrorMsg ??= sanitized.errorSummary;
+        controller.enqueue(sanitized.bytes);
+        emitted = true;
+      } else if (processCompleteFrame(frame, controller)) {
+        emitted = true;
+      }
+    }
+
+    if (ssePending.byteLength > MAX_SSE_ERROR_INSPECT_BYTES) {
+      if (droppingOversizedError) {
+        ssePending = ssePending.subarray(ssePending.byteLength - 3);
+      } else {
+        const prefix = textDecoder.decode(ssePending.subarray(0, 512));
+        if (looksLikeSseErrorPrefix(prefix)) {
+          droppingOversizedError = true;
+          ssePending = ssePending.subarray(ssePending.byteLength - 3);
+        } else {
+          const safeFlush = ssePending.subarray(0, ssePending.byteLength - 3);
+          ssePending = ssePending.subarray(ssePending.byteLength - 3);
+          if (safeFlush.byteLength > 0) {
+            controller.enqueue(safeFlush);
+            emitted = true;
+          }
+        }
+      }
+    }
+    return emitted;
+  };
+
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (finalized) {
-        controller.close();
-        return;
-      }
-      clearIdle();
-      let timedOut = false;
-      idleTimer = setTimeout(() => {
-        timedOut = true;
-        void reader.cancel(new Error("Upstream stream idle timeout")).catch(() => undefined);
-      }, idleTimeoutMs);
+      while (!finalized) {
+        clearIdle();
+        let timedOut = false;
+        idleTimer = setTimeout(() => {
+          timedOut = true;
+          void reader.cancel(new Error("Upstream stream idle timeout")).catch(() => undefined);
+        }, idleTimeoutMs);
 
-      try {
-        const { done, value } = await reader.read();
-        clearIdle();
-        if (timedOut) {
-          finish({ ok: false, cancelled: false, error: "Upstream stream idle timeout" });
-          controller.error(new Error("Upstream stream idle timeout"));
+        try {
+          const { done, value } = await reader.read();
+          clearIdle();
+          if (timedOut) {
+            finish({ ok: false, cancelled: false, error: "Upstream stream idle timeout" });
+            controller.error(new Error("Upstream stream idle timeout"));
+            return;
+          }
+          if (done) {
+            if (inspectSseErrors) {
+              if (droppingOversizedError) {
+                const sanitized = buildSanitizedSseErrorFrame("", redactSecrets, true);
+                inlineErrorMsg ??= sanitized.errorSummary;
+                controller.enqueue(sanitized.bytes);
+              } else if (ssePending.byteLength > 0) {
+                processCompleteFrame(ssePending, controller);
+                ssePending = new Uint8Array(0);
+              }
+            }
+            if (inlineErrorMsg !== null) {
+              finish({ ok: false, cancelled: false, inlineError: true, error: inlineErrorMsg });
+            } else {
+              finish({ ok: true, cancelled: false });
+            }
+            controller.close();
+            return;
+          }
+          if (value && value.byteLength > 0) {
+            if (inspectSseErrors) {
+              if (handleSseChunk(value, controller)) return;
+              // Frame incomplete across chunk boundary: continue reading until a frame emits or EOF
+              continue;
+            }
+            controller.enqueue(value);
+            return;
+          }
+        } catch (err) {
+          clearIdle();
+          const cancelled = clientSignal.aborted;
+          const msg = err instanceof Error ? err.message : String(err);
+          finish({ ok: false, cancelled, error: msg });
+          if (cancelled) {
+            controller.close();
+          } else {
+            controller.error(err);
+          }
           return;
-        }
-        if (done) {
-          finish({ ok: true, cancelled: false });
-          controller.close();
-          return;
-        }
-        if (value) controller.enqueue(value);
-      } catch (err) {
-        clearIdle();
-        const cancelled = clientSignal.aborted;
-        const msg = err instanceof Error ? err.message : String(err);
-        finish({ ok: false, cancelled, error: msg });
-        if (cancelled) {
-          controller.close();
-        } else {
-          controller.error(err);
         }
       }
+      controller.close();
     },
     cancel(reason) {
       void reader.cancel(reason).catch(() => undefined);
@@ -374,23 +605,6 @@ async function dispatchThroughEdge(opts: {
 
   try {
     const target = edgeService.resolveTarget(requestedModel, routeKind);
-    const { candidates, conversionClientError } = edgeService.buildEligibleCandidates({
-      candidateModels: target.candidateModels,
-      routeKind,
-      stream,
-      anthropicBeta: ctx.anthropicBeta,
-      parsedBody: routeKind === "images_edits" ? undefined : parsedBody,
-    });
-
-    if (candidates.length === 0) {
-      if (conversionClientError) throw conversionClientError;
-      c.header("X-Raven-Pre-Dispatch", "1");
-      throw new ApiError(
-        `No eligible Edge origin available for model "${requestedModel}"`,
-        "edge_no_eligible_origin",
-        503,
-      );
-    }
 
     const sessionSignal = isConversationalRoute(routeKind)
       ? extractSessionSignal(c.req.raw.headers, parsedBody, routeKind)
@@ -400,15 +614,34 @@ async function dispatchThroughEdge(opts: {
       : null;
     const sticky = sessionKey ? edgeService.getSticky(sessionKey) : null;
 
-    const distinctOriginCount = new Set(candidates.map((cand) => cand.origin.id)).size;
-    const maxAttempts = isNativeRoute(routeKind) ? 1 : Math.min(distinctOriginCount, 3);
+    const maxAttempts = isNativeRoute(routeKind) ? 1 : 3;
     const excludeOriginIds = new Set<string>();
     const cfg = edgeService.getConfig();
     const inboundHop = c.get("ravenHop") ?? 0;
     const contentType = c.req.header("content-type") ?? null;
     const isConvJson = isConversationalRoute(routeKind) && isJsonContentType(contentType);
+    const allowRollbackPlaintextRetry = !isNativeRoute(routeKind) && routeKind !== "gemini";
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      // Re-evaluate live eligibility on every attempt so failover never dispatches to stale/rotated origins
+      const { candidates, conversionClientError } = edgeService.buildEligibleCandidates({
+        candidateModels: target.candidateModels,
+        routeKind,
+        stream,
+        anthropicBeta: ctx.anthropicBeta,
+        parsedBody: routeKind === "images_edits" ? undefined : parsedBody,
+      });
+
+      if (candidates.length === 0) {
+        if (attempt === 0 && conversionClientError) throw conversionClientError;
+        c.header("X-Raven-Pre-Dispatch", "1");
+        throw new ApiError(
+          `No eligible Edge origin available for model "${requestedModel}"`,
+          "edge_no_eligible_origin",
+          503,
+        );
+      }
+
       const picked = edgeService.pickNextCandidate({
         candidates,
         routeKind,
@@ -434,43 +667,54 @@ async function dispatchThroughEdge(opts: {
         );
       }
 
-      const { candidate } = picked;
+      const { candidate, isCoolingFallback } = picked;
       const originId = candidate.origin.id;
+      const candidateGen = {
+        ...(candidate.origin.instanceId !== undefined
+          ? { instanceId: candidate.origin.instanceId }
+          : {}),
+        revision: candidate.origin.revision,
+      };
       excludeOriginIds.add(originId);
+      const hasOtherCandidate = candidates.some((cand) => !excludeOriginIds.has(cand.origin.id));
+      const canFailover = !isCoolingFallback && attempt + 1 < maxAttempts && hasOtherCandidate;
 
       // --- In-process local continuation ---
       if (candidate.origin.transport === "in-process") {
-        edgeService.beginInflight(originId);
-        let localReleased = false;
-        const releaseLocal = () => {
-          if (localReleased) return;
-          localReleased = true;
-          edgeService.endInflight(originId);
-        };
+        const releaseLocal = edgeService.beginInflight(originId);
+        let localReturned = false;
+        let localPendingOutcome: RequestOutcome | null = null;
+        let localAccounted = false;
 
         const localModelPayload =
           target.isGroup && isRecord(localPayload)
             ? ({ ...localPayload, model: candidate.candidateModel } as GenerationPayload)
             : localPayload;
 
-        const onLocalComplete = (outcome: RequestOutcome) => {
-          releaseLocal();
+        const commitLocalOutcome = (outcome: RequestOutcome) => {
           const statusCode =
             typeof outcome.data.statusCode === "number" ? outcome.data.statusCode : 200;
           const ttftMs = typeof outcome.data.ttftMs === "number" ? outcome.data.ttftMs : null;
-          if (outcome.level === "info" && statusCode < 400) {
-            edgeService.recordSuccess(originId, ttftMs);
-            if (sessionKey) {
-              edgeService.setSticky(
-                sessionKey,
-                originId,
-                candidate.resolvedModel,
-                routeKind,
-                requestedModel,
-              );
+          if (!localAccounted) {
+            localAccounted = true;
+            if (outcome.level === "info" && statusCode < 400) {
+              edgeService.recordSuccess(originId, ttftMs, undefined, candidateGen);
+              if (sessionKey) {
+                edgeService.setSticky(
+                  sessionKey,
+                  originId,
+                  candidate.resolvedModel,
+                  routeKind,
+                  requestedModel,
+                  candidateGen,
+                );
+              }
+            } else if (statusCode === 429 || statusCode >= 500) {
+              edgeService.recordFailure(originId, {
+                status: statusCode,
+                generation: candidateGen,
+              });
             }
-          } else if (statusCode === 429 || statusCode >= 500) {
-            edgeService.recordFailure(originId, { status: statusCode });
           }
           finalizeOnce(() => {
             emitEdgeRequestEnd(ctx, {
@@ -492,6 +736,15 @@ async function dispatchThroughEdge(opts: {
           });
         };
 
+        const onLocalComplete = (outcome: RequestOutcome) => {
+          releaseLocal();
+          if (!localReturned) {
+            localPendingOutcome = outcome;
+            return;
+          }
+          commitLocalOutcome(outcome);
+        };
+
         const localCtx: RequestContext = {
           ...ctx,
           emitLogs: false,
@@ -505,7 +758,9 @@ async function dispatchThroughEdge(opts: {
               localCtx,
               localModelPayload as EmbeddingRequest,
             );
-            onLocalComplete({
+            localReturned = true;
+            releaseLocal();
+            commitLocalOutcome({
               level: "info",
               msg: "200 embeddings",
               data: { status: "success", statusCode: 200, upstreamStatus: 200 },
@@ -519,6 +774,10 @@ async function dispatchThroughEdge(opts: {
             protocolFromRouteKind(routeKind),
             imageEndpoint,
           );
+          localReturned = true;
+          if (localPendingOutcome) {
+            commitLocalOutcome(localPendingOutcome);
+          }
           return resp;
         } catch (err) {
           releaseLocal();
@@ -527,43 +786,73 @@ async function dispatchThroughEdge(opts: {
             err.status === 429 &&
             c.res.headers.get("X-Raven-Pre-Dispatch") === "1";
           if (isLocalPreDispatchRateLimit) {
-            edgeService.recordFailure(originId, { status: 429, errorMessage: err.message });
-            if (attempt + 1 < maxAttempts && routeKind !== "gemini") {
-              finalized = false;
+            if (!localAccounted) {
+              localAccounted = true;
+              edgeService.recordFailure(originId, {
+                status: 429,
+                errorMessage: err.message,
+                generation: candidateGen,
+              });
+            }
+            if (canFailover && routeKind !== "gemini") {
+              c.res.headers.delete("X-Raven-Pre-Dispatch");
               continue;
             }
           }
-          if (err instanceof HTTPError && err.status >= 500) {
-            edgeService.recordFailure(originId, { status: err.status, errorMessage: err.message });
-          }
-          finalizeOnce(() => {
-            emitEdgeRequestEnd(ctx, {
-              level: "error",
-              msg: `${err instanceof HTTPError ? err.status : 500} ${format}`,
-              status: "error",
-              statusCode:
-                err instanceof HTTPError ? err.status : err instanceof ApiError ? err.status : 500,
-              upstreamStatus: err instanceof HTTPError ? err.status : null,
-              originId,
-              codec: "in-process",
-              plainBytes: plainBytes.byteLength,
-              wireBytes: 0,
-              ttftMs: null,
-              error: err instanceof Error ? err.message : String(err),
+          if (localPendingOutcome) {
+            commitLocalOutcome(localPendingOutcome);
+          } else {
+            if (
+              !localAccounted &&
+              err instanceof HTTPError &&
+              (err.status === 429 || err.status >= 500)
+            ) {
+              localAccounted = true;
+              edgeService.recordFailure(originId, {
+                status: err.status,
+                errorMessage: err.message,
+                generation: candidateGen,
+              });
+            }
+            finalizeOnce(() => {
+              emitEdgeRequestEnd(ctx, {
+                level: "error",
+                msg: `${err instanceof HTTPError ? err.status : 500} ${format}`,
+                status: "error",
+                statusCode:
+                  err instanceof HTTPError
+                    ? err.status
+                    : err instanceof ApiError
+                      ? err.status
+                      : 500,
+                upstreamStatus: err instanceof HTTPError ? err.status : null,
+                originId,
+                codec: "in-process",
+                plainBytes: plainBytes.byteLength,
+                wireBytes: 0,
+                ttftMs: null,
+                error: err instanceof Error ? err.message : String(err),
+              });
             });
-          });
+          }
           return forwardError(c, err);
         }
       }
 
       // --- Remote Raven HTTP origin ---
-      const sendPack = edgeService.snapshotOriginForSend(originId);
+      const sendPack = edgeService.snapshotOriginForSend(originId, candidateGen);
       if (!sendPack) {
-        if (attempt + 1 < maxAttempts) continue;
+        if (canFailover) continue;
         c.header("X-Raven-Pre-Dispatch", "1");
         throw new ApiError(`Origin "${originId}" unavailable`, "edge_no_eligible_origin", 503);
       }
 
+      const remoteGen = {
+        ...(sendPack.snapshot.instanceId !== undefined
+          ? { instanceId: sendPack.snapshot.instanceId }
+          : {}),
+        revision: sendPack.snapshot.revision,
+      };
       const outboundPlain = buildOutboundPlainBody(
         plainBytes,
         parsedBody,
@@ -580,140 +869,199 @@ async function dispatchThroughEdge(opts: {
       );
 
       disableRequestIdleTimeout(c.env);
-      edgeService.beginInflight(originId);
-      let remoteReleased = false;
-      const releaseRemote = () => {
-        if (remoteReleased) return;
-        remoteReleased = true;
-        edgeService.endInflight(originId);
-      };
+      const releaseRemote = edgeService.beginInflight(originId);
+      let streamOwnsRelease = false;
+      let releaseTransport: (() => void) | null = null;
 
-      const sendResult = await sendToRemoteOrigin(
-        sendPack.snapshot,
-        {
-          path: outboundPath,
-          method: "POST",
-          plainBody: outboundPlain,
-          contentType,
-          accept: c.req.header("accept") ?? null,
-          anthropicVersion: c.req.header("anthropic-version") ?? null,
-          anthropicBeta: ctx.anthropicBeta,
-          inboundHop,
-          isStream: stream,
-          isConversationalJson: isConvJson,
-          isNativeRaw: isNativeRoute(routeKind),
-          compressionMode: cfg.compression,
-          requestDeadlineMs: cfg.request_deadline_ms,
-          signal: c.req.raw.signal,
-        },
-        {
-          ...(edgeService.fetchImpl ? { fetchImpl: edgeService.fetchImpl } : {}),
-          knownHashes: sendPack.knownHashes,
-          onLegacyRollback: (oid, rev) => edgeService.handleLegacyRollback(oid, rev),
-        },
-      );
+      try {
+        const sendResult = await sendToRemoteOrigin(
+          sendPack.snapshot,
+          {
+            path: outboundPath,
+            method: "POST",
+            plainBody: outboundPlain,
+            contentType,
+            accept: c.req.header("accept") ?? null,
+            anthropicVersion: c.req.header("anthropic-version") ?? null,
+            anthropicBeta: ctx.anthropicBeta,
+            inboundHop,
+            isStream: stream,
+            isConversationalJson: isConvJson,
+            isNativeRaw: isNativeRoute(routeKind),
+            allowRollbackPlaintextRetry,
+            compressionMode: cfg.compression,
+            connectTimeoutMs: cfg.connect_timeout_ms,
+            requestDeadlineMs: cfg.request_deadline_ms,
+            signal: c.req.raw.signal,
+          },
+          {
+            ...(edgeService.fetchImpl ? { fetchImpl: edgeService.fetchImpl } : {}),
+            knownHashes: sendPack.knownHashes,
+            onLegacyRollback: (oid, rev) =>
+              edgeService.handleLegacyRollback(oid, rev, sendPack.snapshot.instanceId),
+            ...(isNativeRoute(routeKind)
+              ? {
+                  detectNativeError: (bytes: Uint8Array) =>
+                    detectNativePayloadError(routeKind, bytes),
+                }
+              : {}),
+          },
+        );
 
-      if (sendResult.kind === "transport_error") {
-        releaseRemote();
-        if (sendResult.cancelled) {
-          const cancelErr = new RequestCancelledError(sendResult.error);
+        if (sendResult.kind === "transport_error") {
+          if (sendResult.cancelled) {
+            const cancelErr = new RequestCancelledError(sendResult.error);
+            finalizeOnce(() => {
+              emitEdgeRequestEnd(ctx, {
+                level: "info",
+                msg: `499 ${format}`,
+                status: "cancelled",
+                statusCode: 499,
+                upstreamStatus: null,
+                originId,
+                codec: sendResult.metrics.codec,
+                plainBytes: sendResult.metrics.plainBytes,
+                wireBytes: sendResult.metrics.wireBytes,
+                ttftMs: null,
+                error: cancelErr.message,
+              });
+            });
+            return new Response(
+              JSON.stringify({ error: { type: "request_cancelled", message: cancelErr.message } }),
+              { status: 499, headers: { "content-type": "application/json" } },
+            );
+          }
+          edgeService.recordFailure(originId, {
+            errorMessage: sendResult.error.message,
+            generation: remoteGen,
+          });
+          if (sendResult.preSendConnectFailure && canFailover) {
+            continue;
+          }
+          const statusCode = sendResult.timedOut ? 504 : 502;
           finalizeOnce(() => {
             emitEdgeRequestEnd(ctx, {
-              level: "info",
-              msg: `499 ${format}`,
-              status: "cancelled",
-              statusCode: 499,
+              level: "error",
+              msg: `${statusCode} ${format}`,
+              status: "error",
+              statusCode,
               upstreamStatus: null,
               originId,
               codec: sendResult.metrics.codec,
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
               ttftMs: null,
-              error: cancelErr.message,
+              error: sendResult.error.message,
             });
           });
-          return new Response(
-            JSON.stringify({ error: { type: "request_cancelled", message: cancelErr.message } }),
-            { status: 499, headers: { "content-type": "application/json" } },
+          return c.json(
+            {
+              error: {
+                type: sendResult.timedOut ? "upstream_timeout" : "upstream_error",
+                message: sendResult.error.message,
+              },
+            },
+            statusCode as ContentfulStatusCode,
           );
         }
-        edgeService.recordFailure(originId, { errorMessage: sendResult.error.message });
-        if (sendResult.preSendConnectFailure && attempt + 1 < maxAttempts) {
-          continue;
-        }
-        const statusCode = sendResult.timedOut ? 504 : 502;
-        finalizeOnce(() => {
-          emitEdgeRequestEnd(ctx, {
-            level: "error",
-            msg: `${statusCode} ${format}`,
-            status: "error",
-            statusCode,
-            upstreamStatus: null,
-            originId,
-            codec: sendResult.metrics.codec,
-            plainBytes: sendResult.metrics.plainBytes,
-            wireBytes: sendResult.metrics.wireBytes,
-            ttftMs: null,
-            error: sendResult.error.message,
-          });
-        });
-        return c.json(
-          {
-            error: {
-              type: sendResult.timedOut ? "upstream_timeout" : "upstream_error",
-              message: sendResult.error.message,
-            },
-          },
-          statusCode as ContentfulStatusCode,
-        );
-      }
 
-      if (sendResult.kind === "redirect_refused") {
-        releaseRemote();
-        edgeService.recordFailure(originId, {
-          status: 502,
-          errorMessage: "Remote origin returned unexpected redirect",
-        });
-        finalizeOnce(() => {
-          emitEdgeRequestEnd(ctx, {
-            level: "error",
-            msg: `502 ${format}`,
-            status: "error",
-            statusCode: 502,
-            upstreamStatus: 502,
-            originId,
-            codec: sendResult.metrics.codec,
-            plainBytes: sendResult.metrics.plainBytes,
-            wireBytes: sendResult.metrics.wireBytes,
-            ttftMs: sendResult.metrics.ttftMs,
-            error: "Remote origin returned unexpected redirect",
+        if (sendResult.kind === "redirect_refused") {
+          edgeService.recordFailure(originId, {
+            status: 502,
+            errorMessage: "Remote origin returned unexpected redirect",
+            generation: remoteGen,
           });
-        });
-        return new Response(sendResult.body as BodyInit, {
-          status: 502,
-          headers: { "content-type": "application/json" },
-        });
-      }
-
-      if (sendResult.kind === "buffered") {
-        releaseRemote();
-        const isSuccess = sendResult.status >= 200 && sendResult.status < 300;
-        if (isSuccess) {
-          edgeService.recordSuccess(originId, sendResult.metrics.ttftMs, sendResult.metrics);
-          if (sessionKey) {
-            edgeService.setSticky(
-              sessionKey,
-              originId,
-              candidate.resolvedModel,
-              routeKind,
-              requestedModel,
-            );
-          }
           finalizeOnce(() => {
             emitEdgeRequestEnd(ctx, {
-              level: "info",
+              level: "error",
+              msg: `502 ${format}`,
+              status: "error",
+              statusCode: 502,
+              upstreamStatus: 502,
+              originId,
+              codec: sendResult.metrics.codec,
+              plainBytes: sendResult.metrics.plainBytes,
+              wireBytes: sendResult.metrics.wireBytes,
+              ttftMs: sendResult.metrics.ttftMs,
+              error: "Remote origin returned unexpected redirect",
+            });
+          });
+          return new Response(sendResult.body as BodyInit, {
+            status: 502,
+            headers: { "content-type": "application/json" },
+          });
+        }
+
+        if (sendResult.kind === "buffered") {
+          const isSuccess =
+            sendResult.status >= 200 && sendResult.status < 300 && !sendResult.semanticError;
+          if (isSuccess) {
+            edgeService.recordSuccess(
+              originId,
+              sendResult.metrics.ttftMs,
+              sendResult.metrics,
+              remoteGen,
+            );
+            if (sessionKey) {
+              edgeService.setSticky(
+                sessionKey,
+                originId,
+                candidate.resolvedModel,
+                routeKind,
+                requestedModel,
+                remoteGen,
+              );
+            }
+            finalizeOnce(() => {
+              emitEdgeRequestEnd(ctx, {
+                level: "info",
+                msg: `${sendResult.status} ${format}`,
+                status: "success",
+                statusCode: sendResult.status,
+                upstreamStatus: sendResult.status,
+                originId,
+                codec: sendResult.metrics.codec,
+                plainBytes: sendResult.metrics.plainBytes,
+                wireBytes: sendResult.metrics.wireBytes,
+                ttftMs: sendResult.metrics.ttftMs,
+                extras: { resolvedModel: candidate.resolvedModel },
+              });
+            });
+            return new Response(sendResult.body as BodyInit, {
+              status: sendResult.status,
+              headers: sendResult.headers,
+            });
+          }
+
+          const isAuthError = sendResult.status === 401 || sendResult.status === 403;
+          const statusIsFailoverEligible =
+            !sendResult.semanticError &&
+            routeKind !== "gemini" &&
+            !isNativeRoute(routeKind) &&
+            (sendPack.snapshot.capabilities.pre_dispatch_marker
+              ? sendResult.preDispatch &&
+                (isAuthError || sendResult.status === 429 || sendResult.status === 503)
+              : isAuthError);
+
+          if (isAuthError || sendResult.status === 429 || sendResult.status >= 500) {
+            edgeService.recordFailure(originId, {
+              status: sendResult.status,
+              retryAfterHeader: sendResult.retryAfter,
+              isAuthError,
+              errorMessage: `Remote HTTP ${sendResult.status}`,
+              generation: remoteGen,
+            });
+          }
+
+          if (statusIsFailoverEligible && canFailover) {
+            continue;
+          }
+
+          finalizeOnce(() => {
+            emitEdgeRequestEnd(ctx, {
+              level: "error",
               msg: `${sendResult.status} ${format}`,
-              status: "success",
+              status: "error",
               statusCode: sendResult.status,
               upstreamStatus: sendResult.status,
               originId,
@@ -721,7 +1069,7 @@ async function dispatchThroughEdge(opts: {
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
               ttftMs: sendResult.metrics.ttftMs,
-              extras: { resolvedModel: candidate.resolvedModel },
+              error: sendResult.semanticError ?? textDecoder.decode(sendResult.body).slice(0, 512),
             });
           });
           return new Response(sendResult.body as BodyInit, {
@@ -730,33 +1078,146 @@ async function dispatchThroughEdge(opts: {
           });
         }
 
-        const isAuthError = sendResult.status === 401 || sendResult.status === 403;
-        const statusIsFailoverEligible =
-          routeKind !== "gemini" &&
-          !isNativeRoute(routeKind) &&
-          (sendPack.snapshot.capabilities.pre_dispatch_marker
-            ? sendResult.preDispatch &&
-              (isAuthError || sendResult.status === 429 || sendResult.status === 503)
-            : isAuthError);
+        // sendResult.kind === "response" (2xx response, streaming or non-streaming)
+        releaseTransport = sendResult.releaseTransport;
+        const isSseResp =
+          sendResult.headers.get("content-type")?.toLowerCase().includes("text/event-stream") ??
+          false;
+        const isStreamingResp = stream || isSseResp;
 
-        if (isAuthError || sendResult.status === 429 || sendResult.status >= 500) {
-          edgeService.recordFailure(originId, {
+        if (isStreamingResp && sendResult.response.body) {
+          const metrics: EdgeSendMetrics = sendResult.metrics;
+          // Streaming lifetime is governed by stream_idle_timeout_ms + clientSignal
+          releaseTransport();
+          releaseTransport = null;
+          streamOwnsRelease = true;
+          return createControlledStreamResponse({
+            upstreamBody: sendResult.response.body,
             status: sendResult.status,
-            retryAfterHeader: sendResult.retryAfter,
-            isAuthError,
-            errorMessage: `Remote HTTP ${sendResult.status}`,
+            headers: sendResult.headers,
+            idleTimeoutMs: cfg.stream_idle_timeout_ms,
+            clientSignal: c.req.raw.signal,
+            inspectSseErrors: isSseResp || stream,
+            redactSecrets: [sendPack.snapshot.apiKey],
+            onFinalize: (outcome) => {
+              releaseRemote();
+              if (outcome.ok) {
+                edgeService.recordSuccess(originId, metrics.ttftMs, metrics, remoteGen);
+                if (sessionKey) {
+                  edgeService.setSticky(
+                    sessionKey,
+                    originId,
+                    candidate.resolvedModel,
+                    routeKind,
+                    requestedModel,
+                    remoteGen,
+                  );
+                }
+              } else if (!outcome.cancelled) {
+                edgeService.recordFailure(originId, {
+                  ...(outcome.error ? { errorMessage: outcome.error } : {}),
+                  generation: remoteGen,
+                });
+              }
+              finalizeOnce(() => {
+                emitEdgeRequestEnd(ctx, {
+                  level: outcome.ok || outcome.cancelled ? "info" : "error",
+                  msg: `${outcome.ok ? sendResult.status : outcome.cancelled ? "cancelled" : "error"} ${format}`,
+                  status: outcome.ok ? "success" : outcome.cancelled ? "cancelled" : "error",
+                  statusCode: sendResult.status,
+                  upstreamStatus: sendResult.status,
+                  originId,
+                  codec: metrics.codec,
+                  plainBytes: metrics.plainBytes,
+                  wireBytes: metrics.wireBytes,
+                  ttftMs: metrics.ttftMs,
+                  extras: { resolvedModel: candidate.resolvedModel },
+                  ...(outcome.error ? { error: outcome.error } : {}),
+                });
+              });
+            },
           });
         }
 
-        if (statusIsFailoverEligible && attempt + 1 < maxAttempts) {
-          continue;
+        // Non-streaming 2xx buffered body: keep requestDeadlineMs + clientSignal live through EOF
+        let bodyBytes: Uint8Array;
+        try {
+          bodyBytes = new Uint8Array(await sendResult.response.arrayBuffer());
+        } catch (readErr) {
+          const cancelled = sendResult.isCancelled() || c.req.raw.signal.aborted;
+          const timedOut = !cancelled && sendResult.isTimedOut();
+          const errMsg = readErr instanceof Error ? readErr.message : String(readErr);
+          if (cancelled) {
+            const cancelErr = new RequestCancelledError(readErr);
+            finalizeOnce(() => {
+              emitEdgeRequestEnd(ctx, {
+                level: "info",
+                msg: `499 ${format}`,
+                status: "cancelled",
+                statusCode: 499,
+                upstreamStatus: sendResult.status,
+                originId,
+                codec: sendResult.metrics.codec,
+                plainBytes: sendResult.metrics.plainBytes,
+                wireBytes: sendResult.metrics.wireBytes,
+                ttftMs: sendResult.metrics.ttftMs,
+                error: cancelErr.message,
+              });
+            });
+            return new Response(
+              JSON.stringify({ error: { type: "request_cancelled", message: cancelErr.message } }),
+              { status: 499, headers: { "content-type": "application/json" } },
+            );
+          }
+          edgeService.recordFailure(originId, { errorMessage: errMsg, generation: remoteGen });
+          const statusCode = timedOut ? 504 : 502;
+          finalizeOnce(() => {
+            emitEdgeRequestEnd(ctx, {
+              level: "error",
+              msg: `${statusCode} ${format}`,
+              status: "error",
+              statusCode,
+              upstreamStatus: sendResult.status,
+              originId,
+              codec: sendResult.metrics.codec,
+              plainBytes: sendResult.metrics.plainBytes,
+              wireBytes: sendResult.metrics.wireBytes,
+              ttftMs: sendResult.metrics.ttftMs,
+              error: errMsg,
+            });
+          });
+          return c.json(
+            {
+              error: {
+                type: timedOut ? "upstream_timeout" : "upstream_error",
+                message: errMsg,
+              },
+            },
+            statusCode as ContentfulStatusCode,
+          );
         }
 
+        edgeService.recordSuccess(
+          originId,
+          sendResult.metrics.ttftMs,
+          sendResult.metrics,
+          remoteGen,
+        );
+        if (sessionKey) {
+          edgeService.setSticky(
+            sessionKey,
+            originId,
+            candidate.resolvedModel,
+            routeKind,
+            requestedModel,
+            remoteGen,
+          );
+        }
         finalizeOnce(() => {
           emitEdgeRequestEnd(ctx, {
-            level: "error",
+            level: "info",
             msg: `${sendResult.status} ${format}`,
-            status: "error",
+            status: "success",
             statusCode: sendResult.status,
             upstreamStatus: sendResult.status,
             originId,
@@ -764,98 +1225,17 @@ async function dispatchThroughEdge(opts: {
             plainBytes: sendResult.metrics.plainBytes,
             wireBytes: sendResult.metrics.wireBytes,
             ttftMs: sendResult.metrics.ttftMs,
-            error: textDecoder.decode(sendResult.body).slice(0, 512),
+            extras: { resolvedModel: candidate.resolvedModel },
           });
         });
-        return new Response(sendResult.body as BodyInit, {
+        return new Response(bodyBytes as BodyInit, {
           status: sendResult.status,
           headers: sendResult.headers,
         });
+      } finally {
+        releaseTransport?.();
+        if (!streamOwnsRelease) releaseRemote();
       }
-
-      // sendResult.kind === "response" (2xx response, streaming or non-streaming)
-      const isStreamingResp =
-        stream ||
-        (sendResult.headers.get("content-type")?.toLowerCase().includes("text/event-stream") ??
-          false);
-
-      if (isStreamingResp && sendResult.response.body) {
-        const metrics: EdgeSendMetrics = sendResult.metrics;
-        return createControlledStreamResponse({
-          upstreamBody: sendResult.response.body,
-          status: sendResult.status,
-          headers: sendResult.headers,
-          idleTimeoutMs: cfg.stream_idle_timeout_ms,
-          clientSignal: c.req.raw.signal,
-          onFinalize: (outcome) => {
-            releaseRemote();
-            if (outcome.ok) {
-              edgeService.recordSuccess(originId, metrics.ttftMs, metrics);
-              if (sessionKey) {
-                edgeService.setSticky(
-                  sessionKey,
-                  originId,
-                  candidate.resolvedModel,
-                  routeKind,
-                  requestedModel,
-                );
-              }
-            } else if (!outcome.cancelled) {
-              edgeService.recordFailure(originId, {
-                ...(outcome.error ? { errorMessage: outcome.error } : {}),
-              });
-            }
-            finalizeOnce(() => {
-              emitEdgeRequestEnd(ctx, {
-                level: outcome.ok || outcome.cancelled ? "info" : "error",
-                msg: `${outcome.ok ? sendResult.status : outcome.cancelled ? "cancelled" : "error"} ${format}`,
-                status: outcome.ok ? "success" : outcome.cancelled ? "cancelled" : "error",
-                statusCode: sendResult.status,
-                upstreamStatus: sendResult.status,
-                originId,
-                codec: metrics.codec,
-                plainBytes: metrics.plainBytes,
-                wireBytes: metrics.wireBytes,
-                ttftMs: metrics.ttftMs,
-                extras: { resolvedModel: candidate.resolvedModel },
-                ...(outcome.error ? { error: outcome.error } : {}),
-              });
-            });
-          },
-        });
-      }
-
-      const bodyBytes = new Uint8Array(await sendResult.response.arrayBuffer());
-      releaseRemote();
-      edgeService.recordSuccess(originId, sendResult.metrics.ttftMs, sendResult.metrics);
-      if (sessionKey) {
-        edgeService.setSticky(
-          sessionKey,
-          originId,
-          candidate.resolvedModel,
-          routeKind,
-          requestedModel,
-        );
-      }
-      finalizeOnce(() => {
-        emitEdgeRequestEnd(ctx, {
-          level: "info",
-          msg: `${sendResult.status} ${format}`,
-          status: "success",
-          statusCode: sendResult.status,
-          upstreamStatus: sendResult.status,
-          originId,
-          codec: sendResult.metrics.codec,
-          plainBytes: sendResult.metrics.plainBytes,
-          wireBytes: sendResult.metrics.wireBytes,
-          ttftMs: sendResult.metrics.ttftMs,
-          extras: { resolvedModel: candidate.resolvedModel },
-        });
-      });
-      return new Response(bodyBytes as BodyInit, {
-        status: sendResult.status,
-        headers: sendResult.headers,
-      });
     }
 
     c.header("X-Raven-Pre-Dispatch", "1");

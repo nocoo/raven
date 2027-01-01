@@ -182,13 +182,23 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     await svc.start();
 
     expect(svc.listOrigins().map((o) => o.id)).toEqual(["local"]);
+    // Before bootstrap succeeds, cached models alone must NOT mark local ready
+    expect(svc.listOrigins()[0]?.state).toBe("error");
     const disabledLocal = await svc.updateOrigin("local", { enabled: false });
     expect(disabledLocal.state).toBe("disabled");
-    const enabledLocal = await svc.updateOrigin("local", { enabled: true });
-    expect(enabledLocal.state).toBe("ready");
+    const reenabledBeforeAuth = await svc.updateOrigin("local", { enabled: true });
+    expect(reenabledBeforeAuth.state).toBe("error");
+    const resetBeforeAuth = await svc.resetOrigin("local");
+    expect(resetBeforeAuth.state).toBe("error");
 
+    // Only after reconnect/bootstrap succeeds does local become ready
     await svc.reconnectLocal();
     expect(reconnected).toBe(true);
+    expect(svc.listOrigins().find((o) => o.id === "local")?.state).toBe("ready");
+    const disabledAfterAuth = await svc.updateOrigin("local", { enabled: false });
+    expect(disabledAfterAuth.state).toBe("disabled");
+    const enabledAfterAuth = await svc.updateOrigin("local", { enabled: true });
+    expect(enabledAfterAuth.state).toBe("ready");
 
     await svc.addOrigin({
       id: "jp4",
@@ -228,6 +238,144 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     expect(() => svc.resolveTarget("group/coding", "chat")).toThrow(/disabled/);
     await svc.deleteGroup("coding");
     expect(svc.listGroups()).toEqual([]);
+    svc.stop();
+  });
+
+  test("rejected mixed origin edit never binds new key to old destination", async () => {
+    const svc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: mockRemoteFetch([
+        { id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] },
+      ]),
+    });
+    await svc.start();
+    await svc.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4-a.via.mt",
+      api_key: "rk-key-for-host-a-1111",
+    });
+    await svc.probeOrigin("jp4");
+
+    // Mixed edit: valid URL B + key B + invalid whitespace-only name -> 400
+    await expect(
+      svc.updateOrigin("jp4", {
+        name: "   ",
+        url: "https://jp4-b.via.mt",
+        api_key: "rk-key-for-host-b-2222",
+      }),
+    ).rejects.toThrow(/name/);
+
+    // Both persisted secret and runtime send snapshot must still pair key A with host A
+    expect(await secretStore.get("jp4")).toBe("rk-key-for-host-a-1111");
+    const snap = svc.snapshotOriginForSend("jp4");
+    expect(snap?.snapshot.url).toBe("https://jp4-a.via.mt");
+    expect(snap?.snapshot.apiKey).toBe("rk-key-for-host-a-1111");
+    expect(snap?.snapshot.revision).toBe(1);
+    svc.stop();
+  });
+
+  test("guards late completions, ID reuse probes/inflight, and active Retry-After across probes", async () => {
+    const clock = 10_000;
+    let resolveStaleRev1Probe: ((res: Response) => void) | null = null;
+    let probeCalls = 0;
+
+    const svc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      now: () => clock,
+      fetchImpl: async () => {
+        probeCalls++;
+        if (probeCalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveStaleRev1Probe = resolve;
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            data: [{ id: `model-call-${probeCalls}`, supported_endpoints: ["/chat/completions"] }],
+          }),
+          {
+            status: 200,
+            headers: {
+              "x-raven-version": "4.1.0",
+              "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+            },
+          },
+        );
+      },
+    });
+    await svc.start();
+
+    await svc.addOrigin({
+      id: "jp4",
+      name: "JP4 v1",
+      url: "https://jp4-a.via.mt",
+      api_key: "rk-old-key-1111",
+    });
+    await Bun.sleep(10); // call 1 completes
+    const oldSnap = svc.snapshotOriginForSend("jp4")!.snapshot;
+    const releaseOldInflight = svc.beginInflight("jp4");
+
+    // Start slow probe on original rev=1 instance (call 2)
+    const staleProbePromise = svc.probeOrigin("jp4");
+
+    // Delete and recreate same origin ID "jp4" (also revision=1, new instanceId!)
+    await svc.removeOrigin("jp4");
+    await svc.addOrigin({
+      id: "jp4",
+      name: "JP4 v2",
+      url: "https://jp4-b.via.mt",
+      api_key: "rk-new-key-2222",
+    });
+    await Bun.sleep(10); // call 3 completes for recreated origin
+    const newSnap = svc.snapshotOriginForSend("jp4")!.snapshot;
+    expect(newSnap.revision).toBe(1);
+    expect(newSnap.instanceId).not.toBe(oldSnap.instanceId);
+
+    // Late 401 from old instance MUST NOT mark new instance errored
+    svc.recordFailure("jp4", {
+      status: 401,
+      isAuthError: true,
+      generation: { instanceId: oldSnap.instanceId, revision: oldSnap.revision },
+    });
+    expect(svc.listOrigins()[0]?.state).toBe("ready");
+
+    // Late release of old inflight MUST NOT decrement new instance inflight
+    const releaseNewInflight = svc.beginInflight("jp4");
+    expect(svc.listOrigins()[0]?.inflight).toBe(1);
+    releaseOldInflight();
+    expect(svc.listOrigins()[0]?.inflight).toBe(1);
+    releaseNewInflight();
+    expect(svc.listOrigins()[0]?.inflight).toBe(0);
+
+    // Delayed rev=1 probe from deleted instance MUST NOT overwrite recreated origin's catalog
+    const resolveStale = resolveStaleRev1Probe as ((res: Response) => void) | null;
+    resolveStale?.(
+      new Response(JSON.stringify({ data: [{ id: "ghost-deleted-model" }] }), { status: 200 }),
+    );
+    await staleProbePromise;
+    expect(svc.listAggregatedModels().map((m) => m.id)).not.toContain("ghost-deleted-model");
+
+    // Explicit Retry-After embargo survives routine probeOrigin and clears on resetOrigin
+    svc.recordFailure("jp4", {
+      status: 429,
+      retryAfterHeader: "120",
+      generation: { instanceId: newSnap.instanceId, revision: newSnap.revision },
+    });
+    expect(svc.listOrigins()[0]?.state).toBe("cooling");
+    const afterRoutineProbe = await svc.probeOrigin("jp4");
+    expect(afterRoutineProbe.state).toBe("cooling");
+    expect(afterRoutineProbe.cooldown_until).toBe(clock + 120_000);
+
+    const afterExplicitReset = await svc.resetOrigin("jp4");
+    expect(afterExplicitReset.state).toBe("ready");
+    expect(afterExplicitReset.cooldown_until).toBeNull();
     svc.stop();
   });
 });

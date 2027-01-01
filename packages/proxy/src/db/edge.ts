@@ -487,6 +487,22 @@ export function updateEdgeOrigin(
     .immediate();
 }
 
+export function restoreEdgeOrigin(db: Database, record: EdgeOriginRecord): void {
+  db.query(
+    `UPDATE edge_origins
+     SET name = ?, url = ?, enabled = ?, key_prefix = ?, revision = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    record.name,
+    record.url,
+    record.enabled ? 1 : 0,
+    record.key_prefix,
+    record.revision,
+    record.updated_at,
+    record.id,
+  );
+}
+
 export function deleteEdgeOrigin(db: Database, id: string): boolean {
   if (id === "local") {
     throw new ApiError('Cannot delete built-in "local" origin', "validation_error", 400);

@@ -25,8 +25,14 @@ export interface OriginCapabilities {
   pre_dispatch_marker: boolean;
 }
 
+export interface OriginGeneration {
+  instanceId?: number | undefined;
+  revision?: number | undefined;
+}
+
 export interface OriginRuntimeSnapshot {
   id: string;
+  instanceId?: number;
   name: string;
   url: string | null;
   transport: OriginTransport;
@@ -110,6 +116,7 @@ export interface EdgeStatusSnapshot {
 
 export interface EdgeSendSnapshot {
   originId: string;
+  instanceId?: number;
   revision: number;
   url: string;
   apiKey: string;

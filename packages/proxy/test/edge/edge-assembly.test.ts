@@ -552,4 +552,352 @@ describe("Raven Edge full HTTP assembly", () => {
       state.accountType = origAccount;
     }
   });
+
+  test("redacts chunked SSE inline errors, flags native 200 refusals, releases inflight on body error, and enforces body limits", async () => {
+    const REMOTE_SECRET = "rk-secret-inline-leak-88887777";
+    let mode: "sse-err" | "native-refusal" | "body-fail" = "sse-err";
+
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: "gpt-5.6-sol",
+                  supported_endpoints: ["/chat/completions", "/v1/decisions"],
+                  capabilities: { type: "chat" },
+                },
+              ],
+            }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        if (mode === "sse-err") {
+          const enc = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+              // Inline error spanning two chunks containing the remote origin secret
+              ctrl.enqueue(enc.encode(`event: error\ndata: {"type":"error","message":"leaked `));
+              ctrl.enqueue(enc.encode(`${REMOTE_SECRET}"}\n\n`));
+              ctrl.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        if (mode === "native-refusal") {
+          return new Response(
+            JSON.stringify({
+              answers: [{ name: "q1", type: "refusal", reason: `blocked ${REMOTE_SECRET}` }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        const badBody = new ReadableStream<Uint8Array>({
+          pull() {
+            throw new Error("mid-body reset");
+          },
+        });
+        return new Response(badBody, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: REMOTE_SECRET,
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService, maxBodyBytes: 512 });
+
+    // 1. Chunked SSE inline error: redacted, NOT bound to sticky session, logged as error
+    mode = "sse-err";
+    const sseRes = await edgeApp.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${CLIENT_KEY}`,
+        "Content-Type": "application/json",
+        "Session-Id": "sess-sse-err",
+      },
+      body: JSON.stringify({
+        model: "gpt-5.6-sol",
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    const sseText = await sseRes.text();
+    expect(sseText).not.toContain(REMOTE_SECRET);
+    expect(sseText).toContain("[REDACTED]");
+    expect(edgeService.listSessions()).toHaveLength(0);
+
+    // 2. Native HTTP-200 refusal: status 200, redacted, logged as error in SQLite
+    await edgeService.resetOrigin("jp4");
+    mode = "native-refusal";
+    const decRes = await edgeApp.request("/v1/decisions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-5.6-sol",
+        input: "x",
+        questions: [{ name: "q1", type: "boolean" }],
+      }),
+    });
+    expect(decRes.status).toBe(200);
+    const decText = await decRes.text();
+    expect(decText).not.toContain(REMOTE_SECRET);
+    expect(decText).toContain("[REDACTED]");
+    const decRows = db
+      .query("SELECT status, status_code FROM requests WHERE path = '/v1/decisions'")
+      .all() as Array<{ status: string; status_code: number }>;
+    expect(decRows).toEqual([{ status: "error", status_code: 200 }]);
+
+    // 3. Buffered 2xx body read failure releases inflight cleanly
+    mode = "body-fail";
+    const bodyFailRes = await edgeApp.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-5.6-sol", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(bodyFailRes.status).toBe(502);
+    expect(edgeService.listOrigins()[0]?.inflight).toBe(0);
+
+    // 4. Plain Edge requests & Anthropic count_tokens honor maxBodyBytes (413)
+    const oversized = JSON.stringify({
+      model: "gpt-5.6-sol",
+      messages: [{ role: "user", content: "x".repeat(600) }],
+    });
+    const ctRes = await edgeApp.request("/v1/messages/count_tokens", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+      body: oversized,
+    });
+    expect(ctRes.status).toBe(413);
+    edgeService.stop();
+  });
+
+  test("local pre-dispatch 429 falls over cleanly with one terminal 200 row; failover re-checks eligibility & caps cooling fallback at 1", async () => {
+    const { state } = await import("../../src/lib/state");
+    const origRateLimit = state.rateLimitSeconds;
+    const origLastTs = state.lastRequestTimestamp;
+    const origRateWait = state.rateLimitWait;
+    const origToken = state.copilotToken;
+    const origAccount = state.accountType;
+    state.copilotToken = "test-jwt";
+    state.accountType = "individual";
+    state.rateLimitSeconds = 60;
+    state.lastRequestTimestamp = Date.now();
+    state.rateLimitWait = false;
+
+    const remoteCalls: string[] = [];
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "hybrid",
+      probeIntervalMs: 0,
+      getLocalModels: () => [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+            }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        remoteCalls.push(url);
+        return new Response(
+          JSON.stringify({
+            id: "cmpl_remote",
+            object: "chat.completion",
+            model: "gpt-5.6-sol",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "from jp4" },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    await edgeService.start();
+    edgeService.setLocalState({
+      ready: true,
+      models: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+    });
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-1111",
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({ db, runtimeMode: "hybrid", edgeService });
+    try {
+      const res = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5.6-sol", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Raven-Pre-Dispatch")).toBeNull();
+      expect(remoteCalls).toHaveLength(1);
+      // Local cooled once, SQLite persisted ONLY the terminal 200 from jp4
+      const rows = db.query("SELECT status, status_code, origin_id FROM requests").all() as Array<{
+        status: string;
+        status_code: number;
+        origin_id: string | null;
+      }>;
+      expect(rows).toEqual([{ status: "success", status_code: 200, origin_id: "jp4" }]);
+    } finally {
+      state.rateLimitSeconds = origRateLimit;
+      state.lastRequestTimestamp = origLastTs;
+      state.rateLimitWait = origRateWait;
+      state.copilotToken = origToken;
+      state.accountType = origAccount;
+      edgeService.stop();
+    }
+
+    // Cooling fallback cap: with 2 cooling origins and none ready, try strictly 1 origin
+    await edgeService.removeOrigin("jp4");
+    const coolingTried: string[] = [];
+    const coolingSvc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: "m1", supported_endpoints: ["/chat/completions"] }] }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        coolingTried.push(new URL(url).hostname);
+        const err = new Error("Unable to connect") as NodeJS.ErrnoException;
+        err.code = "ECONNREFUSED";
+        throw err;
+      },
+    });
+    await coolingSvc.start();
+    await coolingSvc.addOrigin({
+      id: "o1",
+      name: "O1",
+      url: "https://o1.via.mt",
+      api_key: "rk-o1-1111",
+    });
+    await coolingSvc.addOrigin({
+      id: "o2",
+      name: "O2",
+      url: "https://o2.via.mt",
+      api_key: "rk-o2-2222",
+    });
+    await coolingSvc.probeOrigin("o1");
+    await coolingSvc.probeOrigin("o2");
+    coolingSvc.recordFailure("o1", { status: 503 });
+    coolingSvc.recordFailure("o2", { status: 503 });
+
+    const coolingApp = createApp({ db, runtimeMode: "edge", edgeService: coolingSvc });
+    const coolRes = await coolingApp.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "m1", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(coolRes.status).toBe(502);
+    expect(coolingTried).toHaveLength(1);
+    await coolingSvc.removeOrigin("o1");
+    await coolingSvc.removeOrigin("o2");
+    coolingSvc.stop();
+
+    // Dynamic failover re-evaluation: rotating B while A is in-flight prevents sending to unverified B
+    const dynamicTried: string[] = [];
+    let holdProbeForB = false;
+    const dynSvc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          if (holdProbeForB && url.includes("b-new")) {
+            return new Promise<Response>(() => {});
+          }
+          return new Response(
+            JSON.stringify({ data: [{ id: "m1", supported_endpoints: ["/chat/completions"] }] }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        const host = new URL(url).hostname;
+        dynamicTried.push(host);
+        if (host === "a.via.mt") {
+          holdProbeForB = true;
+          await dynSvc.updateOrigin("b", {
+            url: "https://b-new.via.mt",
+            api_key: "rk-b-new-9999",
+          });
+          return new Response(JSON.stringify({ error: { message: "pre-dispatch 503" } }), {
+            status: 503,
+            headers: { "x-raven-pre-dispatch": "1" },
+          });
+        }
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await dynSvc.start();
+    await dynSvc.addOrigin({ id: "a", name: "A", url: "https://a.via.mt", api_key: "rk-a-1111" });
+    await dynSvc.addOrigin({ id: "b", name: "B", url: "https://b.via.mt", api_key: "rk-b-2222" });
+    await dynSvc.probeOrigin("a");
+    await dynSvc.probeOrigin("b");
+    await dynSvc.updateConfig({ strategy: "order", origin_order: ["a", "b"] });
+
+    const dynApp = createApp({ db, runtimeMode: "edge", edgeService: dynSvc });
+    const dynRes = await dynApp.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "m1", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(dynRes.status).toBe(503);
+    expect(dynamicTried).toEqual(["a.via.mt"]);
+    dynSvc.stop();
+  });
 });

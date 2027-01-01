@@ -15,6 +15,7 @@ import {
   listEdgeGroups,
   listEdgeOrigins,
   normalizeEdgeOriginUrl,
+  restoreEdgeOrigin,
   setEdgeConfig,
   setEdgeLocalEnabled,
   updateEdgeGroup,
@@ -55,6 +56,7 @@ import {
   emptyCapabilities,
   isNativeRoute,
   type OriginCapabilities,
+  type OriginGeneration,
   type OriginRuntimeSnapshot,
 } from "./types";
 
@@ -119,11 +121,14 @@ export class EdgeService {
   private readonly probeIntervalMs: number;
 
   private configMutex: Promise<unknown> = Promise.resolve();
+  private nextInstanceId = 1;
+  private localBootstrapReady = false;
+  private localBootstrapError: string | null = "Local Copilot initializing";
   private readonly origins = new Map<string, OriginRuntimeSnapshot>();
   private readonly secrets = new Map<string, string>();
   private readonly knownHashes = new Map<
     string,
-    { revision: number; cache: OriginKnownHashCache }
+    { instanceId: number; revision: number; cache: OriginKnownHashCache }
   >();
   private readonly sessions = new EdgeSessionStore();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -172,26 +177,25 @@ export class EdgeService {
     if (this.runtimeMode === "hybrid") {
       const localEnabled = getEdgeLocalEnabled(this.db);
       const localModels = this.getLocalModelsFn?.() ?? [];
+      this.localBootstrapReady = false;
+      this.localBootstrapError = "Local Copilot initializing";
       this.origins.set("local", {
         id: "local",
+        instanceId: ++this.nextInstanceId,
         name: "Local Copilot",
         url: null,
         transport: "in-process",
         enabled: localEnabled,
         key_prefix: null,
         revision: 1,
-        state: !localEnabled ? "disabled" : localModels.length > 0 ? "ready" : "error",
-        last_error: !localEnabled
-          ? null
-          : localModels.length > 0
-            ? null
-            : "Local Copilot initializing",
+        state: !localEnabled ? "disabled" : "error",
+        last_error: !localEnabled ? null : this.localBootstrapError,
         cooldown_until: null,
         cooldown_is_retry_after: false,
         consecutive_failures: 0,
         inflight: 0,
         ewma_ttft_ms: null,
-        last_probed_at: localModels.length > 0 ? this.now() : null,
+        last_probed_at: null,
         models: localModels,
         capabilities: localCapabilities(),
       });
@@ -201,6 +205,7 @@ export class EdgeService {
       const hasSecret = this.secrets.has(rec.id);
       this.origins.set(rec.id, {
         id: rec.id,
+        instanceId: ++this.nextInstanceId,
         name: rec.name,
         url: rec.url,
         transport: "http",
@@ -238,27 +243,46 @@ export class EdgeService {
     }
   }
 
+  private applyLocalHealthState(local: OriginRuntimeSnapshot): void {
+    if (!local.enabled) {
+      local.state = "disabled";
+      local.last_error = null;
+      return;
+    }
+    if (!this.localBootstrapReady) {
+      local.state = "error";
+      local.last_error = this.localBootstrapError ?? "Local Copilot not authenticated";
+      return;
+    }
+    if (local.models.length === 0) {
+      local.state = "error";
+      local.last_error = "Local Copilot catalog not loaded";
+      return;
+    }
+    local.state = "ready";
+    local.last_error = null;
+    local.consecutive_failures = 0;
+    local.cooldown_until = null;
+    local.cooldown_is_retry_after = false;
+    local.last_probed_at = this.now();
+  }
+
   setLocalState(update: { ready?: boolean; error?: string | null; models?: CatalogModel[] }): void {
     const local = this.origins.get("local");
     if (!local) return;
     if (update.models !== undefined) {
       local.models = [...update.models];
     }
-    if (!local.enabled) {
-      local.state = "disabled";
-      local.last_error = null;
+    if (update.ready === true) {
+      this.localBootstrapReady = true;
+      this.localBootstrapError = null;
+      this.applyLocalHealthState(local);
       return;
     }
-    if (update.ready === true) {
-      local.state = "ready";
-      local.last_error = null;
-      local.consecutive_failures = 0;
-      local.cooldown_until = null;
-      local.cooldown_is_retry_after = false;
-      local.last_probed_at = this.now();
-    } else if (update.error !== undefined && update.error !== null) {
-      local.state = "error";
-      local.last_error = update.error;
+    if (update.ready === false || (update.error !== undefined && update.error !== null)) {
+      this.localBootstrapReady = false;
+      this.localBootstrapError = update.error ?? "Local Copilot unavailable";
+      this.applyLocalHealthState(local);
     }
   }
 
@@ -266,8 +290,16 @@ export class EdgeService {
     const local = this.origins.get("local");
     if (!local) return;
     local.models = [...models];
-    if (local.enabled && local.state === "ready") {
-      local.last_probed_at = this.now();
+    if (local.enabled && this.localBootstrapReady) {
+      if (local.state === "ready") {
+        local.last_probed_at = this.now();
+        if (local.models.length === 0) {
+          local.state = "error";
+          local.last_error = "Local Copilot catalog not loaded";
+        }
+      } else if (local.state === "error" && local.models.length > 0) {
+        this.applyLocalHealthState(local);
+      }
     }
   }
 
@@ -418,6 +450,7 @@ export class EdgeService {
       this.secrets.set(record.id, apiKey);
       const runtime: OriginRuntimeSnapshot = {
         id: record.id,
+        instanceId: ++this.nextInstanceId,
         name: record.name,
         url: record.url,
         transport: "http",
@@ -474,12 +507,8 @@ export class EdgeService {
           local.state = "disabled";
           local.last_error = null;
           this.sessions.invalidateOrigin("local");
-        } else if (local.models.length > 0) {
-          local.state = "ready";
-          local.last_error = null;
         } else {
-          local.state = "error";
-          local.last_error = "Local Copilot catalog not loaded";
+          this.applyLocalHealthState(local);
         }
         return this.toPublicOrigin(local, this.getConfig());
       }
@@ -508,11 +537,7 @@ export class EdgeService {
       const enabledChanged = patch.enabled !== undefined && patch.enabled !== existing.enabled;
       const bumpRevision = urlChanged || keyChanged || enabledChanged;
 
-      if (keyChanged && nextKey) {
-        await this.secretStore.set(id, nextKey);
-        this.secrets.set(id, nextKey);
-      }
-
+      // Validate and commit SQLite BEFORE persisting secret so rejected edits never rebind keys
       const updated = updateEdgeOrigin(this.db, id, {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(urlChanged ? { url: normalizedNextUrl } : {}),
@@ -520,6 +545,16 @@ export class EdgeService {
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         bumpRevision,
       });
+
+      if (keyChanged && nextKey) {
+        try {
+          await this.secretStore.set(id, nextKey);
+        } catch (err) {
+          restoreEdgeOrigin(this.db, existing);
+          throw err;
+        }
+        this.secrets.set(id, nextKey);
+      }
 
       const runtime = this.origins.get(id);
       if (runtime) {
@@ -586,6 +621,7 @@ export class EdgeService {
       return this.toPublicOrigin(origin, this.getConfig());
     }
 
+    const snapInstanceId = origin.instanceId;
     const snapRevision = origin.revision;
     const snapUrl = origin.url;
     const cfg = this.getConfig();
@@ -597,23 +633,30 @@ export class EdgeService {
       now: this.now,
     });
 
-    // Discard late probe result if origin was removed or revision advanced
+    // Discard late probe result if origin was removed, recreated, or revision advanced
     const current = this.origins.get(id);
-    if (!current || current.revision !== snapRevision) {
+    if (!current || current.instanceId !== snapInstanceId || current.revision !== snapRevision) {
       return current
         ? this.toPublicOrigin(current, this.getConfig())
         : this.toPublicOrigin(origin, cfg);
     }
 
-    current.last_probed_at = this.now();
+    const nowTs = this.now();
+    current.last_probed_at = nowTs;
     if (res.ok) {
       current.models = res.models;
       current.capabilities = res.capabilities;
-      current.last_error = null;
-      current.consecutive_failures = 0;
-      current.cooldown_until = null;
-      current.cooldown_is_retry_after = false;
-      current.state = current.enabled ? "ready" : "disabled";
+      const activeCooldown =
+        current.state === "cooling" &&
+        current.cooldown_until !== null &&
+        current.cooldown_until > nowTs;
+      if (!activeCooldown) {
+        current.last_error = null;
+        current.consecutive_failures = 0;
+        current.cooldown_until = null;
+        current.cooldown_is_retry_after = false;
+        current.state = current.enabled ? "ready" : "disabled";
+      }
     } else {
       current.last_error = res.error;
       if (res.isAuthError || current.models.length === 0) {
@@ -654,18 +697,15 @@ export class EdgeService {
     origin.consecutive_failures = 0;
     origin.cooldown_until = null;
     origin.cooldown_is_retry_after = false;
-    if (origin.models.length > 0 && origin.state === "cooling") {
-      origin.state = "ready";
-      origin.last_error = null;
-      return this.toPublicOrigin(origin, this.getConfig());
-    }
     if (origin.transport === "http") {
+      if (origin.models.length > 0 && origin.state === "cooling") {
+        origin.state = "ready";
+        origin.last_error = null;
+        return this.toPublicOrigin(origin, this.getConfig());
+      }
       return this.probeOrigin(id);
     }
-    if (origin.models.length > 0) {
-      origin.state = "ready";
-      origin.last_error = null;
-    }
+    this.applyLocalHealthState(origin);
     return this.toPublicOrigin(origin, this.getConfig());
   }
 
@@ -861,23 +901,36 @@ export class EdgeService {
     });
   }
 
+  private matchesGeneration(origin: OriginRuntimeSnapshot, gen?: OriginGeneration): boolean {
+    if (!gen) return true;
+    if (gen.instanceId !== undefined && origin.instanceId !== gen.instanceId) return false;
+    if (gen.revision !== undefined && origin.revision !== gen.revision) return false;
+    return true;
+  }
+
   snapshotOriginForSend(
     originId: string,
+    expected?: OriginGeneration,
   ): { snapshot: EdgeSendSnapshot; knownHashes: OriginKnownHashCache } | null {
     const origin = this.origins.get(originId);
     if (!origin || origin.transport !== "http" || !origin.url || !origin.enabled) return null;
+    if (!this.matchesGeneration(origin, expected)) return null;
+    if (origin.models.length === 0) return null;
+    if (classifyOriginRunnability(origin, this.now()) === "unavailable") return null;
     const apiKey = this.secrets.get(originId);
     if (!apiKey) return null;
 
+    const instanceId = origin.instanceId ?? 0;
     let entry = this.knownHashes.get(originId);
-    if (!entry || entry.revision !== origin.revision) {
-      entry = { revision: origin.revision, cache: new OriginKnownHashCache() };
+    if (!entry || entry.instanceId !== instanceId || entry.revision !== origin.revision) {
+      entry = { instanceId, revision: origin.revision, cache: new OriginKnownHashCache() };
       this.knownHashes.set(originId, entry);
     }
 
     return {
       snapshot: {
         originId: origin.id,
+        instanceId,
         revision: origin.revision,
         url: origin.url,
         apiKey,
@@ -892,9 +945,17 @@ export class EdgeService {
     };
   }
 
-  handleLegacyRollback(originId: string, revision: number): void {
+  handleLegacyRollback(originId: string, revision: number, instanceId?: number): void {
     const origin = this.origins.get(originId);
-    if (!origin || origin.revision !== revision) return;
+    if (
+      !origin ||
+      !this.matchesGeneration(origin, {
+        revision,
+        ...(instanceId !== undefined ? { instanceId } : {}),
+      })
+    ) {
+      return;
+    }
     origin.capabilities = {
       ...origin.capabilities,
       decompress: [],
@@ -904,19 +965,26 @@ export class EdgeService {
     void this.probeOrigin(originId);
   }
 
-  beginInflight(originId: string): void {
+  beginInflight(originId: string): () => void {
     const origin = this.origins.get(originId);
-    if (origin) origin.inflight++;
+    if (!origin) return () => {};
+    origin.inflight++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (origin.inflight > 0) origin.inflight--;
+    };
   }
 
-  endInflight(originId: string): void {
+  recordSuccess(
+    originId: string,
+    ttftMs: number | null,
+    metrics?: EdgeSendMetrics,
+    gen?: OriginGeneration,
+  ): void {
     const origin = this.origins.get(originId);
-    if (origin && origin.inflight > 0) origin.inflight--;
-  }
-
-  recordSuccess(originId: string, ttftMs: number | null, metrics?: EdgeSendMetrics): void {
-    const origin = this.origins.get(originId);
-    if (origin && origin.enabled) {
+    if (origin && origin.enabled && this.matchesGeneration(origin, gen)) {
       origin.consecutive_failures = 0;
       origin.cooldown_until = null;
       origin.cooldown_is_retry_after = false;
@@ -936,10 +1004,11 @@ export class EdgeService {
       retryAfterHeader?: string | null;
       isAuthError?: boolean;
       errorMessage?: string;
+      generation?: OriginGeneration;
     },
   ): void {
     const origin = this.origins.get(originId);
-    if (!origin || !origin.enabled) return;
+    if (!origin || !origin.enabled || !this.matchesGeneration(origin, opts.generation)) return;
     if (opts.status === 400 || opts.status === 404) return;
     if (opts.isAuthError || opts.status === 401 || opts.status === 403) {
       origin.state = "error";
@@ -985,7 +1054,10 @@ export class EdgeService {
     model: string,
     protocol: string,
     target: string,
+    gen?: OriginGeneration,
   ): void {
+    const origin = this.origins.get(originId);
+    if (!origin || !origin.enabled || !this.matchesGeneration(origin, gen)) return;
     const ttlMs = this.getConfig().session_ttl_sec * 1000;
     this.sessions.set(sessionKey, { originId, model, protocol, target }, ttlMs, this.now());
   }
