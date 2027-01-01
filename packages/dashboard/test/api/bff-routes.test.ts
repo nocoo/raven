@@ -128,6 +128,68 @@ describe("BFF catch-all /api/[...path]", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it("accepts same-origin mutations behind a reverse proxy via X-Forwarded-Host", async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: "k1" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const res = await POST(
+      new Request("http://127.0.0.1:7023/api/keys", {
+        method: "POST",
+        headers: {
+          Origin: "https://raven.via.mt",
+          Host: "127.0.0.1:7023",
+          "X-Forwarded-Host": "raven.via.mt:443, internal.proxy",
+        },
+        body: JSON.stringify({ name: "laptop" }),
+      }),
+      ctx(["keys"]),
+    );
+    expect(res.status).toBe(201);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects cross-origin and malformed Origin/X-Forwarded-Host headers with 403", async () => {
+    const cases: Array<Record<string, string>> = [
+      {
+        Origin: "https://evil.example",
+        Host: "127.0.0.1:7023",
+        "X-Forwarded-Host": "raven.via.mt",
+      },
+      { Origin: "not-a-url", Host: "dashboard.test" },
+      { Origin: "file:///etc/passwd", Host: "dashboard.test" },
+      {
+        Origin: "https://raven.via.mt",
+        Host: "127.0.0.1:7023",
+        "X-Forwarded-Host": "raven.via.mt/path",
+      },
+      {
+        Origin: "https://raven.via.mt",
+        Host: "127.0.0.1:7023",
+        "X-Forwarded-Host": "raven.via.mt?x=1",
+      },
+      {
+        Origin: "https://raven.via.mt",
+        Host: "127.0.0.1:7023",
+        "X-Forwarded-Host": "bad:port:extra",
+      },
+    ];
+    for (const headers of cases) {
+      const res = await POST(
+        new Request("http://127.0.0.1:7023/api/keys", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "laptop" }),
+        }),
+        ctx(["keys"]),
+      );
+      expect(res.status).toBe(403);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it("rejects cross-origin mutations with 403 and enforces ALLOWED_EMAILS on OAuth Edge origin writes", async () => {
     const crossOriginRes = await POST(
       new Request("http://dashboard.test/api/edge/origins", {

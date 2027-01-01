@@ -43,21 +43,51 @@ function isOriginSecretWrite(method: string, segments: string[]): boolean {
   );
 }
 
+function normalizeHostForProtocol(raw: string, protocol: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(`${protocol}//${trimmed}`);
+    if (
+      parsed.pathname !== "/" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    return parsed.host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 function checkSameOriginMutation(request: Request, method: string): NextResponse | null {
   if (method !== "POST" && method !== "PUT" && method !== "DELETE") return null;
   const origin = request.headers.get("origin");
   if (!origin) return null;
-  let originHost: string;
+  let originUrl: URL;
   try {
-    originHost = new URL(origin).host.toLowerCase();
+    originUrl = new URL(origin);
   } catch {
     return NextResponse.json(
       { error: { message: "Invalid Origin header", type: "forbidden" } },
       { status: 403 },
     );
   }
-  const expectedHost = (request.headers.get("host") ?? new URL(request.url).host).toLowerCase();
-  if (originHost !== expectedHost) {
+  if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+    return NextResponse.json(
+      { error: { message: "Invalid Origin header", type: "forbidden" } },
+      { status: 403 },
+    );
+  }
+  const originHost = originUrl.host.toLowerCase();
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const rawExpectedHost =
+    forwardedHost || request.headers.get("host")?.trim() || new URL(request.url).host;
+  const expectedHost = normalizeHostForProtocol(rawExpectedHost, originUrl.protocol);
+  if (!expectedHost || originHost !== expectedHost) {
     return NextResponse.json(
       { error: { message: "Cross-origin mutation rejected", type: "forbidden" } },
       { status: 403 },
