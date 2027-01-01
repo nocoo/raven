@@ -14,6 +14,8 @@
     "tui": "bun run --cwd packages/tui tui",
     "start": "bun run build && bun run --filter '*' start",
     "start:proxy": "bun run --cwd packages/proxy start",
+    "start:edge": "bun run --cwd packages/proxy start -- --mode edge",
+    "edge": "bun run packages/proxy/src/cli/edge.ts",
     "start:dashboard": "bun run --filter dashboard start",
     "build": "bun run --filter dashboard build",
     "test": "bun run --filter '@raven/proxy' test",
