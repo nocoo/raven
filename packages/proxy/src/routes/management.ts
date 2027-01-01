@@ -1,6 +1,4 @@
 import type { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { refreshCopilotCatalog } from "../composition/catalog";
@@ -20,22 +18,10 @@ import { ApiError, forwardError, HTTPError } from "../lib/error";
 import { isPublicIP, normalizeIP } from "../lib/ip-access";
 import { cacheIPWhitelist, state } from "../lib/state";
 import { getSentinelStatus } from "../lib/token-sentinel";
+import { RAVEN_VERSION } from "../lib/version";
 import { getCopilotUsage } from "../services/github";
 
-declare const RAVEN_BUILD_VERSION: string | undefined;
-
 const bootedAt = Date.now();
-const VERSION = (() => {
-  if (typeof RAVEN_BUILD_VERSION === "string") return RAVEN_BUILD_VERSION;
-  try {
-    const pkg = JSON.parse(
-      readFileSync(join(import.meta.dir, "../../../../package.json"), "utf-8"),
-    );
-    return (pkg.version as string) ?? "unknown";
-  } catch {
-    return "unknown";
-  }
-})();
 
 const IP_TTL = 86_400_000;
 const ipResponseSchema = z.object({
@@ -109,7 +95,7 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
     return c.json(
       {
         status: healthy ? "ok" : "error",
-        version: VERSION,
+        version: RAVEN_VERSION,
         component: "proxy",
         timestamp: new Date().toISOString(),
         uptime: Math.round((Date.now() - bootedAt) / 1000),

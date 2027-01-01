@@ -2,7 +2,11 @@ import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { state } from "./lib/state";
+import { formatCapabilitiesHeader, RAVEN_VERSION, type RuntimeMode } from "./lib/version";
 import { apiKeyAuth, dashboardAuth } from "./middleware";
+import { type CasBlobStore, casDecodeMiddleware } from "./middleware/cas-decode";
+import { decompressMiddleware } from "./middleware/decompress";
+import { hopGuardMiddleware } from "./middleware/hop-guard";
 import { createAnalyticsRoute } from "./routes/analytics";
 import { embeddingRoutes } from "./routes/embeddings/route";
 import { geminiErrorResponses, geminiRoutes } from "./routes/gemini/route";
@@ -19,6 +23,9 @@ export interface AppDeps {
   internalKey?: string | null;
   port?: number | null;
   baseUrl?: string | null;
+  runtimeMode?: RuntimeMode;
+  casStore?: CasBlobStore;
+  maxBodyBytes?: number;
 }
 
 export function createInternalApiApp(deps: Pick<AppDeps, "db" | "port" | "baseUrl">): Hono {
@@ -36,6 +43,8 @@ export function createInternalApiApp(deps: Pick<AppDeps, "db" | "port" | "baseUr
 
 export function createApp(deps: AppDeps): Hono {
   const { db, apiKey, internalKey, port, baseUrl } = deps;
+  const runtimeMode: RuntimeMode = deps.runtimeMode ?? "proxy";
+  const capabilitiesHeader = formatCapabilitiesHeader(runtimeMode);
   const app = new Hono();
 
   app.use(
@@ -49,14 +58,48 @@ export function createApp(deps: AppDeps): Hono {
   );
 
   const aiAuth = apiKeyAuth({ db, envApiKey: apiKey ?? null });
-  app.use("/v1/*", aiAuth);
-  app.use("/chat/*", aiAuth);
-  app.use("/embeddings", aiAuth);
+  const hopGuard = hopGuardMiddleware(runtimeMode);
+  const decompress = decompressMiddleware(
+    deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {},
+  );
+  const casDecode = casDecodeMiddleware({
+    runtimeMode,
+    ...(deps.casStore ? { store: deps.casStore } : {}),
+    ...(deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {}),
+  });
+
+  const capabilityHeaders = async (c: Parameters<typeof aiAuth>[0], next: () => Promise<void>) => {
+    await next();
+    c.res.headers.set("X-Raven-Version", RAVEN_VERSION);
+    c.res.headers.set("X-Raven-Capabilities", capabilitiesHeader);
+  };
+
+  for (const path of ["/v1/*", "/chat/*", "/embeddings"]) {
+    app.use(path, aiAuth);
+    app.use(path, hopGuard);
+    app.use(path, decompress);
+    app.use(path, casDecode);
+  }
+  app.use("/v1/models", capabilityHeaders);
+  app.use("/v1/models/*", capabilityHeaders);
+
   app.use("/v1beta/*", geminiErrorResponses);
   app.use("/v1beta/*", apiKeyAuth({ db, envApiKey: apiKey ?? null, googleApiKey: true }));
+  app.use("/v1beta/*", hopGuard);
+  app.use("/v1beta/*", decompress);
+  app.use("/v1beta/*", casDecode);
   app.use("/api/*", dashboardAuth({ internalKey: internalKey ?? null }));
 
-  app.get("/health", (c) => c.json({ status: "ok" }));
+  app.get("/health", (c) => {
+    c.header("X-Raven-Version", RAVEN_VERSION);
+    c.header("X-Raven-Capabilities", capabilitiesHeader);
+    return c.json({
+      status: "ok",
+      version: RAVEN_VERSION,
+      runtime_mode: runtimeMode,
+      capabilities: capabilitiesHeader,
+    });
+  });
 
   app.post("/v1/chat/completions", (c) => handleGeneration(c, "openai"));
   app.post("/chat/completions", (c) => handleGeneration(c, "openai"));

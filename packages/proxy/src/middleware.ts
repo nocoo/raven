@@ -17,6 +17,11 @@ declare module "hono" {
     keyName: string;
     keyId: string;
     db: Database;
+    ravenHop?: number;
+    originalContentEncoding?: string | null;
+    inboundWireBytes?: number;
+    inboundPlainBytes?: number;
+    internalTransportBypass?: boolean;
   }
 }
 
@@ -34,8 +39,10 @@ function extractToken(c: Context, googleApiKey = false): string | null {
   );
 }
 
-const unauthorized = (c: Context, message: string) =>
-  c.json({ error: { type: "authentication_error", message } }, 401);
+const unauthorized = (c: Context, message: string) => {
+  c.header("X-Raven-Pre-Dispatch", "1");
+  return c.json({ error: { type: "authentication_error", message } }, 401);
+};
 
 export interface ApiKeyAuthOpts {
   db: Database;
@@ -94,6 +101,7 @@ export function apiKeyAuth(opts: ApiKeyAuthOpts) {
           latencyMs: 0,
         },
       });
+      c.header("X-Raven-Pre-Dispatch", "1");
       return c.json(
         { error: { type: "ip_access_denied", message: "Source IP is not allowed" } },
         403,

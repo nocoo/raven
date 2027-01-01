@@ -16,7 +16,7 @@ import type { Model } from "../../services/github";
 
 export const geminiErrorResponses: MiddlewareHandler = async (c, next) => {
   await next();
-  if (c.res.status < 400) return;
+  if (c.res.status < 400 || c.get("internalTransportBypass") === true) return;
   const body = (await c.res.json().catch(() => null)) as { error?: { message?: unknown } } | null;
   const message =
     typeof body?.error?.message === "string" ? body.error.message : "Gemini request failed";
