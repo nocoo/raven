@@ -1,10 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import type { RuntimeMode } from "../lib/version";
-import {
-  DEFAULT_MAX_BLOB_BYTES,
-  DEFAULT_MAX_REASSEMBLED_BYTES,
-  decodeCasEnvelope,
-} from "../protocols/cas/codec";
+import { DEFAULT_MAX_BLOB_BYTES, decodeCasEnvelope } from "../protocols/cas/codec";
+import { resolveMaxBodyBytes } from "./decompress";
 
 const DEFAULT_CAS_PER_KEY_BYTES = 128 * 1024 * 1024;
 const DEFAULT_CAS_GLOBAL_BYTES = 256 * 1024 * 1024;
@@ -55,19 +52,38 @@ export class CasBlobStore {
     else this.perKeyBytes.set(existing.keyId, nextKeyTotal);
   }
 
-  get(keyId: string, hash: string): Uint8Array | undefined {
+  peek(keyId: string, hash: string): Uint8Array | undefined {
     const ck = this.compositeKey(keyId, hash);
     const entry = this.entries.get(ck);
     if (!entry) return undefined;
+    if (this.now() >= entry.expiresAt) return undefined;
+    return entry.bytes;
+  }
+
+  touch(keyId: string, hash: string): void {
+    const ck = this.compositeKey(keyId, hash);
+    const entry = this.entries.get(ck);
+    if (!entry) return;
     const current = this.now();
     if (current >= entry.expiresAt) {
       this.removeKey(ck);
-      return undefined;
+      return;
     }
     this.entries.delete(ck);
     entry.expiresAt = current + this.ttlMs;
     this.entries.set(ck, entry);
-    return entry.bytes;
+  }
+
+  get(keyId: string, hash: string): Uint8Array | undefined {
+    const found = this.peek(keyId, hash);
+    if (!found) {
+      const ck = this.compositeKey(keyId, hash);
+      const entry = this.entries.get(ck);
+      if (entry && this.now() >= entry.expiresAt) this.removeKey(ck);
+      return undefined;
+    }
+    this.touch(keyId, hash);
+    return found;
   }
 
   put(keyId: string, hash: string, bytes: Uint8Array): void {
@@ -136,9 +152,7 @@ export interface CasDecodeMiddlewareOptions {
 
 export function casDecodeMiddleware(opts: CasDecodeMiddlewareOptions) {
   const store = opts.store ?? new CasBlobStore();
-  const maxBodyBytes =
-    opts.maxBodyBytes ??
-    (Number.parseInt(process.env.RAVEN_MAX_BODY_BYTES ?? "", 10) || DEFAULT_MAX_REASSEMBLED_BYTES);
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
   const maxBlobBytes = opts.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
 
   return createMiddleware(async (c, next) => {
@@ -206,10 +220,20 @@ export function casDecodeMiddleware(opts: CasDecodeMiddlewareOptions) {
     }
 
     const keyId = c.get("keyId") ?? "anonymous";
-    const decoded = decodeCasEnvelope(parsedEnvelope, expectedSha, (h) => store.get(keyId, h), {
-      maxBlobBytes,
-      maxReassembledBytes: maxBodyBytes,
-    });
+    const referencedHits = new Set<string>();
+    const decoded = decodeCasEnvelope(
+      parsedEnvelope,
+      expectedSha,
+      (h) => {
+        const bytes = store.peek(keyId, h);
+        if (bytes) referencedHits.add(h);
+        return bytes;
+      },
+      {
+        maxBlobBytes,
+        maxReassembledBytes: maxBodyBytes,
+      },
+    );
 
     if (!decoded.ok) {
       c.header("X-Raven-Pre-Dispatch", "1");
@@ -239,6 +263,9 @@ export function casDecodeMiddleware(opts: CasDecodeMiddlewareOptions) {
       );
     }
 
+    for (const hash of referencedHits) {
+      store.touch(keyId, hash);
+    }
     for (const [hash, blob] of decoded.putBlobs) {
       store.put(keyId, hash, blob);
     }

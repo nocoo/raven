@@ -16,7 +16,7 @@ import { state } from "./lib/state";
 import { formatCapabilitiesHeader, RAVEN_VERSION, type RuntimeMode } from "./lib/version";
 import { apiKeyAuth, dashboardAuth } from "./middleware";
 import { type CasBlobStore, casDecodeMiddleware } from "./middleware/cas-decode";
-import { decompressMiddleware } from "./middleware/decompress";
+import { decompressMiddleware, resolveMaxBodyBytes } from "./middleware/decompress";
 import { hopGuardMiddleware } from "./middleware/hop-guard";
 import { geminiError } from "./protocols/gemini/response";
 import { createAnalyticsRoute } from "./routes/analytics";
@@ -72,7 +72,8 @@ export function createApp(deps: AppDeps): Hono {
   const edgeService = deps.edgeService ?? null;
   const edgeActive = runtimeMode !== "proxy" && edgeService !== null && edgeService.enabled;
   const capabilitiesHeader = formatCapabilitiesHeader(runtimeMode);
-  const edgeOpts = deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {};
+  const resolvedMaxBodyBytes = resolveMaxBodyBytes(deps.maxBodyBytes);
+  const edgeOpts = { maxBodyBytes: resolvedMaxBodyBytes };
   const app = new Hono();
 
   app.use(
@@ -87,13 +88,11 @@ export function createApp(deps: AppDeps): Hono {
 
   const aiAuth = apiKeyAuth({ db, envApiKey: apiKey ?? null });
   const hopGuard = hopGuardMiddleware(runtimeMode);
-  const decompress = decompressMiddleware(
-    deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {},
-  );
+  const decompress = decompressMiddleware({ maxBodyBytes: resolvedMaxBodyBytes });
   const casDecode = casDecodeMiddleware({
     runtimeMode,
     ...(deps.casStore ? { store: deps.casStore } : {}),
-    ...(deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {}),
+    maxBodyBytes: resolvedMaxBodyBytes,
   });
 
   const capabilityHeaders = async (c: Parameters<typeof aiAuth>[0], next: () => Promise<void>) => {
@@ -139,7 +138,7 @@ export function createApp(deps: AppDeps): Hono {
     app.post("/v1/messages", (c) =>
       handleEdgeGeneration(c, edgeService, "anthropic", undefined, edgeOpts),
     );
-    app.post("/v1/messages/count_tokens", (c) => handleEdgeCountTokens(c, edgeService));
+    app.post("/v1/messages/count_tokens", (c) => handleEdgeCountTokens(c, edgeService, edgeOpts));
     app.post("/v1/responses", (c) =>
       handleEdgeGeneration(c, edgeService, "responses", undefined, edgeOpts),
     );

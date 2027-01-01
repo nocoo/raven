@@ -25,7 +25,7 @@ import {
 } from "../lib/error";
 import { state } from "../lib/state";
 import { getTokenCount } from "../lib/tokenizer";
-import { DEFAULT_MAX_BODY_BYTES } from "../middleware/decompress";
+import { resolveMaxBodyBytes } from "../middleware/decompress";
 import { resolveAgainstCatalog, translateModelName } from "../protocols/anthropic/preprocess";
 import type { AnthropicMessagesPayload } from "../protocols/anthropic/types";
 import {
@@ -883,7 +883,7 @@ export async function handleEdgeGeneration(
   imageEndpoint?: ImageEndpoint,
   opts: EdgeDispatchOptions = {},
 ): Promise<Response> {
-  const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
   const edits = protocol === "images" && imageEndpoint === "/v1/images/edits";
 
   let plainBytes: Uint8Array;
@@ -969,7 +969,7 @@ export async function handleEdgeEmbeddings(
   edgeService: EdgeService,
   opts: EdgeDispatchOptions = {},
 ): Promise<Response> {
-  const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
   let plainBytes: Uint8Array;
   let payload: EmbeddingRequest;
   try {
@@ -1021,7 +1021,7 @@ export async function handleEdgeGeminiOperation(
     return forwardError(c, failure);
   }
 
-  const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
   let plainBytes: Uint8Array;
   let rawBody: unknown;
   try {
@@ -1110,13 +1110,20 @@ export async function handleEdgeGeminiOperation(
 export async function handleEdgeCountTokens(
   c: Context,
   edgeService: EdgeService,
+  opts: EdgeDispatchOptions = {},
 ): Promise<Response> {
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
   const ctx = buildContext(c, "anthropic");
   try {
     let payload: AnthropicMessagesPayload;
     try {
-      payload = await c.req.json<AnthropicMessagesPayload>();
-    } catch {
+      const raw = await readBoundedBody(c.req.raw, maxBodyBytes);
+      payload = JSON.parse(textDecoder.decode(raw)) as AnthropicMessagesPayload;
+    } catch (error) {
+      if (error instanceof ApiError && error.type === "payload_too_large") {
+        c.header("X-Raven-Pre-Dispatch", "1");
+        return c.json({ error: { type: "payload_too_large", message: error.message } }, 413);
+      }
       throw new ClientInputError("Invalid JSON");
     }
     if (!payload || typeof payload.model !== "string" || !payload.model.trim()) {

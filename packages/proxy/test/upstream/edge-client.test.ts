@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import net from "node:net";
 import { parseCapabilitiesHeader } from "../../src/edge/catalog";
 import { type EdgeSendSnapshot, emptyCapabilities } from "../../src/edge/types";
+import { decisionsFailed } from "../../src/protocols/native-json";
 import {
   type EdgeOutboundRequest,
   OriginKnownHashCache,
@@ -170,28 +172,192 @@ describe("sendToRemoteOrigin", () => {
     expect(known.getActiveSet().has(primedHashes[0] ?? "")).toBe(false);
   });
 
-  test("self-heals on 415 rollback by invoking callback and retrying once in plaintext", async () => {
+  test("self-heals on confirmed pre-dispatch 415 rollback when route allows replay, and forbids replay on unmarked 415 or native/gemini", async () => {
     const rollbackCalls: Array<[string, number]> = [];
     const encodings: (string | null)[] = [];
 
-    const r = await sendToRemoteOrigin(makeSnapshot({ revision: 3 }), makeReq(), {
-      onLegacyRollback: (id, rev) => {
-        rollbackCalls.push([id, rev]);
+    const r = await sendToRemoteOrigin(
+      makeSnapshot({ revision: 3 }),
+      makeReq({ allowRollbackPlaintextRetry: true }),
+      {
+        onLegacyRollback: (id, rev) => {
+          rollbackCalls.push([id, rev]);
+        },
+        fetchImpl: async (_url, init) => {
+          const hdrs = new Headers(init.headers);
+          encodings.push(hdrs.get("content-encoding"));
+          if (encodings.length === 1) {
+            return new Response("Unsupported Media Type", {
+              status: 415,
+              headers: { "x-raven-pre-dispatch": "1" },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
       },
-      fetchImpl: async (_url, init) => {
-        const hdrs = new Headers(init.headers);
-        encodings.push(hdrs.get("content-encoding"));
-        if (encodings.length === 1) {
-          return new Response("Unsupported Media Type", { status: 415 });
-        }
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      },
-    });
+    );
 
     expect(rollbackCalls).toEqual([["jp4", 3]]);
     expect(encodings).toEqual(["zstd", null]);
     expect(r.kind).toBe("response");
-    if (r.kind === "response") expect(r.metrics.codec).toBe("none");
+    if (r.kind === "response") {
+      r.releaseTransport();
+      expect(r.metrics.codec).toBe("none");
+    }
+
+    // Native or disallowed route invalidates capabilities WITHOUT replaying
+    let nativeCalls = 0;
+    const nativeRollbacks: Array<[string, number]> = [];
+    const native415 = await sendToRemoteOrigin(
+      makeSnapshot({ revision: 4 }),
+      makeReq({
+        path: "/v1/decisions",
+        isConversationalJson: false,
+        isNativeRaw: true,
+        allowRollbackPlaintextRetry: false,
+      }),
+      {
+        onLegacyRollback: (id, rev) => {
+          nativeRollbacks.push([id, rev]);
+        },
+        fetchImpl: async () => {
+          nativeCalls++;
+          return new Response("Unsupported Media Type", { status: 415 });
+        },
+      },
+    );
+    expect(nativeCalls).toBe(1);
+    expect(nativeRollbacks).toEqual([["jp4", 4]]);
+    expect(native415.kind).toBe("buffered");
+    if (native415.kind === "buffered") expect(native415.status).toBe(415);
+
+    // Unmarked 415 on conversational route also invalidates capabilities without blind replay
+    let unmarkedCalls = 0;
+    const unmarked415 = await sendToRemoteOrigin(
+      makeSnapshot({ revision: 5 }),
+      makeReq({ allowRollbackPlaintextRetry: true }),
+      {
+        fetchImpl: async () => {
+          unmarkedCalls++;
+          return new Response("Unsupported Media Type", { status: 415 });
+        },
+      },
+    );
+    expect(unmarkedCalls).toBe(1);
+    expect(unmarked415.kind).toBe("buffered");
+  });
+
+  test("flags native HTTP-200 refusal answers via detectNativeError and catches buffered body errors", async () => {
+    const secret = "rk-secret-native-refusal-7777";
+    const refusalJson = JSON.stringify({
+      answers: [{ name: "q1", type: "refusal", reason: `denied with ${secret}` }],
+    });
+    const refusalRes = await sendToRemoteOrigin(
+      makeSnapshot({ apiKey: secret }),
+      makeReq({ path: "/v1/decisions", isConversationalJson: false, isNativeRaw: true }),
+      {
+        detectNativeError: (bytes) => {
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+            return decisionsFailed(parsed) ? "Decisions refusal" : null;
+          } catch {
+            return null;
+          }
+        },
+        fetchImpl: async () =>
+          new Response(refusalJson, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+    );
+    expect(refusalRes.kind).toBe("buffered");
+    if (refusalRes.kind === "buffered") {
+      expect(refusalRes.status).toBe(200);
+      expect(refusalRes.semanticError).toBe("Decisions refusal");
+      const text = new TextDecoder().decode(refusalRes.body);
+      expect(text).not.toContain(secret);
+      expect(text).toContain("[REDACTED]");
+    }
+
+    // Buffered error body read failure returns transport_error instead of throwing
+    const failingStream = new ReadableStream<Uint8Array>({
+      pull() {
+        throw new Error("socket reset mid-body");
+      },
+    });
+    const bodyErr = await sendToRemoteOrigin(makeSnapshot(), makeReq(), {
+      fetchImpl: async () => new Response(failingStream, { status: 502 }),
+    });
+    expect(bodyErr.kind).toBe("transport_error");
+    if (bodyErr.kind === "transport_error") {
+      expect(bodyErr.preSendConnectFailure).toBe(false);
+    }
+  });
+
+  test("enforces connectTimeoutMs as preSendConnectFailure before TLS handshake completes", async () => {
+    const stallSrv = net.createServer(() => {
+      // Accept TCP but never complete TLS handshake
+    });
+    await new Promise<void>((r) => stallSrv.listen(0, "127.0.0.1", r));
+    const port = (stallSrv.address() as net.AddressInfo).port;
+    const savedProxy = {
+      HTTP_PROXY: process.env.HTTP_PROXY,
+      HTTPS_PROXY: process.env.HTTPS_PROXY,
+      ALL_PROXY: process.env.ALL_PROXY,
+      http_proxy: process.env.http_proxy,
+      https_proxy: process.env.https_proxy,
+      all_proxy: process.env.all_proxy,
+    };
+    delete process.env.HTTP_PROXY;
+    delete process.env.HTTPS_PROXY;
+    delete process.env.ALL_PROXY;
+    delete process.env.http_proxy;
+    delete process.env.https_proxy;
+    delete process.env.all_proxy;
+    try {
+      const res = await sendToRemoteOrigin(
+        makeSnapshot({ url: `https://127.0.0.1:${port}` }),
+        makeReq({ connectTimeoutMs: 120, requestDeadlineMs: 5000 }),
+      );
+      expect(res.kind).toBe("transport_error");
+      if (res.kind === "transport_error") {
+        expect(res.preSendConnectFailure).toBe(true);
+        expect(res.timedOut).toBe(true);
+      }
+
+      // Also verify direct HTTP transport decodes gzipped 200 response cleanly
+      const srv = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch() {
+          const gz = Bun.gzipSync(new TextEncoder().encode('{"ok":true,"via":"direct"}'));
+          return new Response(gz as BodyInit, {
+            status: 200,
+            headers: { "content-type": "application/json", "content-encoding": "gzip" },
+          });
+        },
+      });
+      try {
+        const directOk = await sendToRemoteOrigin(
+          makeSnapshot({ url: `http://127.0.0.1:${srv.port}` }),
+          makeReq({ connectTimeoutMs: 2000, requestDeadlineMs: 5000 }),
+        );
+        expect(directOk.kind).toBe("response");
+        if (directOk.kind === "response") {
+          const body = await directOk.response.text();
+          directOk.releaseTransport();
+          expect(body).toBe('{"ok":true,"via":"direct"}');
+        }
+      } finally {
+        srv.stop(true);
+      }
+    } finally {
+      for (const [k, v] of Object.entries(savedProxy)) {
+        if (v !== undefined) process.env[k] = v;
+      }
+      stallSrv.close();
+    }
   });
 
   test("sends plaintext to legacy origin without compression capabilities", async () => {

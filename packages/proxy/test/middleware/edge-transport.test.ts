@@ -220,4 +220,56 @@ describe("CasBlobStore & casDecodeMiddleware", () => {
     });
     expect(resEdge.status).toBe(400);
   });
+
+  test("CAS miss leaves existing LRU recency and TTL untouched", async () => {
+    let clock = 1000;
+    const blobA = enc.encode(`"${"A".repeat(4096)}"`);
+    const blobB = enc.encode(`"${"B".repeat(4096)}"`);
+    const blobD = enc.encode(`"${"D".repeat(4096)}"`);
+    const hashA = new Bun.CryptoHasher("sha256").update(blobA).digest("hex");
+    const hashB = new Bun.CryptoHasher("sha256").update(blobB).digest("hex");
+    const hashC = "c".repeat(64);
+    const hashD = new Bun.CryptoHasher("sha256").update(blobD).digest("hex");
+
+    // Cap holds exactly 2 blobs (A and B)
+    const store = new CasBlobStore({
+      maxPerKeyBytes: blobA.byteLength * 2,
+      maxGlobalBytes: blobA.byteLength * 2,
+      ttlMs: 1000,
+      now: () => clock,
+    });
+    store.put("k1", hashA, blobA);
+    clock = 1200;
+    store.put("k1", hashB, blobB);
+
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set("keyId", "k1");
+      await next();
+    });
+    app.use("*", decompressMiddleware());
+    app.use("*", casDecodeMiddleware({ runtimeMode: "proxy", store }));
+    app.post("/v1/responses", (c) => c.json({ ok: true }));
+
+    // Envelope referencing A (hit) and C (miss) at t=1500
+    clock = 1500;
+    const envelope = { v: 1, put: {}, seq: [[hashA], [hashC]] };
+    const missRes = await app.request("/v1/responses", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Encoding": "zstd",
+        "X-Raven-Codec": "cas-v1",
+        "X-Raven-Plain-Sha256": "0".repeat(64),
+      },
+      body: new Uint8Array(Bun.zstdCompressSync(enc.encode(JSON.stringify(envelope)))),
+    });
+    expect(missRes.status).toBe(409);
+
+    // Inserting D under cap must still evict A (oldest), NOT B!
+    store.put("k1", hashD, blobD);
+    expect(store.peek("k1", hashA)).toBeUndefined();
+    expect(store.peek("k1", hashB)).toBeDefined();
+    expect(store.peek("k1", hashD)).toBeDefined();
+  });
 });

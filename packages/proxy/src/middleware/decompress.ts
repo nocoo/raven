@@ -6,6 +6,17 @@ export const DEFAULT_MAX_BODY_BYTES = 64 * 1024 * 1024;
 const SUPPORTED_ENCODINGS = new Set(["gzip", "x-gzip", "deflate", "zstd"]);
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"]);
 
+export function resolveMaxBodyBytes(explicit?: number): number {
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  const envRaw = Number.parseInt(process.env.RAVEN_MAX_BODY_BYTES ?? "", 10);
+  if (Number.isFinite(envRaw) && envRaw > 0) {
+    return envRaw;
+  }
+  return DEFAULT_MAX_BODY_BYTES;
+}
+
 export interface DecompressOptions {
   maxBodyBytes?: number;
 }
@@ -98,9 +109,7 @@ export async function streamDecompress(
 }
 
 export function decompressMiddleware(opts: DecompressOptions = {}) {
-  const maxBodyBytes =
-    opts.maxBodyBytes ??
-    (Number.parseInt(process.env.RAVEN_MAX_BODY_BYTES ?? "", 10) || DEFAULT_MAX_BODY_BYTES);
+  const maxBodyBytes = resolveMaxBodyBytes(opts.maxBodyBytes);
 
   return createMiddleware(async (c, next) => {
     if (!BODY_METHODS.has(c.req.method.toUpperCase())) {

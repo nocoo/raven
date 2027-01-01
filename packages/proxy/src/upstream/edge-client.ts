@@ -1,3 +1,8 @@
+import http from "node:http";
+import https from "node:https";
+import type { Readable } from "node:stream";
+import type tls from "node:tls";
+import { createGunzip, createInflate } from "node:zlib";
 import type { CatalogModel } from "../core/api-types";
 import type { EdgeCompressionMode } from "../db/edge";
 import { parseCapabilitiesHeader, selectWireCodec } from "../edge/catalog";
@@ -94,7 +99,9 @@ export interface EdgeOutboundRequest {
   isStream: boolean;
   isConversationalJson: boolean;
   isNativeRaw: boolean;
+  allowRollbackPlaintextRetry?: boolean;
   compressionMode: EdgeCompressionMode;
+  connectTimeoutMs?: number;
   requestDeadlineMs: number;
   signal?: AbortSignal;
 }
@@ -114,6 +121,9 @@ export type EdgeSendResult =
       status: number;
       headers: Headers;
       response: Response;
+      releaseTransport: () => void;
+      isTimedOut: () => boolean;
+      isCancelled: () => boolean;
       metrics: EdgeSendMetrics;
     }
   | {
@@ -123,6 +133,7 @@ export type EdgeSendResult =
       body: Uint8Array;
       preDispatch: boolean;
       retryAfter: string | null;
+      semanticError?: string | null;
       metrics: EdgeSendMetrics;
     }
   | {
@@ -144,6 +155,7 @@ export interface EdgeSendCallbacks {
   fetchImpl?: EdgeFetchFn;
   knownHashes?: OriginKnownHashCache;
   onLegacyRollback?: (originId: string, revision: number) => void;
+  detectNativeError?: (bytes: Uint8Array) => string | null;
   now?: () => number;
 }
 
@@ -343,26 +355,291 @@ function isNativeErrorJson(bytes: Uint8Array): boolean {
   }
 }
 
-async function executeAttempt(
-  url: string,
-  method: "POST" | "GET",
-  attempt: EncodedAttempt,
-  deadlineMs: number,
-  clientSignal: AbortSignal | undefined,
-  fetchImpl: EdgeFetchFn,
-): Promise<
-  | { ok: true; response: Response }
+interface AttemptHandle {
+  release: () => void;
+  isTimedOut: () => boolean;
+  isCancelled: () => boolean;
+}
+
+type ExecuteAttemptResult =
+  | { ok: true; response: Response; handle: AttemptHandle }
   | {
       ok: false;
       preSendConnectFailure: boolean;
       timedOut: boolean;
       cancelled: boolean;
       error: Error;
+    };
+
+function hasProxyEnv(): boolean {
+  return Boolean(
+    process.env.HTTP_PROXY ||
+    process.env.HTTPS_PROXY ||
+    process.env.ALL_PROXY ||
+    process.env.http_proxy ||
+    process.env.https_proxy ||
+    process.env.all_proxy,
+  );
+}
+
+function incomingHeadersToHeaders(raw: http.IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === undefined) continue;
+    if (Array.isArray(v)) {
+      for (const item of v) headers.append(k, item);
+    } else {
+      headers.set(k, v);
     }
-> {
+  }
+  return headers;
+}
+
+function nodeStreamToWebStream(source: Readable, onCancel: () => void): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      source.on("data", (chunk: Buffer | Uint8Array) => {
+        if (closed) return;
+        const view =
+          chunk instanceof Uint8Array
+            ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+            : new Uint8Array(Buffer.from(chunk));
+        controller.enqueue(view);
+        if ((controller.desiredSize ?? 1) <= 0) {
+          source.pause();
+        }
+      });
+      source.on("end", () => {
+        if (closed) return;
+        closed = true;
+        controller.close();
+      });
+      source.on("error", (err) => {
+        if (closed) return;
+        closed = true;
+        controller.error(err);
+      });
+      source.on("close", () => {
+        if (closed) return;
+        closed = true;
+        controller.error(new Error("Upstream connection closed prematurely"));
+      });
+    },
+    pull() {
+      source.resume();
+    },
+    cancel() {
+      onCancel();
+      source.destroy();
+    },
+  });
+}
+
+async function executeDirectHttpAttempt(
+  url: string,
+  method: "POST" | "GET",
+  attempt: EncodedAttempt,
+  connectTimeoutMs: number,
+  deadlineMs: number,
+  clientSignal: AbortSignal | undefined,
+): Promise<ExecuteAttemptResult> {
+  if (clientSignal?.aborted) {
+    return {
+      ok: false,
+      preSendConnectFailure: false,
+      timedOut: false,
+      cancelled: true,
+      error: new Error("Request cancelled by client"),
+    };
+  }
+
+  const parsed = new URL(url);
+  const isHttps = parsed.protocol === "https:";
+  const headersObj: Record<string, string> = {};
+  attempt.headers.forEach((v, k) => {
+    headersObj[k] = v;
+  });
+  if (method !== "GET") {
+    headersObj["content-length"] = String(attempt.wireBody.byteLength);
+  }
+
+  return await new Promise<ExecuteAttemptResult>((resolve) => {
+    let settled = false;
+    let connected = false;
+    let connectTimedOut = false;
+    let deadlineTimedOut = false;
+    let cancelled = false;
+    let released = false;
+    let activeRes: http.IncomingMessage | null = null;
+    let activeStream: Readable | null = null;
+
+    let connectTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearConnectTimer = () => {
+      if (connectTimer !== null) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
+    };
+
+    const release = () => {
+      if (released) return;
+      released = true;
+      clearConnectTimer();
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      clientSignal?.removeEventListener("abort", onClientAbort);
+    };
+
+    const destroyActive = (err: Error) => {
+      req.destroy(err);
+      activeRes?.destroy(err);
+      if (activeStream && activeStream !== activeRes) {
+        activeStream.destroy(err);
+      }
+    };
+
+    const onClientAbort = () => {
+      cancelled = true;
+      destroyActive(new Error("Request cancelled by client"));
+    };
+
+    clientSignal?.addEventListener("abort", onClientAbort, { once: true });
+
+    const req = (isHttps ? https : http).request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || undefined,
+        path: `${parsed.pathname}${parsed.search}`,
+        method,
+        headers: headersObj,
+      },
+      (res) => {
+        connected = true;
+        clearConnectTimer();
+        if (settled) {
+          res.resume();
+          return;
+        }
+        settled = true;
+        activeRes = res;
+
+        const status = res.statusCode ?? 502;
+        const respHeaders = incomingHeadersToHeaders(res.headers);
+        const enc = respHeaders.get("content-encoding")?.trim().toLowerCase() ?? "";
+        let bodySource: Readable = res;
+        if (status !== 204 && status !== 304) {
+          if (enc === "gzip" || enc === "x-gzip") {
+            const gunzip = createGunzip();
+            res.pipe(gunzip);
+            bodySource = gunzip;
+            respHeaders.delete("content-encoding");
+            respHeaders.delete("content-length");
+          } else if (enc === "deflate") {
+            const inflate = createInflate();
+            res.pipe(inflate);
+            bodySource = inflate;
+            respHeaders.delete("content-encoding");
+            respHeaders.delete("content-length");
+          }
+        }
+        activeStream = bodySource;
+
+        const webBody =
+          status === 204 || status === 304
+            ? null
+            : nodeStreamToWebStream(bodySource, () => {
+                res.destroy();
+              });
+
+        const response = new Response(webBody, { status, headers: respHeaders });
+        resolve({
+          ok: true,
+          response,
+          handle: {
+            release,
+            isTimedOut: () => deadlineTimedOut || connectTimedOut,
+            isCancelled: () => cancelled || Boolean(clientSignal?.aborted),
+          },
+        });
+      },
+    );
+
+    const effectiveConnectMs = Math.max(1, Math.min(connectTimeoutMs, deadlineMs));
+    connectTimer = setTimeout(() => {
+      if (!connected) {
+        connectTimedOut = true;
+        destroyActive(new DOMException("Upstream connect timeout", "TimeoutError"));
+      }
+    }, effectiveConnectMs);
+
+    deadlineTimer = setTimeout(() => {
+      deadlineTimedOut = true;
+      destroyActive(new DOMException("Upstream request deadline exceeded", "TimeoutError"));
+    }, deadlineMs);
+
+    req.on("socket", (sock) => {
+      const tlsSock = sock as tls.TLSSocket;
+      if (!sock.connecting && (!isHttps || Boolean(tlsSock.encrypted))) {
+        connected = true;
+        clearConnectTimer();
+        return;
+      }
+      sock.once(isHttps ? "secureConnect" : "connect", () => {
+        connected = true;
+        clearConnectTimer();
+      });
+    });
+
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      release();
+      const error = err instanceof Error ? err : new Error(String(err));
+      const isConnectFail =
+        !cancelled &&
+        ((connectTimedOut && !connected) ||
+          (!deadlineTimedOut && (!connected || isPreSendConnectError(error))));
+      resolve({
+        ok: false,
+        preSendConnectFailure: isConnectFail,
+        timedOut: deadlineTimedOut || connectTimedOut,
+        cancelled,
+        error,
+      });
+    });
+
+    if (method !== "GET" && attempt.wireBody.byteLength > 0) {
+      req.end(
+        Buffer.from(
+          attempt.wireBody.buffer,
+          attempt.wireBody.byteOffset,
+          attempt.wireBody.byteLength,
+        ),
+      );
+    } else {
+      req.end();
+    }
+  });
+}
+
+async function executeFetchAttempt(
+  url: string,
+  method: "POST" | "GET",
+  attempt: EncodedAttempt,
+  deadlineMs: number,
+  clientSignal: AbortSignal | undefined,
+  fetchImpl: EdgeFetchFn,
+): Promise<ExecuteAttemptResult> {
   const controller = new AbortController();
   let timedOut = false;
   let cancelled = false;
+  let released = false;
 
   const onClientAbort = () => {
     cancelled = true;
@@ -386,6 +663,13 @@ async function executeAttempt(
     controller.abort(new DOMException("Upstream request deadline exceeded", "TimeoutError"));
   }, deadlineMs);
 
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timer);
+    clientSignal?.removeEventListener("abort", onClientAbort);
+  };
+
   try {
     const init: RequestInit = {
       method,
@@ -395,19 +679,25 @@ async function executeAttempt(
       ...(method !== "GET" ? { body: attempt.wireBody as BodyInit } : {}),
     };
     const response = await fetchImpl(url, init);
-    return { ok: true, response };
+    return {
+      ok: true,
+      response,
+      handle: {
+        release,
+        isTimedOut: () => timedOut,
+        isCancelled: () => cancelled || Boolean(clientSignal?.aborted),
+      },
+    };
   } catch (err) {
+    release();
     const error = err instanceof Error ? err : new Error(String(err));
     return {
       ok: false,
       preSendConnectFailure: !timedOut && !cancelled && isPreSendConnectError(error),
       timedOut,
-      cancelled,
+      cancelled: cancelled || Boolean(clientSignal?.aborted),
       error,
     };
-  } finally {
-    clearTimeout(timer);
-    clientSignal?.removeEventListener("abort", onClientAbort);
   }
 }
 
@@ -416,10 +706,12 @@ export async function sendToRemoteOrigin(
   req: EdgeOutboundRequest,
   callbacks: EdgeSendCallbacks = {},
 ): Promise<EdgeSendResult> {
-  const fetchImpl = callbacks.fetchImpl ?? defaultFetch;
   const now = callbacks.now ?? Date.now;
   const targetUrl = `${snapshot.url}${req.path}`;
   const plainBytes = req.plainBody.byteLength;
+  const useFetch = Boolean(callbacks.fetchImpl) || hasProxyEnv();
+  const fetchImpl = callbacks.fetchImpl ?? defaultFetch;
+  const connectTimeoutMs = req.connectTimeoutMs ?? req.requestDeadlineMs;
 
   const initialCodec = selectWireCodec({
     transport: "http",
@@ -441,14 +733,23 @@ export async function sendToRemoteOrigin(
 
   while (true) {
     const startedAt = now();
-    const res = await executeAttempt(
-      targetUrl,
-      req.method,
-      currentAttempt,
-      req.requestDeadlineMs,
-      req.signal,
-      fetchImpl,
-    );
+    const res = useFetch
+      ? await executeFetchAttempt(
+          targetUrl,
+          req.method,
+          currentAttempt,
+          req.requestDeadlineMs,
+          req.signal,
+          fetchImpl,
+        )
+      : await executeDirectHttpAttempt(
+          targetUrl,
+          req.method,
+          currentAttempt,
+          connectTimeoutMs,
+          req.requestDeadlineMs,
+          req.signal,
+        );
     const ttftMs = Math.max(0, now() - startedAt);
     const metrics: EdgeSendMetrics = {
       codec: currentAttempt.codec,
@@ -470,8 +771,9 @@ export async function sendToRemoteOrigin(
       };
     }
 
-    const { response } = res;
+    const { response, handle } = res;
     if (response.status >= 300 && response.status < 400) {
+      handle.release();
       await response.body?.cancel().catch(() => undefined);
       return {
         kind: "redirect_refused",
@@ -496,7 +798,24 @@ export async function sendToRemoteOrigin(
       response.headers.get("x-raven-pre-dispatch") === "1" &&
       response.headers.get("x-raven-cas-miss") === "1"
     ) {
-      const { overflow, bytes } = await readBoundedBytes(response, MAX_ERROR_INSPECT_BYTES);
+      let overflow: boolean;
+      let bytes: Uint8Array;
+      try {
+        const read = await readBoundedBytes(response, MAX_ERROR_INSPECT_BYTES);
+        overflow = read.overflow;
+        bytes = read.bytes;
+      } catch (err) {
+        return {
+          kind: "transport_error",
+          preSendConnectFailure: false,
+          timedOut: handle.isTimedOut(),
+          cancelled: handle.isCancelled(),
+          error: err instanceof Error ? err : new Error(String(err)),
+          metrics,
+        };
+      } finally {
+        handle.release();
+      }
       const missing = overflow ? null : parseCasMissHashes(bytes, currentAttempt.omittedRefs);
       if (missing) {
         callbacks.knownHashes?.deleteMany(missing);
@@ -515,13 +834,22 @@ export async function sendToRemoteOrigin(
       };
     }
 
-    // 415 rollback self-healing: clear capabilities & retry once in plaintext
-    if (response.status === 415 && currentAttempt.codec !== "none" && !rollbackRetryUsed) {
-      await response.body?.cancel().catch(() => undefined);
-      rollbackRetryUsed = true;
+    // 415 rollback self-healing: always invalidate capabilities, replay plaintext only if route permits and pre-dispatch is confirmed
+    if (response.status === 415 && currentAttempt.codec !== "none") {
       callbacks.onLegacyRollback?.(snapshot.originId, snapshot.revision);
-      currentAttempt = encodeOutboundPayload(req, snapshot, "none", new Set());
-      continue;
+      const isConfirmedPreDispatch = response.headers.get("x-raven-pre-dispatch") === "1";
+      const canReplayPlaintext =
+        req.allowRollbackPlaintextRetry === true &&
+        !req.isNativeRaw &&
+        isConfirmedPreDispatch &&
+        !rollbackRetryUsed;
+      if (canReplayPlaintext) {
+        handle.release();
+        await response.body?.cancel().catch(() => undefined);
+        rollbackRetryUsed = true;
+        currentAttempt = encodeOutboundPayload(req, snapshot, "none", new Set());
+        continue;
+      }
     }
 
     const filteredHeaders = filterResponseHeaders(response.headers);
@@ -536,8 +864,27 @@ export async function sendToRemoteOrigin(
       }
 
       if (req.isNativeRaw) {
-        const rawBytes = new Uint8Array(await response.arrayBuffer());
-        if (isNativeErrorJson(rawBytes)) {
+        let rawBytes: Uint8Array;
+        try {
+          rawBytes = new Uint8Array(await response.arrayBuffer());
+        } catch (err) {
+          return {
+            kind: "transport_error",
+            preSendConnectFailure: false,
+            timedOut: handle.isTimedOut(),
+            cancelled: handle.isCancelled(),
+            error: err instanceof Error ? err : new Error(String(err)),
+            metrics,
+          };
+        } finally {
+          handle.release();
+        }
+        const detectedError = callbacks.detectNativeError
+          ? callbacks.detectNativeError(rawBytes)
+          : isNativeErrorJson(rawBytes)
+            ? "Upstream native error"
+            : null;
+        if (detectedError !== null) {
           const overflow = rawBytes.byteLength > MAX_ERROR_INSPECT_BYTES;
           return {
             kind: "buffered",
@@ -546,6 +893,7 @@ export async function sendToRemoteOrigin(
             body: sanitizeRemoteErrorBody(rawBytes, overflow, [snapshot.apiKey]),
             preDispatch: false,
             retryAfter: null,
+            semanticError: detectedError,
             metrics,
           };
         }
@@ -556,6 +904,7 @@ export async function sendToRemoteOrigin(
           body: rawBytes,
           preDispatch: false,
           retryAfter: null,
+          semanticError: null,
           metrics,
         };
       }
@@ -565,11 +914,31 @@ export async function sendToRemoteOrigin(
         status: response.status,
         headers: filteredHeaders,
         response,
+        releaseTransport: handle.release,
+        isTimedOut: handle.isTimedOut,
+        isCancelled: handle.isCancelled,
         metrics,
       };
     }
 
-    const { overflow, bytes } = await readBoundedBytes(response, MAX_ERROR_INSPECT_BYTES);
+    let overflow: boolean;
+    let bytes: Uint8Array;
+    try {
+      const read = await readBoundedBytes(response, MAX_ERROR_INSPECT_BYTES);
+      overflow = read.overflow;
+      bytes = read.bytes;
+    } catch (err) {
+      return {
+        kind: "transport_error",
+        preSendConnectFailure: false,
+        timedOut: handle.isTimedOut(),
+        cancelled: handle.isCancelled(),
+        error: err instanceof Error ? err : new Error(String(err)),
+        metrics,
+      };
+    } finally {
+      handle.release();
+    }
     return {
       kind: "buffered",
       status: response.status,
