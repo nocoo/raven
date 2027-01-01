@@ -31,6 +31,7 @@ export function logRequestStart(
   extras: Record<string, unknown> = {},
   method = "POST",
 ): void {
+  if (ctx.emitLogs === false) return;
   logEmitter.emitLog({
     ts: Date.now(),
     level: "info",
@@ -46,22 +47,25 @@ export function logRequestSuccess(
   msg: string,
   extras: Record<string, unknown> = {},
 ): void {
+  const data = {
+    ...requestIdentity(ctx),
+    ...upstreamLog(ctx),
+    status: "success",
+    statusCode: 200,
+    latencyMs: Math.round(performance.now() - ctx.startTime),
+    ttftMs: null,
+    processingMs: null,
+    ...extras,
+  };
+  ctx.onComplete?.({ level: "info", msg, data });
+  if (ctx.emitLogs === false) return;
   logEmitter.emitLog({
     ts: Date.now(),
     level: "info",
     type: "request_end",
     requestId: ctx.requestId,
     msg,
-    data: {
-      ...requestIdentity(ctx),
-      ...upstreamLog(ctx),
-      status: "success",
-      statusCode: 200,
-      latencyMs: Math.round(performance.now() - ctx.startTime),
-      ttftMs: null,
-      processingMs: null,
-      ...extras,
-    },
+    data,
   });
 }
 
@@ -71,23 +75,27 @@ export function logRequestError(
   extras: Record<string, unknown> = {},
 ): void {
   const { errorDetail, upstreamStatus, statusCode } = extractErrorDetails(error);
+  const msg = `${statusCode} ${ctx.format}`;
+  const data = {
+    ...requestIdentity(ctx),
+    ...extras,
+    ...upstreamLog(ctx),
+    status: "error",
+    statusCode,
+    upstreamStatus,
+    error: errorDetail,
+    latencyMs: Math.round(performance.now() - ctx.startTime),
+    ttftMs: null,
+    processingMs: null,
+  };
+  ctx.onComplete?.({ level: "error", msg, data });
+  if (ctx.emitLogs === false) return;
   logEmitter.emitLog({
     ts: Date.now(),
     level: "error",
     type: "request_end",
     requestId: ctx.requestId,
-    msg: `${statusCode} ${ctx.format}`,
-    data: {
-      ...requestIdentity(ctx),
-      ...extras,
-      ...upstreamLog(ctx),
-      status: "error",
-      statusCode,
-      upstreamStatus,
-      error: errorDetail,
-      latencyMs: Math.round(performance.now() - ctx.startTime),
-      ttftMs: null,
-      processingMs: null,
-    },
+    msg,
+    data,
   });
 }

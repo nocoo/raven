@@ -327,19 +327,22 @@ function emitEnd(
   },
 ): void {
   const { level, msg, error, ...rest } = fields;
+  const data = {
+    ...requestIdentity(ctx),
+    ...rest,
+    strategy,
+    ...(error !== undefined ? { error } : {}),
+    ...extras,
+    ...upstreamLog(ctx),
+  };
+  ctx.onComplete?.({ level, msg, data });
+  if (ctx.emitLogs === false) return;
   logEmitter.emitLog({
     ts: Date.now(),
     level,
     type: "request_end",
     requestId: ctx.requestId,
     msg,
-    data: {
-      ...requestIdentity(ctx),
-      ...rest,
-      strategy,
-      ...(error !== undefined ? { error } : {}),
-      ...extras,
-      ...upstreamLog(ctx),
-    },
+    data,
   });
 }

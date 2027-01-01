@@ -1,0 +1,555 @@
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createApp } from "../../src/app";
+import { replaceCopilotCatalog } from "../../src/db/copilot-catalog";
+import { createApiKey } from "../../src/db/keys";
+import { startRequestSink } from "../../src/db/request-sink";
+import { initDatabase } from "../../src/db/requests";
+import { initSchema } from "../../src/db/schema";
+import { EdgeService } from "../../src/edge/service";
+import { EdgeSecretStore } from "../../src/lib/edge-secrets";
+import { CasBlobStore } from "../../src/middleware/cas-decode";
+import { type LogEvent, logEmitter } from "../../src/util/logger";
+
+let CLIENT_KEY = "";
+let REMOTE_KEY = "";
+
+let db: Database;
+let tmpDir: string;
+let secretStore: EdgeSecretStore;
+let stopSink: () => void;
+
+beforeEach(async () => {
+  db = new Database(":memory:");
+  initDatabase(db);
+  initSchema(db);
+  CLIENT_KEY = createApiKey(db, "edge-client").key;
+  stopSink = startRequestSink(db);
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "raven-edge-asm-"));
+  secretStore = new EdgeSecretStore(path.join(tmpDir, "edge_secrets.json"));
+});
+
+afterEach(async () => {
+  stopSink();
+  db.close();
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe("Raven Edge full HTTP assembly", () => {
+  test("routes Edge -> remote Raven with cas-v1+zstd, reuses CAS hashes on turn 2, and records single request_end with audit bytes", async () => {
+    const receivedBodies: string[] = [];
+    const seenHeaders: Headers[] = [];
+    const remoteCasStore = new CasBlobStore();
+    const remoteDb = new Database(":memory:");
+    initDatabase(remoteDb);
+    initSchema(remoteDb);
+    REMOTE_KEY = createApiKey(remoteDb, "remote-jp4").key;
+
+    // Real proxy-mode Hono app acting as remote Raven node (with real decompress + cas-decode middleware!)
+    const remoteApp = createApp({
+      db: remoteDb,
+      runtimeMode: "proxy",
+      casStore: remoteCasStore,
+    });
+    const { Hono } = await import("hono");
+    const { apiKeyAuth } = await import("../../src/middleware");
+    const { hopGuardMiddleware } = await import("../../src/middleware/hop-guard");
+    const { decompressMiddleware } = await import("../../src/middleware/decompress");
+    const { casDecodeMiddleware } = await import("../../src/middleware/cas-decode");
+
+    const remoteMock = new Hono();
+    remoteMock.use("/v1/*", apiKeyAuth({ db: remoteDb, envApiKey: null }));
+    remoteMock.use("/v1/*", hopGuardMiddleware("proxy"));
+    remoteMock.use("/v1/*", decompressMiddleware());
+    remoteMock.use("/v1/*", casDecodeMiddleware({ runtimeMode: "proxy", store: remoteCasStore }));
+    remoteMock.get("/v1/models", (c) => {
+      c.header("X-Raven-Version", "4.1.0");
+      c.header(
+        "X-Raven-Capabilities",
+        "decompress=gzip,deflate,zstd; codec=cas-v1; pre_dispatch=1",
+      );
+      return c.json({
+        object: "list",
+        data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+      });
+    });
+    remoteMock.post("/v1/chat/completions", async (c) => {
+      const text = await c.req.text();
+      receivedBodies.push(text);
+      return c.json({
+        id: "cmpl_remote",
+        object: "chat.completion",
+        model: "gpt-5.6-sol",
+        choices: [
+          { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+        ],
+      });
+    });
+
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url, init) => {
+        const parsed = new URL(url);
+        seenHeaders.push(new Headers(init.headers));
+        return remoteMock.fetch(
+          new Request(`http://remote.test${parsed.pathname}${parsed.search}`, init),
+        );
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: REMOTE_KEY,
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({
+      db,
+      runtimeMode: "edge",
+      edgeService,
+    });
+
+    const endEvents: LogEvent[] = [];
+    const listener = (ev: LogEvent) => {
+      if (ev.type === "request_end") endEvents.push(ev);
+    };
+    logEmitter.on("log", listener);
+
+    try {
+      const bigSys = "Consistent system instructions. ".repeat(1000);
+      const turn1Body = JSON.stringify({
+        model: "gpt-5.6-sol",
+        messages: [
+          { role: "system", content: bigSys },
+          { role: "user", content: "Turn 1 context ".repeat(400) },
+        ],
+      });
+      const res1 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "Session-Id": "sess-cas-1",
+        },
+        body: turn1Body,
+      });
+      expect(res1.status).toBe(200);
+      expect(receivedBodies[0]).toBe(turn1Body);
+
+      const turn2Body = JSON.stringify({
+        model: "gpt-5.6-sol",
+        messages: [
+          { role: "system", content: bigSys },
+          { role: "user", content: "Turn 1 context ".repeat(400) },
+          { role: "user", content: "Turn 2 follow-up" },
+        ],
+      });
+      const res2 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "Session-Id": "sess-cas-1",
+        },
+        body: turn2Body,
+      });
+      expect(res2.status).toBe(200);
+      expect(receivedBodies[1]).toBe(turn2Body);
+
+      // Verify exactly 2 terminal logs & audit columns saved in SQLite
+      expect(endEvents).toHaveLength(2);
+      const rows = db
+        .query(
+          "SELECT origin_id, codec, plain_bytes, wire_bytes FROM requests ORDER BY timestamp ASC",
+        )
+        .all() as Array<{
+        origin_id: string | null;
+        codec: string | null;
+        plain_bytes: number | null;
+        wire_bytes: number | null;
+      }>;
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.origin_id).toBe("jp4");
+      expect(rows[0]?.codec).toBe("cas-v1+zstd");
+      expect(rows[0]?.wire_bytes).toBeLessThan(rows[0]?.plain_bytes ?? 0);
+      expect(rows[1]?.wire_bytes).toBeLessThan(rows[0]?.wire_bytes ?? 0);
+
+      // Compression stats reflect CAS reuse on turn 2
+      const stats = edgeService.getCompressionStats();
+      expect(stats.cas_reused_refs).toBeGreaterThan(0);
+      expect(stats.saved_pct).toBeGreaterThan(80);
+    } finally {
+      logEmitter.off("log", listener);
+      edgeService.stop();
+      remoteDb.close();
+      // Keep remoteApp referenced to ensure full factory compiles cleanly
+      expect(remoteApp).toBeDefined();
+    }
+  });
+
+  test("enforces pre-dispatch failover vs unmarked 504 no-replay, Gemini pre-connect-only, and native single-shot", async () => {
+    const calls: Array<{ url: string; body: string }> = [];
+    let jp4Behavior: "conn_refused" | "pre_dispatch_503" | "unmarked_504" | "ok" =
+      "pre_dispatch_503";
+
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] },
+                { id: "decide-v1", supported_endpoints: ["/v1/decisions"] },
+              ],
+            }),
+            {
+              status: 200,
+              headers: {
+                "x-raven-version": "4.1.0",
+                "x-raven-capabilities": "decompress=zstd; codec=cas-v1; pre_dispatch=1",
+              },
+            },
+          );
+        }
+        const rawBody =
+          init.body instanceof Uint8Array
+            ? new TextDecoder().decode(
+                new Headers(init.headers).get("content-encoding") === "zstd"
+                  ? Bun.zstdDecompressSync(init.body)
+                  : init.body,
+              )
+            : "";
+        calls.push({ url, body: rawBody });
+
+        if (url.startsWith("https://jp4.via.mt")) {
+          if (jp4Behavior === "conn_refused") {
+            const err = new Error("Connection refused") as NodeJS.ErrnoException;
+            err.code = "ECONNREFUSED";
+            throw err;
+          }
+          if (jp4Behavior === "pre_dispatch_503") {
+            return new Response(JSON.stringify({ error: { message: "overloaded" } }), {
+              status: 503,
+              headers: { "x-raven-pre-dispatch": "1", "content-type": "application/json" },
+            });
+          }
+          if (jp4Behavior === "unmarked_504") {
+            return new Response(JSON.stringify({ error: { message: "gateway timeout" } }), {
+              status: 504,
+              headers: { "content-type": "application/json" },
+            });
+          }
+        }
+        return new Response(JSON.stringify({ ok: true, from: new URL(url).host }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-11112222",
+    });
+    await edgeService.addOrigin({
+      id: "jp6",
+      name: "JP6",
+      url: "https://jp6.via.mt",
+      api_key: "rk-jp6-33334444",
+    });
+    await edgeService.probeOrigin("jp4");
+    await edgeService.probeOrigin("jp6");
+    await edgeService.updateConfig({ strategy: "order", origin_order: ["jp4", "jp6"] });
+    await edgeService.createGroup({ id: "coding", name: "Coding", models: ["gpt-5.6-sol"] });
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+
+    try {
+      // 1. Pre-dispatch 503 fails over from jp4 -> jp6 and substitutes group/coding -> gpt-5.6-sol
+      calls.length = 0;
+      jp4Behavior = "pre_dispatch_503";
+      const r1 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "group/coding",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      expect(r1.status).toBe(200);
+      expect(await r1.json()).toEqual({ ok: true, from: "jp6.via.mt" });
+      expect(calls).toHaveLength(2);
+      expect(JSON.parse(calls[1]?.body ?? "{}").model).toBe("gpt-5.6-sol");
+
+      // 2. Unmarked 504 MUST NOT replay to jp6
+      await edgeService.resetOrigin("jp4");
+      calls.length = 0;
+      jp4Behavior = "unmarked_504";
+      const r2 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5.6-sol", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(r2.status).toBe(504);
+      expect(calls).toHaveLength(1);
+
+      // 3. Gemini MUST NOT replay on HTTP 503 even with X-Raven-Pre-Dispatch: 1, but DOES rewrite group path
+      await edgeService.resetOrigin("jp4");
+      calls.length = 0;
+      jp4Behavior = "pre_dispatch_503";
+      const rGemNoReplay = await edgeApp.request("/v1beta/models/group/coding:generateContent", {
+        method: "POST",
+        headers: { "x-goog-api-key": CLIENT_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hello" }] }] }),
+      });
+      expect(rGemNoReplay.status).toBe(503);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.url).toBe("https://jp4.via.mt/v1beta/models/gpt-5.6-sol:generateContent");
+
+      // 4. Gemini DOES fail over on pre-connect ECONNREFUSED
+      await edgeService.resetOrigin("jp4");
+      calls.length = 0;
+      jp4Behavior = "conn_refused";
+      const rGemFailover = await edgeApp.request("/v1beta/models/group/coding:generateContent", {
+        method: "POST",
+        headers: { "x-goog-api-key": CLIENT_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "hello" }] }] }),
+      });
+      expect(rGemFailover.status).toBe(200);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.url).toBe("https://jp6.via.mt/v1beta/models/gpt-5.6-sol:generateContent");
+
+      // 5. Native endpoint rejects group/* with 400 and never replays on 503
+      const rNativeGroup = await edgeApp.request("/v1/decisions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "group/coding",
+          input: "x",
+          questions: [{ name: "q1", type: "boolean" }],
+        }),
+      });
+      expect(rNativeGroup.status).toBe(400);
+
+      await edgeService.resetOrigin("jp4");
+      calls.length = 0;
+      jp4Behavior = "pre_dispatch_503";
+      const rNativeSingle = await edgeApp.request("/v1/decisions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "decide-v1",
+          input: "x",
+          questions: [{ name: "q1", type: "boolean" }],
+        }),
+      });
+      expect(rNativeSingle.status).toBe(503);
+      expect(calls).toHaveLength(1);
+    } finally {
+      edgeService.stop();
+    }
+  });
+
+  test("streams SSE responses end-to-end, releases inflight on EOF, and lists effective models", async () => {
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+            }),
+            { status: 200 },
+          );
+        }
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+            controller.enqueue(enc.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-11112222",
+    });
+    await edgeService.probeOrigin("jp4");
+    await edgeService.createGroup({ id: "fast", name: "Fast", models: ["gpt-5.6-sol"] });
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+
+    try {
+      const modelsRes = await edgeApp.request("/v1/models", {
+        headers: { Authorization: `Bearer ${CLIENT_KEY}` },
+      });
+      expect(modelsRes.status).toBe(200);
+      const modelsJson = (await modelsRes.json()) as { data: Array<{ id: string }> };
+      expect(modelsJson.data.map((m) => m.id)).toEqual(["gpt-5.6-sol", "group/fast"]);
+
+      const gemModelsRes = await edgeApp.request("/v1beta/models", {
+        headers: { "x-goog-api-key": CLIENT_KEY },
+      });
+      expect(gemModelsRes.status).toBe(200);
+      const gemModels = (await gemModelsRes.json()) as { models: Array<{ baseModelId: string }> };
+      expect(gemModels.models.map((m) => m.baseModelId)).toEqual(["gpt-5.6-sol", "group/fast"]);
+
+      // Legacy origin flagged because /v1/models had no X-Raven-Capabilities
+      expect(edgeService.listOrigins()[0]?.legacy_no_compression).toBe(true);
+
+      const sseRes = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          stream: true,
+          messages: [{ role: "user", content: "stream" }],
+        }),
+      });
+      expect(sseRes.status).toBe(200);
+      const text = await sseRes.text();
+      expect(text).toContain("data: [DONE]");
+      expect(edgeService.listOrigins()[0]?.inflight).toBe(0);
+
+      // Local count_tokens returns sentinel 1 when metadata lacks capabilities
+      const countRes = await edgeApp.request("/v1/messages/count_tokens", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "group/fast",
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+      expect(countRes.status).toBe(200);
+      expect(await countRes.json()).toEqual({ input_tokens: 1 });
+    } finally {
+      edgeService.stop();
+    }
+  });
+
+  test("hybrid mode prioritizes ready local in-process and logs exactly one request_end", async () => {
+    const { state } = await import("../../src/lib/state");
+    const origFetch = globalThis.fetch;
+    const origToken = state.copilotToken;
+    const origAccount = state.accountType;
+    let remoteCalled = 0;
+
+    replaceCopilotCatalog(
+      db,
+      [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+      Date.now(),
+    );
+    state.copilotToken = "synthetic-local-jwt";
+    state.accountType = "individual";
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          id: "cmpl_local_1",
+          object: "chat.completion",
+          model: "gpt-5.6-sol",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "from local" },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "hybrid",
+      probeIntervalMs: 0,
+      getLocalModels: () => [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+      fetchImpl: async (url) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+            }),
+            { status: 200, headers: { "x-raven-version": "4.1.0" } },
+          );
+        }
+        if (url.endsWith("/health")) {
+          return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        }
+        remoteCalled++;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await edgeService.start();
+    edgeService.setLocalState({
+      ready: true,
+      models: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+    });
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-11112222",
+    });
+    await edgeService.probeOrigin("jp4");
+    await edgeService.updateConfig({ strategy: "auto", origin_order: ["jp4", "local"] });
+
+    const edgeApp = createApp({ db, runtimeMode: "hybrid", edgeService });
+    const endEvents: LogEvent[] = [];
+    const listener = (ev: LogEvent) => {
+      if (ev.type === "request_end") endEvents.push(ev);
+    };
+    logEmitter.on("log", listener);
+
+    try {
+      const res = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLIENT_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5.6-sol", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(200);
+      expect(remoteCalled).toBe(0);
+      expect(endEvents).toHaveLength(1);
+      expect(endEvents[0]?.data?.originId).toBe("local");
+      expect(endEvents[0]?.data?.codec).toBe("in-process");
+      const rows = db.query("SELECT origin_id, codec FROM requests").all() as Array<{
+        origin_id: string | null;
+        codec: string | null;
+      }>;
+      expect(rows).toEqual([{ origin_id: "local", codec: "in-process" }]);
+    } finally {
+      logEmitter.off("log", listener);
+      edgeService.stop();
+      globalThis.fetch = origFetch;
+      state.copilotToken = origToken;
+      state.accountType = origAccount;
+    }
+  });
+});

@@ -5,6 +5,12 @@ import { generateRequestId } from "../util/id";
 export type RequestFormat =
   "openai" | "anthropic" | "responses" | "systemone" | "decisions" | "images" | "gemini";
 
+export interface RequestOutcome {
+  level: "info" | "error";
+  msg: string;
+  data: Record<string, unknown>;
+}
+
 export interface RequestContext {
   clientIP?: string | null;
   peerIP?: string | null;
@@ -12,6 +18,8 @@ export interface RequestContext {
   signal?: AbortSignal;
   requestedModel?: string;
   upstreamProtocol?: Exclude<RequestFormat, "gemini">;
+  emitLogs?: boolean;
+  onComplete?: (outcome: RequestOutcome) => void;
   requestId: string;
   startTime: number;
   format: RequestFormat;

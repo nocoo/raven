@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isContainerWebEnabled,
+  type ManagedChild,
   resolveContainerServices,
+  resolveHealthcheckUrls,
   runHealthcheck,
+  type ShutdownSignal,
   supervise,
   validateRuntimeEnvironment,
-  type ManagedChild,
-  type ShutdownSignal,
 } from "../container-entrypoint";
 
 function deferred(): {
@@ -153,6 +155,20 @@ describe("container entrypoint", () => {
       "/app/packages/dashboard/node_modules/next/dist/bin/next",
       "start",
     ]);
+
+    // RAVEN_WEB=0 omits dashboard service and probes proxy health only
+    expect(isContainerWebEnabled({})).toBe(true);
+    expect(isContainerWebEnabled({ RAVEN_WEB: "1" })).toBe(true);
+    expect(isContainerWebEnabled({ RAVEN_WEB: "0" })).toBe(false);
+    expect(isContainerWebEnabled({ RAVEN_WEB: "false" })).toBe(false);
+    expect(resolveHealthcheckUrls({ RAVEN_WEB: "0" })).toEqual(["http://127.0.0.1:7024/health"]);
+    expect(resolveHealthcheckUrls({ RAVEN_WEB: "1" })).toHaveLength(2);
+    expect(resolveContainerServices("/app", true, "/app/raven", false).map((s) => s.name)).toEqual([
+      "proxy",
+    ]);
+    expect(resolveContainerServices("/app", false, "/app/raven", false).map((s) => s.name)).toEqual(
+      ["proxy"],
+    );
   });
 
   test("runHealthcheck returns 0 when all probes succeed and 1 on failure", async () => {

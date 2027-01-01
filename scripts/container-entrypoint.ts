@@ -22,10 +22,20 @@ export interface Service {
 }
 
 const SHUTDOWN_GRACE_MS = 10_000;
-const HEALTHCHECK_URLS = [
-  "http://127.0.0.1:7024/health",
-  "http://127.0.0.1:7023/api/auth/config",
-] as const;
+const PROXY_HEALTHCHECK_URL = "http://127.0.0.1:7024/health";
+const HEALTHCHECK_URLS = [PROXY_HEALTHCHECK_URL, "http://127.0.0.1:7023/api/auth/config"] as const;
+
+export function isContainerWebEnabled(environment: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = environment.RAVEN_WEB?.trim().toLowerCase();
+  if (raw === "0" || raw === "false") return false;
+  return true;
+}
+
+export function resolveHealthcheckUrls(
+  environment: NodeJS.ProcessEnv = process.env,
+): readonly string[] {
+  return isContainerWebEnabled(environment) ? HEALTHCHECK_URLS : [PROXY_HEALTHCHECK_URL];
+}
 
 export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv): string | null {
   const internalKey = environment.RAVEN_INTERNAL_KEY ?? "";
@@ -36,30 +46,35 @@ export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv): stri
   return null;
 }
 
-export function resolveAotServices(execPath = process.execPath): Service[] {
-  return [
+export function resolveAotServices(execPath = process.execPath, webEnabled = true): Service[] {
+  const services: Service[] = [
     {
       name: "proxy",
       cwd: "/app",
       command: [execPath, "--proxy"],
     },
-    {
+  ];
+  if (webEnabled) {
+    services.push({
       name: "dashboard",
       cwd: "/app/dashboard/packages/dashboard",
       command: ["/usr/local/bin/node", "/app/dashboard/packages/dashboard/server.js"],
       env: { HOSTNAME: "0.0.0.0", PORT: "7023" },
-    },
-  ];
+    });
+  }
+  return services;
 }
 
-export function resolveLegacyServices(root: string): Service[] {
-  return [
+export function resolveLegacyServices(root: string, webEnabled = true): Service[] {
+  const services: Service[] = [
     {
       name: "proxy",
       cwd: resolve(root, "packages/proxy"),
       command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
     },
-    {
+  ];
+  if (webEnabled) {
+    services.push({
       name: "dashboard",
       cwd: root,
       command: [
@@ -72,16 +87,18 @@ export function resolveLegacyServices(root: string): Service[] {
         "-p",
         "7023",
       ],
-    },
-  ];
+    });
+  }
+  return services;
 }
 
 export function resolveContainerServices(
   root: string,
   isAot: boolean,
   execPath = process.execPath,
+  webEnabled = true,
 ): Service[] {
-  return isAot ? resolveAotServices(execPath) : resolveLegacyServices(root);
+  return isAot ? resolveAotServices(execPath, webEnabled) : resolveLegacyServices(root, webEnabled);
 }
 
 export async function runHealthcheck(
@@ -221,7 +238,8 @@ export async function main(): Promise<number> {
     console.error(environmentError);
     return 1;
   }
-  warnForDashboardAuth(process.env);
+  const webEnabled = isContainerWebEnabled(process.env);
+  if (webEnabled) warnForDashboardAuth(process.env);
 
   process.umask(0o077);
   try {
@@ -234,8 +252,8 @@ export async function main(): Promise<number> {
   }
 
   const services = feature("RAVEN_CONTAINER_AOT")
-    ? resolveAotServices()
-    : resolveLegacyServices(resolve(import.meta.dir, ".."));
+    ? resolveAotServices(process.execPath, webEnabled)
+    : resolveLegacyServices(resolve(import.meta.dir, ".."), webEnabled);
 
   const children: ManagedChild[] = [];
   const shutdown = installShutdownSignal();
@@ -253,7 +271,7 @@ export async function main(): Promise<number> {
 if (import.meta.main) {
   const mode = process.argv[2];
   if (mode === "--healthcheck") {
-    process.exitCode = await runHealthcheck();
+    process.exitCode = await runHealthcheck(resolveHealthcheckUrls(process.env));
   } else if (mode === "--tokenizer-worker") {
     const { createInterface } = await import("node:readline");
     const { runWorkerLines } = await import("../packages/proxy/src/lib/tokenizer-worker");

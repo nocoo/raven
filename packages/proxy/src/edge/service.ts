@@ -1,0 +1,1002 @@
+import type { Database } from "bun:sqlite";
+import type { CatalogModel } from "../core/api-types";
+import {
+  createEdgeGroup,
+  createEdgeOrigin,
+  deleteEdgeGroup,
+  deleteEdgeOrigin,
+  type EdgeConfig,
+  type EdgeGroupRecord,
+  getEdgeConfig,
+  getEdgeGroup,
+  getEdgeLocalEnabled,
+  getEdgeOrigin,
+  isLoopbackOriginUrl,
+  listEdgeGroups,
+  listEdgeOrigins,
+  normalizeEdgeOriginUrl,
+  setEdgeConfig,
+  setEdgeLocalEnabled,
+  updateEdgeGroup,
+  updateEdgeOrigin,
+} from "../db/edge";
+import { type EdgeSecretStore, redactKeyPrefix } from "../lib/edge-secrets";
+import { ApiError, type ClientInputError } from "../lib/error";
+import { RAVEN_VERSION, type RuntimeMode } from "../lib/version";
+import {
+  type EdgeFetchFn,
+  type EdgeSendMetrics,
+  OriginKnownHashCache,
+  probeRemoteOrigin,
+} from "../upstream/edge-client";
+import {
+  aggregateEdgeModels,
+  aggregateGeminiModels,
+  computeNegotiatedCodecSummary,
+} from "./catalog";
+import {
+  checkOriginModelEligibility,
+  classifyOriginRunnability,
+  computeCooldown,
+  EdgeSessionStore,
+  type EligibleCandidate,
+  selectCandidate,
+  type SelectionResult,
+  updateEwmaTtft,
+} from "./scheduler";
+import {
+  type EdgeAggregatedModel,
+  type EdgeCompressionStats,
+  type EdgeOriginPublicStatus,
+  type EdgeRouteKind,
+  type EdgeSendSnapshot,
+  type EdgeSessionEntry,
+  type EdgeStatusSnapshot,
+  emptyCapabilities,
+  isNativeRoute,
+  type OriginCapabilities,
+  type OriginRuntimeSnapshot,
+} from "./types";
+
+const DEFAULT_PROBE_INTERVAL_MS = 10 * 60 * 1000;
+
+export interface EdgeServiceDeps {
+  db: Database;
+  secretStore: EdgeSecretStore;
+  runtimeMode: RuntimeMode;
+  fetchImpl?: EdgeFetchFn;
+  getLocalModels?: () => CatalogModel[];
+  reconnectLocal?: () => Promise<void>;
+  now?: () => number;
+  probeIntervalMs?: number;
+}
+
+export interface AddOriginRequest {
+  id: string;
+  name: string;
+  url: string;
+  api_key: string;
+  enabled?: boolean;
+}
+
+export interface UpdateOriginRequest {
+  name?: string;
+  url?: string;
+  api_key?: string;
+  enabled?: boolean;
+}
+
+export interface CreateGroupRequest {
+  id: string;
+  name: string;
+  models: string[];
+  enabled?: boolean;
+}
+
+export interface UpdateGroupRequest {
+  name?: string;
+  models?: string[];
+  enabled?: boolean;
+}
+
+function localCapabilities(): OriginCapabilities {
+  return {
+    server_version: RAVEN_VERSION,
+    decompress: [],
+    codecs: [],
+    pre_dispatch_marker: true,
+  };
+}
+
+export class EdgeService {
+  private readonly db: Database;
+  private readonly secretStore: EdgeSecretStore;
+  readonly runtimeMode: RuntimeMode;
+  readonly fetchImpl: EdgeFetchFn | undefined;
+  private readonly getLocalModelsFn: (() => CatalogModel[]) | undefined;
+  private readonly reconnectLocalFn: (() => Promise<void>) | undefined;
+  private readonly now: () => number;
+  private readonly probeIntervalMs: number;
+
+  private configMutex: Promise<unknown> = Promise.resolve();
+  private readonly origins = new Map<string, OriginRuntimeSnapshot>();
+  private readonly secrets = new Map<string, string>();
+  private readonly knownHashes = new Map<
+    string,
+    { revision: number; cache: OriginKnownHashCache }
+  >();
+  private readonly sessions = new EdgeSessionStore();
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  private stats = {
+    requests: 0,
+    plainBytes: 0,
+    wireBytes: 0,
+    casRequests: 0,
+    casReusedRefs: 0,
+    casTotalRefs: 0,
+  };
+
+  constructor(deps: EdgeServiceDeps) {
+    this.db = deps.db;
+    this.secretStore = deps.secretStore;
+    this.runtimeMode = deps.runtimeMode;
+    this.fetchImpl = deps.fetchImpl;
+    this.getLocalModelsFn = deps.getLocalModels;
+    this.reconnectLocalFn = deps.reconnectLocal;
+    this.now = deps.now ?? Date.now;
+    this.probeIntervalMs = deps.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS;
+  }
+
+  get enabled(): boolean {
+    return this.runtimeMode === "hybrid" || this.runtimeMode === "edge";
+  }
+
+  private withConfigMutex<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.configMutex.then(task, task);
+    this.configMutex = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  async start(): Promise<void> {
+    const loadedSecrets = await this.secretStore.load();
+    this.secrets.clear();
+    for (const [id, key] of Object.entries(loadedSecrets)) {
+      this.secrets.set(id, key);
+    }
+
+    this.origins.clear();
+    if (this.runtimeMode === "hybrid") {
+      const localEnabled = getEdgeLocalEnabled(this.db);
+      const localModels = this.getLocalModelsFn?.() ?? [];
+      this.origins.set("local", {
+        id: "local",
+        name: "Local Copilot",
+        url: null,
+        transport: "in-process",
+        enabled: localEnabled,
+        key_prefix: null,
+        revision: 1,
+        state: !localEnabled ? "disabled" : localModels.length > 0 ? "ready" : "error",
+        last_error: !localEnabled
+          ? null
+          : localModels.length > 0
+            ? null
+            : "Local Copilot initializing",
+        cooldown_until: null,
+        cooldown_is_retry_after: false,
+        consecutive_failures: 0,
+        inflight: 0,
+        ewma_ttft_ms: null,
+        last_probed_at: localModels.length > 0 ? this.now() : null,
+        models: localModels,
+        capabilities: localCapabilities(),
+      });
+    }
+
+    for (const rec of listEdgeOrigins(this.db)) {
+      const hasSecret = this.secrets.has(rec.id);
+      this.origins.set(rec.id, {
+        id: rec.id,
+        name: rec.name,
+        url: rec.url,
+        transport: "http",
+        enabled: rec.enabled,
+        key_prefix: rec.key_prefix,
+        revision: rec.revision,
+        state: !rec.enabled ? "disabled" : "error",
+        last_error: !rec.enabled ? null : hasSecret ? "Pending probe" : "Missing API key secret",
+        cooldown_until: null,
+        cooldown_is_retry_after: false,
+        consecutive_failures: 0,
+        inflight: 0,
+        ewma_ttft_ms: null,
+        last_probed_at: null,
+        models: [],
+        capabilities: emptyCapabilities(),
+      });
+    }
+
+    if (this.enabled) {
+      void this.probeAllEnabledRemotes();
+      if (this.probeIntervalMs > 0) {
+        this.refreshTimer = setInterval(() => {
+          void this.probeAllEnabledRemotes();
+        }, this.probeIntervalMs);
+        this.refreshTimer.unref?.();
+      }
+    }
+  }
+
+  stop(): void {
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+  }
+
+  setLocalState(update: { ready?: boolean; error?: string | null; models?: CatalogModel[] }): void {
+    const local = this.origins.get("local");
+    if (!local) return;
+    if (update.models !== undefined) {
+      local.models = [...update.models];
+    }
+    if (!local.enabled) {
+      local.state = "disabled";
+      local.last_error = null;
+      return;
+    }
+    if (update.ready === true) {
+      local.state = "ready";
+      local.last_error = null;
+      local.consecutive_failures = 0;
+      local.cooldown_until = null;
+      local.cooldown_is_retry_after = false;
+      local.last_probed_at = this.now();
+    } else if (update.error !== undefined && update.error !== null) {
+      local.state = "error";
+      local.last_error = update.error;
+    }
+  }
+
+  syncLocalModels(models: CatalogModel[]): void {
+    const local = this.origins.get("local");
+    if (!local) return;
+    local.models = [...models];
+    if (local.enabled && local.state === "ready") {
+      local.last_probed_at = this.now();
+    }
+  }
+
+  private toPublicOrigin(
+    origin: OriginRuntimeSnapshot,
+    config: EdgeConfig,
+  ): EdgeOriginPublicStatus {
+    const negotiated = computeNegotiatedCodecSummary(
+      origin.transport,
+      origin.url,
+      origin.capabilities,
+      config.compression,
+    );
+    const isLegacyRemote =
+      origin.transport === "http" &&
+      origin.url !== null &&
+      !isLoopbackOriginUrl(origin.url) &&
+      origin.last_probed_at !== null &&
+      origin.capabilities.decompress.length === 0;
+
+    return {
+      id: origin.id,
+      name: origin.name,
+      url: origin.url,
+      transport: origin.transport,
+      enabled: origin.enabled,
+      key_prefix: origin.key_prefix,
+      revision: origin.revision,
+      state: origin.state,
+      last_error: origin.last_error,
+      cooldown_until: origin.cooldown_until,
+      inflight: origin.inflight,
+      ewma_ttft_ms: origin.ewma_ttft_ms,
+      last_probed_at: origin.last_probed_at,
+      model_count: origin.models.length,
+      server_version: origin.capabilities.server_version,
+      capabilities: {
+        server_version: origin.capabilities.server_version,
+        decompress: [...origin.capabilities.decompress],
+        codecs: [...origin.capabilities.codecs],
+        pre_dispatch_marker: origin.capabilities.pre_dispatch_marker,
+      },
+      negotiated_codec: negotiated,
+      legacy_no_compression: isLegacyRemote,
+    };
+  }
+
+  private orderedOrigins(config: EdgeConfig): OriginRuntimeSnapshot[] {
+    const out: OriginRuntimeSnapshot[] = [];
+    const seen = new Set<string>();
+    for (const id of config.origin_order) {
+      const origin = this.origins.get(id);
+      if (origin && !seen.has(id)) {
+        seen.add(id);
+        out.push(origin);
+      }
+    }
+    for (const origin of this.origins.values()) {
+      if (!seen.has(origin.id)) {
+        seen.add(origin.id);
+        out.push(origin);
+      }
+    }
+    return out;
+  }
+
+  getCompressionStats(): EdgeCompressionStats {
+    const savedPct =
+      this.stats.plainBytes > 0
+        ? Math.max(
+            0,
+            Math.round(
+              ((this.stats.plainBytes - this.stats.wireBytes) / this.stats.plainBytes) * 1000,
+            ) / 10,
+          )
+        : 0;
+    const casHitRate =
+      this.stats.casTotalRefs > 0
+        ? Math.round((this.stats.casReusedRefs / this.stats.casTotalRefs) * 1000) / 10
+        : 0;
+    return {
+      requests: this.stats.requests,
+      plain_bytes: this.stats.plainBytes,
+      wire_bytes: this.stats.wireBytes,
+      saved_pct: savedPct,
+      cas_requests: this.stats.casRequests,
+      cas_reused_refs: this.stats.casReusedRefs,
+      cas_total_refs: this.stats.casTotalRefs,
+      cas_hit_rate: casHitRate,
+    };
+  }
+
+  getConfig(): EdgeConfig {
+    return getEdgeConfig(this.db);
+  }
+
+  getStatus(): EdgeStatusSnapshot {
+    const config = this.getConfig();
+    const origins = this.orderedOrigins(config).map((o) => this.toPublicOrigin(o, config));
+    const ready = origins.some(
+      (o) => (o.state === "ready" || o.state === "cooling") && o.model_count > 0,
+    );
+    this.sessions.pruneExpired(this.now());
+    return {
+      runtime_mode: this.runtimeMode,
+      edge_version: RAVEN_VERSION,
+      enabled: this.enabled,
+      ready,
+      config,
+      origins,
+      active_sessions: this.sessions.size,
+      compression_stats: this.getCompressionStats(),
+    };
+  }
+
+  listOrigins(): EdgeOriginPublicStatus[] {
+    const config = this.getConfig();
+    return this.orderedOrigins(config).map((o) => this.toPublicOrigin(o, config));
+  }
+
+  async updateConfig(patch: unknown): Promise<EdgeConfig> {
+    this.assertEdgeEnabled();
+    return this.withConfigMutex(async () =>
+      setEdgeConfig(this.db, patch, { preserveLocalIndex: this.runtimeMode === "edge" }),
+    );
+  }
+
+  async addOrigin(input: AddOriginRequest): Promise<EdgeOriginPublicStatus> {
+    this.assertEdgeEnabled();
+    const apiKey = typeof input.api_key === "string" ? input.api_key.trim() : "";
+    if (!apiKey) {
+      throw new ApiError("api_key is required", "validation_error", 400);
+    }
+    return this.withConfigMutex(async () => {
+      const record = createEdgeOrigin(this.db, {
+        id: input.id,
+        name: input.name,
+        url: input.url,
+        key_prefix: redactKeyPrefix(apiKey),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      });
+      try {
+        await this.secretStore.set(record.id, apiKey);
+      } catch (err) {
+        deleteEdgeOrigin(this.db, record.id);
+        throw err;
+      }
+      this.secrets.set(record.id, apiKey);
+      const runtime: OriginRuntimeSnapshot = {
+        id: record.id,
+        name: record.name,
+        url: record.url,
+        transport: "http",
+        enabled: record.enabled,
+        key_prefix: record.key_prefix,
+        revision: record.revision,
+        state: record.enabled ? "error" : "disabled",
+        last_error: record.enabled ? "Pending probe" : null,
+        cooldown_until: null,
+        cooldown_is_retry_after: false,
+        consecutive_failures: 0,
+        inflight: 0,
+        ewma_ttft_ms: null,
+        last_probed_at: null,
+        models: [],
+        capabilities: emptyCapabilities(),
+      };
+      this.origins.set(record.id, runtime);
+      if (record.enabled) {
+        void this.probeOrigin(record.id);
+      }
+      return this.toPublicOrigin(runtime, this.getConfig());
+    });
+  }
+
+  async updateOrigin(id: string, patch: UpdateOriginRequest): Promise<EdgeOriginPublicStatus> {
+    this.assertEdgeEnabled();
+    return this.withConfigMutex(async () => {
+      if (id === "local") {
+        if (this.runtimeMode === "edge") {
+          throw new ApiError(
+            "Local origin is unavailable in edge-only mode",
+            "mode_unsupported",
+            409,
+          );
+        }
+        if (
+          patch.name !== undefined ||
+          patch.url !== undefined ||
+          patch.api_key !== undefined ||
+          typeof patch.enabled !== "boolean"
+        ) {
+          throw new ApiError(
+            'Only "enabled" can be updated on built-in "local" origin',
+            "validation_error",
+            400,
+          );
+        }
+        setEdgeLocalEnabled(this.db, patch.enabled);
+        const local = this.origins.get("local");
+        if (!local) throw new ApiError("Local origin not initialized", "not_found", 404);
+        local.enabled = patch.enabled;
+        if (!patch.enabled) {
+          local.state = "disabled";
+          local.last_error = null;
+          this.sessions.invalidateOrigin("local");
+        } else if (local.models.length > 0) {
+          local.state = "ready";
+          local.last_error = null;
+        } else {
+          local.state = "error";
+          local.last_error = "Local Copilot catalog not loaded";
+        }
+        return this.toPublicOrigin(local, this.getConfig());
+      }
+
+      const existing = getEdgeOrigin(this.db, id);
+      if (!existing) {
+        throw new ApiError(`Origin "${id}" not found`, "not_found", 404);
+      }
+
+      const normalizedNextUrl =
+        patch.url !== undefined ? normalizeEdgeOriginUrl(patch.url) : existing.url;
+      const urlChanged = normalizedNextUrl !== existing.url;
+      const nextKey = patch.api_key !== undefined ? patch.api_key.trim() : undefined;
+      if (urlChanged && (!nextKey || nextKey.length === 0)) {
+        throw new ApiError(
+          "Changing origin URL requires a replacement api_key",
+          "destination_change_requires_key",
+          400,
+        );
+      }
+      if (patch.api_key !== undefined && (!nextKey || nextKey.length === 0)) {
+        throw new ApiError("api_key must not be empty", "validation_error", 400);
+      }
+
+      const keyChanged = nextKey !== undefined;
+      const enabledChanged = patch.enabled !== undefined && patch.enabled !== existing.enabled;
+      const bumpRevision = urlChanged || keyChanged || enabledChanged;
+
+      if (keyChanged && nextKey) {
+        await this.secretStore.set(id, nextKey);
+        this.secrets.set(id, nextKey);
+      }
+
+      const updated = updateEdgeOrigin(this.db, id, {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(urlChanged ? { url: normalizedNextUrl } : {}),
+        ...(keyChanged && nextKey ? { key_prefix: redactKeyPrefix(nextKey) } : {}),
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        bumpRevision,
+      });
+
+      const runtime = this.origins.get(id);
+      if (runtime) {
+        runtime.name = updated.name;
+        runtime.url = updated.url;
+        runtime.enabled = updated.enabled;
+        runtime.key_prefix = updated.key_prefix;
+        runtime.revision = updated.revision;
+        if (bumpRevision) {
+          this.knownHashes.delete(id);
+          this.sessions.invalidateOrigin(id);
+          runtime.models = [];
+          runtime.capabilities = emptyCapabilities();
+          runtime.cooldown_until = null;
+          runtime.cooldown_is_retry_after = false;
+          runtime.consecutive_failures = 0;
+          runtime.last_probed_at = null;
+          runtime.state = updated.enabled ? "error" : "disabled";
+          runtime.last_error = updated.enabled ? "Pending probe" : null;
+          if (updated.enabled) {
+            void this.probeOrigin(id);
+          }
+        }
+        return this.toPublicOrigin(runtime, this.getConfig());
+      }
+      throw new ApiError(`Origin "${id}" not found in runtime`, "not_found", 404);
+    });
+  }
+
+  async removeOrigin(id: string): Promise<void> {
+    this.assertEdgeEnabled();
+    await this.withConfigMutex(async () => {
+      const deleted = deleteEdgeOrigin(this.db, id);
+      if (!deleted) {
+        throw new ApiError(`Origin "${id}" not found`, "not_found", 404);
+      }
+      await this.secretStore.delete(id);
+      this.secrets.delete(id);
+      this.origins.delete(id);
+      this.knownHashes.delete(id);
+      this.sessions.invalidateOrigin(id);
+    });
+  }
+
+  async probeOrigin(id: string): Promise<EdgeOriginPublicStatus> {
+    this.assertEdgeEnabled();
+    const origin = this.origins.get(id);
+    if (!origin) {
+      throw new ApiError(`Origin "${id}" not found`, "not_found", 404);
+    }
+    if (id === "local") {
+      if (this.getLocalModelsFn) {
+        this.syncLocalModels(this.getLocalModelsFn());
+      }
+      return this.toPublicOrigin(origin, this.getConfig());
+    }
+    if (!origin.enabled) {
+      return this.toPublicOrigin(origin, this.getConfig());
+    }
+    const apiKey = this.secrets.get(id);
+    if (!apiKey || !origin.url) {
+      origin.state = "error";
+      origin.last_error = "Missing API key secret";
+      return this.toPublicOrigin(origin, this.getConfig());
+    }
+
+    const snapRevision = origin.revision;
+    const snapUrl = origin.url;
+    const cfg = this.getConfig();
+    const res = await probeRemoteOrigin({
+      url: snapUrl,
+      apiKey,
+      timeoutMs: cfg.connect_timeout_ms,
+      ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+      now: this.now,
+    });
+
+    // Discard late probe result if origin was removed or revision advanced
+    const current = this.origins.get(id);
+    if (!current || current.revision !== snapRevision) {
+      return current
+        ? this.toPublicOrigin(current, this.getConfig())
+        : this.toPublicOrigin(origin, cfg);
+    }
+
+    current.last_probed_at = this.now();
+    if (res.ok) {
+      current.models = res.models;
+      current.capabilities = res.capabilities;
+      current.last_error = null;
+      current.consecutive_failures = 0;
+      current.cooldown_until = null;
+      current.cooldown_is_retry_after = false;
+      current.state = current.enabled ? "ready" : "disabled";
+    } else {
+      current.last_error = res.error;
+      if (res.isAuthError || current.models.length === 0) {
+        current.state = "error";
+      } else {
+        current.consecutive_failures++;
+        const cd = computeCooldown({
+          consecutiveFailures: current.consecutive_failures,
+          cooldownSec: cfg.cooldown_sec,
+          rateLimitCooldownSec: cfg.rate_limit_cooldown_sec,
+          status: res.status,
+          now: this.now(),
+        });
+        current.state = "cooling";
+        current.cooldown_until = this.now() + cd.cooldownMs;
+        current.cooldown_is_retry_after = cd.isRetryAfter;
+      }
+    }
+    return this.toPublicOrigin(current, this.getConfig());
+  }
+
+  async probeAllEnabledRemotes(): Promise<void> {
+    const ids = [...this.origins.values()]
+      .filter((o) => o.transport === "http" && o.enabled)
+      .map((o) => o.id);
+    await Promise.all(ids.map((id) => this.probeOrigin(id).catch(() => undefined)));
+  }
+
+  async resetOrigin(id: string): Promise<EdgeOriginPublicStatus> {
+    this.assertEdgeEnabled();
+    const origin = this.origins.get(id);
+    if (!origin) {
+      throw new ApiError(`Origin "${id}" not found`, "not_found", 404);
+    }
+    if (!origin.enabled) {
+      return this.toPublicOrigin(origin, this.getConfig());
+    }
+    origin.consecutive_failures = 0;
+    origin.cooldown_until = null;
+    origin.cooldown_is_retry_after = false;
+    if (origin.models.length > 0 && origin.state === "cooling") {
+      origin.state = "ready";
+      origin.last_error = null;
+      return this.toPublicOrigin(origin, this.getConfig());
+    }
+    if (origin.transport === "http") {
+      return this.probeOrigin(id);
+    }
+    if (origin.models.length > 0) {
+      origin.state = "ready";
+      origin.last_error = null;
+    }
+    return this.toPublicOrigin(origin, this.getConfig());
+  }
+
+  async reconnectLocal(): Promise<EdgeOriginPublicStatus> {
+    this.assertEdgeEnabled();
+    if (this.runtimeMode !== "hybrid") {
+      throw new ApiError(
+        "Local Copilot reconnect is only available in hybrid mode",
+        "mode_unsupported",
+        409,
+      );
+    }
+    if (this.reconnectLocalFn) {
+      await this.reconnectLocalFn();
+    }
+    const local = this.origins.get("local");
+    if (!local) throw new ApiError("Local origin not initialized", "not_found", 404);
+    return this.toPublicOrigin(local, this.getConfig());
+  }
+
+  async refreshModels(): Promise<EdgeAggregatedModel[]> {
+    this.assertEdgeEnabled();
+    if (this.getLocalModelsFn) {
+      this.syncLocalModels(this.getLocalModelsFn());
+    }
+    await this.probeAllEnabledRemotes();
+    return this.listAggregatedModels();
+  }
+
+  listAggregatedModels(): EdgeAggregatedModel[] {
+    const config = this.getConfig();
+    return aggregateEdgeModels(this.orderedOrigins(config), listEdgeGroups(this.db)).models;
+  }
+
+  listGeminiModels(): CatalogModel[] {
+    const config = this.getConfig();
+    return aggregateGeminiModels(this.orderedOrigins(config), listEdgeGroups(this.db));
+  }
+
+  getAllKnownRawModelIds(): Set<string> {
+    const out = new Set<string>();
+    for (const origin of this.origins.values()) {
+      for (const model of origin.models) out.add(model.id);
+    }
+    return out;
+  }
+
+  findCatalogModelMetadata(modelId: string): CatalogModel | null {
+    const config = this.getConfig();
+    for (const origin of this.orderedOrigins(config)) {
+      if (!origin.enabled || origin.state === "disabled") continue;
+      const found = origin.models.find((m) => m.id === modelId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  listGroups(): EdgeGroupRecord[] {
+    return listEdgeGroups(this.db);
+  }
+
+  async createGroup(input: CreateGroupRequest): Promise<EdgeGroupRecord> {
+    this.assertEdgeEnabled();
+    return this.withConfigMutex(async () => {
+      const externalId = `group/${input.id.trim()}`;
+      if (this.getAllKnownRawModelIds().has(externalId)) {
+        throw new ApiError(
+          `Group ID "${externalId}" collides with a known raw model ID`,
+          "validation_error",
+          400,
+        );
+      }
+      return createEdgeGroup(this.db, input);
+    });
+  }
+
+  async updateGroup(id: string, patch: UpdateGroupRequest): Promise<EdgeGroupRecord> {
+    this.assertEdgeEnabled();
+    return this.withConfigMutex(async () => updateEdgeGroup(this.db, id, patch));
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    this.assertEdgeEnabled();
+    await this.withConfigMutex(async () => {
+      const deleted = deleteEdgeGroup(this.db, id);
+      if (!deleted) throw new ApiError(`Group "${id}" not found`, "not_found", 404);
+    });
+  }
+
+  listSessions(): EdgeSessionEntry[] {
+    return this.sessions.list(this.now());
+  }
+
+  clearSessions(): number {
+    return this.sessions.clear();
+  }
+
+  // --- Data-plane scheduling helpers ---
+
+  resolveTarget(
+    requestedModel: string,
+    routeKind: EdgeRouteKind,
+  ): { isGroup: boolean; groupId: string | null; candidateModels: string[] } {
+    if (this.getAllKnownRawModelIds().has(requestedModel)) {
+      return { isGroup: false, groupId: null, candidateModels: [requestedModel] };
+    }
+    if (!requestedModel.startsWith("group/")) {
+      return { isGroup: false, groupId: null, candidateModels: [requestedModel] };
+    }
+    if (isNativeRoute(routeKind)) {
+      throw new ApiError(
+        "Edge model groups are not supported on native endpoints",
+        "native_group_unsupported",
+        400,
+      );
+    }
+    const groupId = requestedModel.slice("group/".length);
+    const group = getEdgeGroup(this.db, groupId);
+    if (!group) {
+      throw new ApiError(`Unknown model group "${requestedModel}"`, "not_found", 404);
+    }
+    if (!group.enabled) {
+      throw new ApiError(`Model group "${requestedModel}" is disabled`, "group_disabled", 400);
+    }
+    return { isGroup: true, groupId, candidateModels: [...group.models] };
+  }
+
+  buildEligibleCandidates(opts: {
+    candidateModels: readonly string[];
+    routeKind: EdgeRouteKind;
+    stream: boolean;
+    anthropicBeta?: string | null;
+    parsedBody?: unknown;
+  }): { candidates: EligibleCandidate[]; conversionClientError: ClientInputError | null } {
+    const config = this.getConfig();
+    const ordered = this.orderedOrigins(config);
+    const now = this.now();
+    const candidates: EligibleCandidate[] = [];
+    let firstConversionError: ClientInputError | null = null;
+    let nonConversionEligibleSeen = false;
+
+    for (let modelIndex = 0; modelIndex < opts.candidateModels.length; modelIndex++) {
+      const candidateModel = opts.candidateModels[modelIndex];
+      if (!candidateModel) continue;
+      for (const origin of ordered) {
+        const runnability = classifyOriginRunnability(origin, now);
+        if (runnability === "unavailable") continue;
+        const check = checkOriginModelEligibility({
+          origin,
+          candidateModel,
+          routeKind: opts.routeKind,
+          stream: opts.stream,
+          anthropicBeta: opts.anthropicBeta ?? null,
+          parsedBody: opts.parsedBody,
+          now,
+        });
+        if (check.eligible) {
+          nonConversionEligibleSeen = true;
+          candidates.push({
+            origin,
+            runnability,
+            modelIndex,
+            candidateModel,
+            resolvedModel: check.resolvedModel,
+          });
+        } else if (check.reason === "conversion_incompatible" && check.clientError) {
+          firstConversionError ??= check.clientError;
+        }
+      }
+    }
+
+    return {
+      candidates,
+      conversionClientError: nonConversionEligibleSeen ? null : firstConversionError,
+    };
+  }
+
+  pickNextCandidate(opts: {
+    candidates: readonly EligibleCandidate[];
+    routeKind: EdgeRouteKind;
+    sticky: { originId: string; model: string } | null;
+    excludeOriginIds?: ReadonlySet<string>;
+  }): SelectionResult {
+    const config = this.getConfig();
+    return selectCandidate({
+      candidates: opts.candidates,
+      strategy: config.strategy,
+      originOrder: config.origin_order,
+      routeKind: opts.routeKind,
+      sticky: opts.sticky,
+      ...(opts.excludeOriginIds ? { excludeOriginIds: opts.excludeOriginIds } : {}),
+      now: this.now(),
+    });
+  }
+
+  snapshotOriginForSend(
+    originId: string,
+  ): { snapshot: EdgeSendSnapshot; knownHashes: OriginKnownHashCache } | null {
+    const origin = this.origins.get(originId);
+    if (!origin || origin.transport !== "http" || !origin.url || !origin.enabled) return null;
+    const apiKey = this.secrets.get(originId);
+    if (!apiKey) return null;
+
+    let entry = this.knownHashes.get(originId);
+    if (!entry || entry.revision !== origin.revision) {
+      entry = { revision: origin.revision, cache: new OriginKnownHashCache() };
+      this.knownHashes.set(originId, entry);
+    }
+
+    return {
+      snapshot: {
+        originId: origin.id,
+        revision: origin.revision,
+        url: origin.url,
+        apiKey,
+        capabilities: {
+          server_version: origin.capabilities.server_version,
+          decompress: [...origin.capabilities.decompress],
+          codecs: [...origin.capabilities.codecs],
+          pre_dispatch_marker: origin.capabilities.pre_dispatch_marker,
+        },
+      },
+      knownHashes: entry.cache,
+    };
+  }
+
+  handleLegacyRollback(originId: string, revision: number): void {
+    const origin = this.origins.get(originId);
+    if (!origin || origin.revision !== revision) return;
+    origin.capabilities = {
+      ...origin.capabilities,
+      decompress: [],
+      codecs: [],
+    };
+    this.knownHashes.delete(originId);
+    void this.probeOrigin(originId);
+  }
+
+  beginInflight(originId: string): void {
+    const origin = this.origins.get(originId);
+    if (origin) origin.inflight++;
+  }
+
+  endInflight(originId: string): void {
+    const origin = this.origins.get(originId);
+    if (origin && origin.inflight > 0) origin.inflight--;
+  }
+
+  recordSuccess(originId: string, ttftMs: number | null, metrics?: EdgeSendMetrics): void {
+    const origin = this.origins.get(originId);
+    if (origin && origin.enabled) {
+      origin.consecutive_failures = 0;
+      origin.cooldown_until = null;
+      origin.cooldown_is_retry_after = false;
+      origin.last_error = null;
+      origin.state = "ready";
+      if (ttftMs !== null) {
+        origin.ewma_ttft_ms = updateEwmaTtft(origin.ewma_ttft_ms, ttftMs);
+      }
+    }
+    if (metrics) this.recordCompressionMetrics(metrics);
+  }
+
+  recordFailure(
+    originId: string,
+    opts: {
+      status?: number | null;
+      retryAfterHeader?: string | null;
+      isAuthError?: boolean;
+      errorMessage?: string;
+    },
+  ): void {
+    const origin = this.origins.get(originId);
+    if (!origin || !origin.enabled) return;
+    if (opts.status === 400 || opts.status === 404) return;
+    if (opts.isAuthError || opts.status === 401 || opts.status === 403) {
+      origin.state = "error";
+      origin.last_error = opts.errorMessage ?? `Authentication failed (${opts.status ?? 401})`;
+      this.sessions.invalidateOrigin(originId);
+      return;
+    }
+    const cfg = this.getConfig();
+    origin.consecutive_failures++;
+    const cd = computeCooldown({
+      consecutiveFailures: origin.consecutive_failures,
+      cooldownSec: cfg.cooldown_sec,
+      rateLimitCooldownSec: cfg.rate_limit_cooldown_sec,
+      status: opts.status ?? null,
+      retryAfterHeader: opts.retryAfterHeader ?? null,
+      now: this.now(),
+    });
+    origin.state = "cooling";
+    origin.cooldown_until = this.now() + cd.cooldownMs;
+    origin.cooldown_is_retry_after = cd.isRetryAfter;
+    if (opts.errorMessage) origin.last_error = opts.errorMessage;
+  }
+
+  recordCompressionMetrics(metrics: EdgeSendMetrics): void {
+    this.stats.requests++;
+    this.stats.plainBytes += metrics.plainBytes;
+    this.stats.wireBytes += metrics.wireBytes;
+    if (metrics.codec === "cas-v1+zstd") {
+      this.stats.casRequests++;
+      this.stats.casReusedRefs += metrics.casReusedRefs;
+      this.stats.casTotalRefs += metrics.casTotalRefs;
+    }
+  }
+
+  getSticky(sessionKey: string): { originId: string; model: string } | null {
+    const ttlMs = this.getConfig().session_ttl_sec * 1000;
+    return this.sessions.get(sessionKey, this.now(), ttlMs);
+  }
+
+  setSticky(
+    sessionKey: string,
+    originId: string,
+    model: string,
+    protocol: string,
+    target: string,
+  ): void {
+    const ttlMs = this.getConfig().session_ttl_sec * 1000;
+    this.sessions.set(sessionKey, { originId, model, protocol, target }, ttlMs, this.now());
+  }
+
+  private assertEdgeEnabled(): void {
+    if (!this.enabled) {
+      throw new ApiError(
+        "Raven Edge is disabled in proxy mode. Restart with --mode hybrid or --mode edge.",
+        "mode_unsupported",
+        409,
+      );
+    }
+  }
+}

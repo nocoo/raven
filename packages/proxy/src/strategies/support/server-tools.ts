@@ -425,29 +425,34 @@ export async function decorate(input: DecorateInput): Promise<Response> {
     const emitEnd = (error: unknown | null = null) => {
       const cancelled = error instanceof RequestCancelledError;
       const latencyMs = Math.round(performance.now() - ctx.startTime);
+      const level: "info" | "error" = error && !cancelled ? "error" : "info";
+      const msg = `${error ? (cancelled ? "cancelled" : "error") : "200"} ${model} ${latencyMs}ms (server-tools)`;
+      const data = {
+        ...requestIdentity(ctx),
+        model,
+        resolvedModel: response.model,
+        inputTokens: response.usage?.input_tokens ?? 0,
+        outputTokens: response.usage?.output_tokens ?? 0,
+        latencyMs,
+        ttftMs: null,
+        processingMs: null,
+        status: error ? (cancelled ? "cancelled" : "error") : "success",
+        statusCode: 200,
+        upstreamStatus: 200,
+        serverToolsUsed: true,
+        ...(getExtras?.() ?? {}),
+        stopReason: response.stop_reason,
+        ...(error ? { error: extractErrorDetails(error).errorDetail } : {}),
+      };
+      ctx.onComplete?.({ level, msg, data });
+      if (ctx.emitLogs === false) return;
       logEmitter.emitLog({
         ts: Date.now(),
-        level: error && !cancelled ? "error" : "info",
+        level,
         type: "request_end",
         requestId: ctx.requestId,
-        msg: `${error ? (cancelled ? "cancelled" : "error") : "200"} ${model} ${latencyMs}ms (server-tools)`,
-        data: {
-          ...requestIdentity(ctx),
-          model,
-          resolvedModel: response.model,
-          inputTokens: response.usage?.input_tokens ?? 0,
-          outputTokens: response.usage?.output_tokens ?? 0,
-          latencyMs,
-          ttftMs: null,
-          processingMs: null,
-          status: error ? (cancelled ? "cancelled" : "error") : "success",
-          statusCode: 200,
-          upstreamStatus: 200,
-          serverToolsUsed: true,
-          ...(getExtras?.() ?? {}),
-          stopReason: response.stop_reason,
-          ...(error ? { error: extractErrorDetails(error).errorDetail } : {}),
-        },
+        msg,
+        data,
       });
     };
     if (ctx.stream) return streamAnthropicResponse(c, response, emitEnd);
@@ -458,24 +463,30 @@ export async function decorate(input: DecorateInput): Promise<Response> {
     const cancelled = error instanceof RequestCancelledError;
     const latencyMs = Math.round(performance.now() - ctx.startTime);
     const { errorDetail, upstreamStatus, statusCode } = extractErrorDetails(error);
-    logEmitter.emitLog({
-      ts: Date.now(),
-      level: cancelled ? "info" : "error",
-      type: "request_end",
-      requestId: ctx.requestId,
-      msg: `${statusCode} ${model} ${latencyMs}ms (server-tools)`,
-      data: {
-        ...requestIdentity(ctx),
-        model,
-        latencyMs,
-        status: cancelled ? "cancelled" : "error",
-        statusCode,
-        upstreamStatus,
-        error: errorDetail,
-        serverToolsUsed: true,
-        ...(getExtras?.() ?? {}),
-      },
-    });
+    const level: "info" | "error" = cancelled ? "info" : "error";
+    const msg = `${statusCode} ${model} ${latencyMs}ms (server-tools)`;
+    const data = {
+      ...requestIdentity(ctx),
+      model,
+      latencyMs,
+      status: cancelled ? "cancelled" : "error",
+      statusCode,
+      upstreamStatus,
+      error: errorDetail,
+      serverToolsUsed: true,
+      ...(getExtras?.() ?? {}),
+    };
+    ctx.onComplete?.({ level, msg, data });
+    if (ctx.emitLogs !== false) {
+      logEmitter.emitLog({
+        ts: Date.now(),
+        level,
+        type: "request_end",
+        requestId: ctx.requestId,
+        msg,
+        data,
+      });
+    }
     throw error;
   }
 }

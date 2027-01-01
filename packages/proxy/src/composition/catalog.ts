@@ -68,7 +68,11 @@ export function refreshCopilotCatalog(db: Database, now = Date.now()): Promise<v
   return task;
 }
 
-export function startCopilotCatalogRefresh(db: Database, intervalMs = 60 * 60 * 1000): () => void {
+export function startCopilotCatalogRefresh(
+  db: Database,
+  intervalMs = 60 * 60 * 1000,
+  onUpdated?: (models: CatalogModel[]) => void,
+): () => void {
   let running = false;
   let stopped = false;
   const refresh = async () => {
@@ -76,6 +80,7 @@ export function startCopilotCatalogRefresh(db: Database, intervalMs = 60 * 60 * 
     running = true;
     try {
       await refreshCopilotCatalog(db);
+      onUpdated?.(getCopilotCatalog(db).models);
     } catch {
       /* The persisted error is visible in catalog status. */
     } finally {

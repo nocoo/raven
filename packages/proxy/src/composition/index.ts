@@ -277,8 +277,10 @@ export async function dispatch(
       stream: ctx.stream,
       ...(imageEndpoint ? { imageEndpoint } : {}),
     });
-    if (decision.kind === "reject")
+    if (decision.kind === "reject") {
+      c.header("X-Raven-Pre-Dispatch", "1");
       throw new ApiError(decision.message, decision.errorType, decision.status as 400 | 503);
+    }
     ctx.upstreamProtocol = decision.upstreamProtocol;
 
     const resolvedPayload = { ...payload, model: decision.model };
@@ -305,7 +307,12 @@ export async function dispatch(
     const strategy = buildStrategy(decision, deps);
 
     emitDispatchDebugLogs(ctx, payload, protocol, decision, preprocessed);
-    await checkRateLimit(state);
+    try {
+      await checkRateLimit(state);
+    } catch (err) {
+      c.header("X-Raven-Pre-Dispatch", "1");
+      throw err;
+    }
     disableRequestIdleTimeout(c.env);
 
     if (
