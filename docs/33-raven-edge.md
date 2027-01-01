@@ -91,11 +91,28 @@ AI Clients (Claude Code / Codex / Pi / Gemini CLI)
                GitHub Copilot          GitHub Copilot
 ```
 
-### 3.1 Runtime Mode Selection
+### 3.1 Runtime Mode & Independent Web/TUI Launch Control
 
-`loadConfig()` (`packages/proxy/src/config.ts`) resolves `runtimeMode`:
-- Precedence: `--mode <proxy|hybrid|edge>` > `RAVEN_MODE` > default `"proxy"`.
-- Invalid values fail fast with exit code `1`.
+Engine mode and UI surfaces are **orthogonal**: Web Dashboard (`:7023`) is an
+independent process communicating over `/api/*` with `RAVEN_PROXY_URL` +
+`RAVEN_INTERNAL_KEY`, exposing identical functionality to the TUI (`packages/tui`).
+
+- **Engine mode** (`loadConfig()` in `packages/proxy/src/config.ts`):
+  - Precedence: `--mode <proxy|hybrid|edge>` > `RAVEN_MODE` > default `"proxy"`.
+  - Invalid values fail fast with exit code `1`.
+- **Web toggle** (`--web` / `--no-web`, or `RAVEN_WEB=1|0`):
+  - `bun run start:proxy -- --mode <mode>` (and `bun run start:edge`): starts
+    the backend process only (**no Web** by default; auto-attaches embedded TUI
+    when interactive TTY unless `--no-tui` / `RAVEN_NO_TUI=1`). Pass `--web`
+    (or `RAVEN_WEB=1`) to also spawn the Web Dashboard alongside it.
+  - `bun run dev` / `bun run start` / Docker `scripts/container-entrypoint.ts`:
+    respects `RAVEN_WEB=0|1` (default `1` for full stack; when `RAVEN_WEB=0`,
+    only the backend runs and container healthcheck probes `:7024/health` only,
+    saving Next.js RAM).
+  - **Standalone UI attach**: Web Dashboard (`bun run start:dashboard` /
+    `dev:dashboard`) and standalone TUI (`bun run tui`) can always be started or
+    stopped independently against any running `proxy`, `hybrid`, or `edge`
+    instance.
 
 ### 3.2 Startup & Lifecycle
 
@@ -421,21 +438,73 @@ Both middlewares execute **after** `apiKeyAuth` and preserve `req.signal`.
   on overflow; `400` on corrupt stream; all rejections carry
   `X-Raven-Pre-Dispatch: 1`).
 
-### 6.2 Layer 2: Edge ↔ Server `cas-v1` Deduplication
+### 6.2 Layer 2: Version-Adaptive Negotiation & `cas-v1` Deduplication
 
-Remote `proxy` servers advertise `X-Raven-Capabilities:
-decompress=gzip,deflate,zstd; codec=cas-v1` on `GET /v1/models` and `/health`.
+Because `local` and remote VPS nodes (`jp4`, `jp6`, etc.) are often upgraded on
+different schedules, Edge **never assumes** every origin runs the same Raven
+version or supports compression. Every origin is probed and negotiated
+independently (capability-first, version-aware).
 
-Ordered compression choice (first match wins):
-1. `compression === "off"` OR `local`/loopback OR `plainBytes < 1024` → `none`.
-2. Remote does not advertise `zstd` → `none`.
-3. `compression === "zstd"` OR non-conversational route (embeddings, native,
-   multipart) OR `plainBytes < 16384` OR remote lacks `cas-v1` OR non-JSON
-   `Content-Type` → `zstd`.
-4. Conversational JSON route (`Content-Type` absent, `application/json`, or
-   `*+json`) with `plainBytes >= 16384` → `cas-v1+zstd` (Edge sets outbound
-   `Content-Type: application/json; charset=utf-8` for the JSON envelope).
-- If compressed `wireBytes >= plainBytes`, fall back to `none`.
+#### Version & Capability Discovery
+
+Newer Raven servers advertise version and explicit capabilities on both
+`GET /health` (unauthenticated) and `GET /v1/models` (authenticated):
+
+```http
+X-Raven-Version: 4.1.0
+X-Raven-Capabilities: decompress=gzip,deflate,zstd; codec=cas-v1; pre_dispatch=1
+```
+
+(`GET /health` also includes `{ status: "ok", version, runtime_mode,
+capabilities }` while remaining backward-compatible with existing health
+checks.)
+
+Per-origin negotiated state cached alongside its catalog snapshot:
+
+```ts
+export interface OriginCapabilities {
+  server_version: string | null;            // e.g. "4.1.0", or null for legacy Raven (<4.1)
+  decompress: ("gzip" | "deflate" | "zstd")[];
+  codecs: string[];                         // e.g. ["cas-v1"]
+  pre_dispatch_marker: boolean;             // true when pre_dispatch=1 is advertised
+}
+```
+
+- **Built-in `local` (`hybrid` mode, in-process)**: same process and version as
+  Edge (`transport: "in-process"`, always uncompressed, always in sync).
+- **External HTTP origins (remotes or external loopback `local` in `edge`
+  mode)**: refreshed on initial probe, every 10 minutes, and on demand via
+  `probe` / `models/refresh`.
+  - **Automatic upgrade detection**: Once an older remote (e.g., `jp6` on
+    `v4.0.11`) is upgraded, the next catalog refresh detects `zstd` + `cas-v1`
+    and activates compression automatically without restarting Edge.
+  - **Runtime rollback self-healing**: If a previously capable remote is
+    rolled back to an older version and rejects a compressed request with `415
+    Unsupported Media Type` (before upstream execution), Edge immediately clears
+    that origin's cached `decompress`/`codecs`, triggers an async re-probe, and
+    retries that request **once** in plaintext.
+  - **Legacy `pre_dispatch` fallback**: When `pre_dispatch_marker === false`
+    (legacy Raven server), Edge applies conservative failover—retrying only on
+    confirmed pre-send connect failures or `401`/`403` auth rejections, never
+    replaying ambiguous errors.
+
+#### Ordered Adaptive Compression Choice
+
+Evaluated top-to-bottom per origin's negotiated `OriginCapabilities` (first
+match wins):
+
+1. `compression === "off"` OR in-process `local` / loopback OR `plainBytes < 1024`
+   → **`none`**.
+2. Origin advertises no supported `decompress` encoding (legacy server) →
+   **`none`** (surface `"legacy (no compression)"` hint in CLI/TUI/Web).
+3. Conversational JSON route (`Content-Type` absent, `application/json`, or
+   `*+json`) with `plainBytes >= 16384` AND `compression` in `{"auto", "cas-zstd"}`
+   AND origin advertises both `zstd` and `cas-v1` → **`cas-v1+zstd`** (Edge sets
+   outbound `Content-Type: application/json; charset=utf-8` for the envelope).
+4. Origin advertises `zstd` → **`zstd`**.
+5. Origin advertises `gzip` (and `compression === "auto"`) → **`gzip`**.
+6. Otherwise → **`none`**.
+- If compressed `wireBytes >= plainBytes`, fall back to **`none`**.
 
 **Bit-exact envelope (`protocols/cas/codec.ts`, pure O(N) UTF-8 scanner)**:
 
@@ -528,10 +597,12 @@ Ordered compression choice (first match wins):
 
 ### 7.2 Management Endpoints (`/api/edge/*`)
 
-- `GET /api/edge/status` — `runtime_mode`, `enabled`, `ready`, `EdgeConfig`,
-  per-origin status (`ready`/`cooling`/`error`/`disabled`, `last_error`,
-  `inflight`, `ewma_ttft_ms`, `capabilities`), `active_sessions`, in-memory
-  compression stats (`plain_bytes`, `wire_bytes`, `saved_pct`, `cas_hit_rate`).
+- `GET /api/edge/status` — `runtime_mode`, `edge_version`, `enabled`, `ready`,
+  `EdgeConfig`, per-origin status (`ready`/`cooling`/`error`/`disabled`,
+  `last_error`, `server_version`, `negotiated_codec`, `capabilities`,
+  `inflight`, `ewma_ttft_ms`), `active_sessions`, in-memory compression stats
+  (`plain_bytes`, `wire_bytes`, `saved_pct`, `cas_hit_rate`). Legacy origins
+  missing compression support are flagged clearly in CLI, TUI, and Web.
 - `GET` / `PUT /api/edge/config` — read/update single global `EdgeConfig`.
 - `GET` / `POST /api/edge/origins`, `PUT` / `DELETE /api/edge/origins/:id` —
   origin CRUD (masked `key_prefix` only; `local` supports `PUT { enabled }`).
@@ -610,13 +681,16 @@ injected transport fixture for remote non-loopback compression tests).
    (including base64 images & absent/parameterized `Content-Type`), cross-key
    isolation, and Gemini cold `cas_miss` 409 preserving `missing[]`.
 2. **Phase 2 — Schema v3, Secrets, Edge Engine & Runtime Modes**:
-   `config.ts` modes, `paths.ts` split, v1→v2→v3 migration, `edge-secrets.ts`,
-   `edge-client.ts`, `edge/*`, `composition/edge.ts`, non-blocking `hybrid`
-   bootstrap, `edge`-only startup. Verify `auto` `local > remote` (including
-   recovery & group `[A, B]`), exact membership + capability-type + adapter
-   conversion preflight (`stop_sequences` vs `response_format`), URL-rotation
-   key requirement, pre-dispatch failover vs unmarked 504 no-replay, single-shot
-   native endpoints, wire redaction, and single `request_end` logging.
+   `config.ts` modes & `--web`/`RAVEN_WEB` launch control (including
+   `scripts/container-entrypoint.ts`), `paths.ts` split, v1→v2→v3 migration,
+   `edge-secrets.ts`, `edge-client.ts`, `edge/*`, `composition/edge.ts`,
+   non-blocking `hybrid` bootstrap, `edge`-only startup. Verify `auto`
+   `local > remote` (including recovery & group `[A, B]`), exact membership +
+   capability-type + adapter conversion preflight (`stop_sequences` vs
+   `response_format`), version/capability negotiation (legacy origin auto-plain,
+   upgrade auto-activation, rollback `415` single plaintext retry),
+   URL-rotation key requirement, pre-dispatch failover vs unmarked 504 no-replay,
+   single-shot native endpoints, wire redaction, and single `request_end` logging.
 3. **Phase 3 — Unified Management API & CLI**:
    `routes/edge-management.ts`, dual mount (`createApp` + `createInternalApiApp`),
    `GET /api/live` mode propagation, `edge`-mode route/settings gates, `cli/edge.ts`.
