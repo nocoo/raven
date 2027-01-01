@@ -110,11 +110,12 @@ export function useEdgeManagement(initial: EdgeDashboardInitialData) {
 
   const moveOrigin = useCallback(
     (originId: string, direction: -1 | 1) => {
-      const nextOrder = reorderOriginList(status.config.origin_order, originId, direction);
+      const visibleIds = status.origins.map((o) => o.id);
+      const nextOrder = reorderOriginList(visibleIds, originId, direction);
       if (!nextOrder) return Promise.resolve(false);
       return updateConfig({ origin_order: nextOrder });
     },
-    [status.config.origin_order, updateConfig],
+    [status.origins, updateConfig],
   );
 
   const addOrigin = useCallback(

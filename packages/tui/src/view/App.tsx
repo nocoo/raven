@@ -30,7 +30,7 @@ import { EdgeView } from "./views/EdgeView.tsx";
 import { LogsView } from "./views/LogsView.tsx";
 import { ModalLayer } from "./views/Modals.tsx";
 import { OverviewView } from "./views/OverviewView.tsx";
-import { SETTING_ROWS, SettingsView } from "./views/SettingsView.tsx";
+import { getVisibleSettingRows, type SettingRowItem, SettingsView } from "./views/SettingsView.tsx";
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const RETENTION_OPTIONS = [7, 14, 30, 60, 90, 180, 365] as const;
@@ -465,8 +465,12 @@ export function App({
   }, [source, showToast]);
 
   const handleActivateSettingRow = useCallback(
-    async (id: (typeof SETTING_ROWS)[number]["id"]) => {
+    async (id: SettingRowItem["id"]) => {
       const s = stateRef.current;
+      if (!getVisibleSettingRows(s.live?.runtime_mode).some((r) => r.id === id)) {
+        showToast("Disabled in edge-only mode");
+        return;
+      }
       const st = s.settings;
       const s5 = s.socks5;
       try {
@@ -726,9 +730,9 @@ export function App({
 
   const handleMoveEdgeOrigin = useCallback(
     async (originId: string, dir: -1 | 1) => {
-      const cfg = stateRef.current.edgeStatus?.config;
-      if (!cfg) return;
-      const list = [...cfg.origin_order];
+      const origins = stateRef.current.edgeStatus?.origins;
+      if (!origins) return;
+      const list = origins.map((o) => o.id);
       const idx = list.indexOf(originId);
       const swap = idx + dir;
       if (idx < 0 || swap < 0 || swap >= list.length) return;
@@ -975,6 +979,23 @@ export function App({
     [source, showToast, loadTabData],
   );
 
+  const handleResetVersionSetting = useCallback(
+    async (key: "vscode_version" | "copilot_chat_version") => {
+      if (stateRef.current.live?.runtime_mode === "edge") {
+        showToast("Disabled in edge-only mode");
+        return;
+      }
+      try {
+        await source.deleteSetting(key);
+        await loadTabData("settings");
+        showToast(`Reset ${key}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Reset failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
   const handleOpenEdgeConfig = useCallback(() => {
     const cfg = stateRef.current.edgeStatus?.config;
     if (!cfg) return;
@@ -986,6 +1007,10 @@ export function App({
         compression: cfg.compression,
         sessionTtlSec: String(cfg.session_ttl_sec),
         cooldownSec: String(cfg.cooldown_sec),
+        rateLimitCooldownSec: String(cfg.rate_limit_cooldown_sec),
+        connectTimeoutMs: String(cfg.connect_timeout_ms),
+        requestDeadlineMs: String(cfg.request_deadline_ms),
+        streamIdleTimeoutMs: String(cfg.stream_idle_timeout_ms),
         focusField: "sessionTtlSec",
       },
     });
@@ -993,14 +1018,38 @@ export function App({
 
   const handleSubmitEdgeConfig = useCallback(
     async (modal: Extract<ModalState, { type: "edge-config-form" }>) => {
-      const ttl = Number.parseInt(modal.sessionTtlSec, 10);
-      const cooldown = Number.parseInt(modal.cooldownSec, 10);
+      const parseStrictInt = (raw: string): number | null => {
+        const trimmed = raw.trim();
+        if (!/^\d+$/.test(trimmed)) return null;
+        return Number.parseInt(trimmed, 10);
+      };
+      const ttl = parseStrictInt(modal.sessionTtlSec);
+      const cooldown = parseStrictInt(modal.cooldownSec);
+      const rateLimitCooldown = parseStrictInt(modal.rateLimitCooldownSec);
+      const connectTimeout = parseStrictInt(modal.connectTimeoutMs);
+      const requestDeadline = parseStrictInt(modal.requestDeadlineMs);
+      const streamIdle = parseStrictInt(modal.streamIdleTimeoutMs);
+      if (
+        ttl === null ||
+        cooldown === null ||
+        rateLimitCooldown === null ||
+        connectTimeout === null ||
+        requestDeadline === null ||
+        streamIdle === null
+      ) {
+        showToast("All Edge numeric fields must be valid integers");
+        return;
+      }
       try {
         await source.updateEdgeConfig({
           strategy: modal.strategy,
           compression: modal.compression,
-          ...(Number.isInteger(ttl) ? { session_ttl_sec: ttl } : {}),
-          ...(Number.isInteger(cooldown) ? { cooldown_sec: cooldown } : {}),
+          session_ttl_sec: ttl,
+          cooldown_sec: cooldown,
+          rate_limit_cooldown_sec: rateLimitCooldown,
+          connect_timeout_ms: connectTimeout,
+          request_deadline_ms: requestDeadline,
+          stream_idle_timeout_ms: streamIdle,
         });
         dispatch({ type: "CLOSE_MODAL" });
         showToast("Edge config saved");
@@ -1084,11 +1133,21 @@ export function App({
       }
       if (s.modal.type === "edge-config-form") {
         if (key.name === "tab") {
+          const order = [
+            "sessionTtlSec",
+            "cooldownSec",
+            "rateLimitCooldownSec",
+            "connectTimeoutMs",
+            "requestDeadlineMs",
+            "streamIdleTimeoutMs",
+          ] as const;
+          const idx = order.indexOf(s.modal.focusField);
+          const nextField = order[(idx + 1) % order.length] ?? "sessionTtlSec";
           dispatch({
             type: "OPEN_MODAL",
             modal: {
               ...s.modal,
-              focusField: s.modal.focusField === "sessionTtlSec" ? "cooldownSec" : "sessionTtlSec",
+              focusField: nextField,
             },
           });
         } else if (key.ctrl && key.name === "s") {
@@ -1282,6 +1341,7 @@ export function App({
     }
 
     if (s.activeTab === "copilot") {
+      if (s.live?.runtime_mode === "edge") return;
       const visible = filterCopilotModels(s.copilotModels, s.copilotVendorFilter, s.copilotSearch);
       if (key.name === "r") {
         source
@@ -1377,22 +1437,24 @@ export function App({
     }
 
     if (s.activeTab === "settings") {
+      const isEdgeOnly = s.live?.runtime_mode === "edge";
+      const visibleRows = getVisibleSettingRows(s.live?.runtime_mode);
       if (key.name === "down" || key.name === "j") {
-        dispatch({ type: "MOVE_SETTING_ROW", delta: 1, maxRows: SETTING_ROWS.length });
+        dispatch({ type: "MOVE_SETTING_ROW", delta: 1, maxRows: visibleRows.length });
       } else if (key.name === "up" || key.name === "k") {
-        dispatch({ type: "MOVE_SETTING_ROW", delta: -1, maxRows: SETTING_ROWS.length });
+        dispatch({ type: "MOVE_SETTING_ROW", delta: -1, maxRows: visibleRows.length });
       } else if (key.name === "return" || key.name === "enter") {
-        const row = SETTING_ROWS[s.selectedSettingRow];
+        const row = visibleRows[s.selectedSettingRow];
         if (row) void handleActivateSettingRow(row.id);
       } else if (key.name === "t") {
-        void handleTestSocks5();
+        if (!isEdgeOnly) void handleTestSocks5();
       } else if (key.name === "g") {
         void handleOpenGlobalIP();
       } else if (key.shift && key.name === "r") {
-        const row = SETTING_ROWS[s.selectedSettingRow];
+        if (isEdgeOnly) return;
+        const row = visibleRows[s.selectedSettingRow];
         if (row?.id === "vscode_version" || row?.id === "copilot_chat_version") {
-          void source.deleteSetting(row.id).then(() => loadTabData("settings"));
-          showToast(`Reset ${row.id}`);
+          void handleResetVersionSetting(row.id);
         }
       }
       return;
@@ -1722,10 +1784,7 @@ export function App({
           <SettingsView
             state={state}
             onActivateRow={(id) => void handleActivateSettingRow(id)}
-            onResetVersion={(key) => {
-              void source.deleteSetting(key).then(() => loadTabData("settings"));
-              showToast(`Reset ${key}`);
-            }}
+            onResetVersion={(key) => void handleResetVersionSetting(key)}
           />
         )}
 

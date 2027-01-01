@@ -89,7 +89,17 @@ export type ModalState =
       compression: EdgeCompressionMode;
       sessionTtlSec: string;
       cooldownSec: string;
-      focusField: "sessionTtlSec" | "cooldownSec";
+      rateLimitCooldownSec: string;
+      connectTimeoutMs: string;
+      requestDeadlineMs: string;
+      streamIdleTimeoutMs: string;
+      focusField:
+        | "sessionTtlSec"
+        | "cooldownSec"
+        | "rateLimitCooldownSec"
+        | "connectTimeoutMs"
+        | "requestDeadlineMs"
+        | "streamIdleTimeoutMs";
     }
   | { type: "confirm-delete-edge-origin"; originId: string; originName: string }
   | { type: "confirm-delete-edge-group"; groupId: string; groupName: string }

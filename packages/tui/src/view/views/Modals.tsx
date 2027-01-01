@@ -598,6 +598,66 @@ export function ModalLayer({
             onSubmit={() => onSubmitEdgeConfig(modal)}
           />
         </box>
+        <text fg={THEME.fgDim}>429 Cooldown (sec, 5..3600):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "rateLimitCooldownSec" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "rateLimitCooldownSec"}
+            value={modal.rateLimitCooldownSec}
+            placeholder="60"
+            onInput={(v) => onUpdateModal({ ...modal, rateLimitCooldownSec: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Connect Timeout (ms, 1000..60000):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "connectTimeoutMs" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "connectTimeoutMs"}
+            value={modal.connectTimeoutMs}
+            placeholder="8000"
+            onInput={(v) => onUpdateModal({ ...modal, connectTimeoutMs: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Request Deadline (ms, 5000..300000):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "requestDeadlineMs" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "requestDeadlineMs"}
+            value={modal.requestDeadlineMs}
+            placeholder="55000"
+            onInput={(v) => onUpdateModal({ ...modal, requestDeadlineMs: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Stream Idle Timeout (ms, 10000..600000):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "streamIdleTimeoutMs" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "streamIdleTimeoutMs"}
+            value={modal.streamIdleTimeoutMs}
+            placeholder="120000"
+            onInput={(v) => onUpdateModal({ ...modal, streamIdleTimeoutMs: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
       </ModalShell>
     );
   }

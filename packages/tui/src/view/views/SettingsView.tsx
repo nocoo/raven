@@ -70,6 +70,23 @@ export const SETTING_ROWS: readonly SettingRowItem[] = [
   { id: "tavily_key", section: "04 / SERVER TOOLS (TAVILY)", label: "Update Tavily API Key" },
 ];
 
+const EDGE_ONLY_SETTING_IDS = new Set<SettingRowItem["id"]>([
+  "retention",
+  "global_ip",
+  "cors_enabled",
+  "cors_add_origin",
+  "cors_clear_origins",
+]);
+
+export function getVisibleSettingRows(
+  runtimeMode?: "proxy" | "hybrid" | "edge",
+): readonly SettingRowItem[] {
+  if (runtimeMode === "edge") {
+    return SETTING_ROWS.filter((row) => EDGE_ONLY_SETTING_IDS.has(row.id));
+  }
+  return SETTING_ROWS;
+}
+
 export function SettingsView({
   state,
   onActivateRow,
@@ -82,6 +99,8 @@ export function SettingsView({
   const st = state.settings;
   const s5 = state.socks5;
   const gp = state.globalIpPolicy;
+  const isEdgeOnly = state.live?.runtime_mode === "edge";
+  const rows = getVisibleSettingRows(state.live?.runtime_mode);
 
   const valueFor = (id: SettingRowItem["id"]): { text: string; fg: string } => {
     switch (id) {
@@ -177,12 +196,14 @@ export function SettingsView({
     <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
       <box flexShrink={0} flexDirection="row" justifyContent="space-between" alignItems="center">
         <text fg={THEME.fgDim} wrapMode="none">
-          Use ↑↓ to select row, Enter to edit/toggle, R to reset version override, t to test SOCKS5.
+          {isEdgeOnly
+            ? "Edge-only mode: Copilot, SOCKS5, and server tools are disabled. Use ↑↓ and Enter."
+            : "Use ↑↓ to select row, Enter to edit/toggle, R to reset version override, t to test SOCKS5."}
         </text>
-        <BoxQuickReset st={st} onResetVersion={onResetVersion} />
+        {!isEdgeOnly && <BoxQuickReset st={st} onResetVersion={onResetVersion} />}
       </box>
       <scrollbox flexGrow={1} scrollY>
-        {SETTING_ROWS.map((row, idx) => {
+        {rows.map((row, idx) => {
           const showHeader = row.section !== lastSection;
           lastSection = row.section;
           const [secIdx = "", secTitle = ""] = row.section.split(" / ");

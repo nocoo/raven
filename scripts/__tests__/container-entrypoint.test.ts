@@ -135,7 +135,12 @@ describe("container entrypoint", () => {
   test("resolves AOT and legacy container service commands", () => {
     const aot = resolveContainerServices("/app", true, "/app/raven");
     expect(aot).toEqual([
-      { name: "proxy", cwd: "/app", command: ["/app/raven", "--proxy"] },
+      {
+        name: "proxy",
+        cwd: "/app",
+        command: ["/app/raven", "--proxy"],
+        env: { RAVEN_WEB: "0" },
+      },
       {
         name: "dashboard",
         cwd: "/app/dashboard/packages/dashboard",
@@ -149,6 +154,7 @@ describe("container entrypoint", () => {
       name: "proxy",
       cwd: "/app/packages/proxy",
       command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
+      env: { RAVEN_WEB: "0" },
     });
     expect(legacy[1]?.command.slice(0, 3)).toEqual([
       "/usr/local/bin/node",

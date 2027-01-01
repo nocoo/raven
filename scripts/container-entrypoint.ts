@@ -52,6 +52,7 @@ export function resolveAotServices(execPath = process.execPath, webEnabled = tru
       name: "proxy",
       cwd: "/app",
       command: [execPath, "--proxy"],
+      env: { RAVEN_WEB: "0" },
     },
   ];
   if (webEnabled) {
@@ -71,6 +72,7 @@ export function resolveLegacyServices(root: string, webEnabled = true): Service[
       name: "proxy",
       cwd: resolve(root, "packages/proxy"),
       command: ["/usr/local/bin/bun", "--smol", "run", "src/index.ts"],
+      env: { RAVEN_WEB: "0" },
     },
   ];
   if (webEnabled) {

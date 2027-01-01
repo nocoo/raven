@@ -199,4 +199,42 @@ describe("useEdgeManagement MVVM hook", () => {
     });
     expect(result.current.error).toBe("Origin conflict");
   });
+
+  it("reorders visible origin IDs in edge mode without disturbing hidden local slot", async () => {
+    const submittedOrders: string[][] = [];
+    const edgeOnlyInitial: EdgeDashboardInitialData = {
+      ...INITIAL,
+      status: {
+        ...INITIAL.status,
+        runtime_mode: "edge",
+        config: {
+          ...INITIAL.status.config,
+          origin_order: ["jp4", "local", "jp6"],
+        },
+        origins: [
+          INITIAL.status.origins[1]!,
+          { ...INITIAL.status.origins[1]!, id: "jp6", name: "JP6", url: "https://jp6.via.mt" },
+        ],
+      },
+    };
+    mockFetch.mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/edge/config" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { origin_order?: string[] };
+        if (body.origin_order) submittedOrders.push(body.origin_order);
+        return Response.json(edgeOnlyInitial.status.config);
+      }
+      if (url === "/api/edge/status") return Response.json(edgeOnlyInitial.status);
+      if (url === "/api/edge/models") return Response.json({ models: [] });
+      if (url === "/api/edge/groups") return Response.json({ groups: [] });
+      if (url === "/api/edge/sessions") return Response.json({ sessions: [] });
+      return new Response("Not found", { status: 404 });
+    });
+
+    const { result } = renderHook(() => useEdgeManagement(edgeOnlyInitial));
+    await act(async () => {
+      expect(await result.current.moveOrigin("jp6", -1)).toBe(true);
+    });
+    expect(submittedOrders).toEqual([["jp6", "jp4"]]);
+  });
 });
