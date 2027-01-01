@@ -6,6 +6,12 @@ import type {
   ConnectionInfo,
   CopilotModel,
   CopilotUser,
+  EdgeAggregatedModel,
+  EdgeConfig,
+  EdgeGroup,
+  EdgeOriginStatus,
+  EdgeSession,
+  EdgeStatusSnapshot,
   IPLocation,
   IPPolicy,
   LiveInfo,
@@ -73,11 +79,29 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+function assertLoopbackBaseUrl(raw: string): { baseUrl: string; targetLabel: string } {
+  const cleaned = raw.replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error(`Invalid TUI proxy baseUrl: "${raw}"`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`TUI proxy baseUrl must use http:// or https://`);
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(`TUI attach mode requires a loopback baseUrl (got "${parsed.hostname}")`);
+  }
+  return { baseUrl: cleaned, targetLabel: parsed.host || cleaned };
+}
+
 export function createHttpTuiSource(opts: HttpSourceOptions): TuiDataSource {
-  const baseUrl = opts.baseUrl.replace(/\/+$/, "");
+  const { baseUrl, targetLabel } = assertLoopbackBaseUrl(opts.baseUrl);
   const fetchImpl = opts.fetchFn ?? fetch;
   const makeWs = opts.wsFactory ?? ((url: string) => new WebSocket(url));
-  const targetLabel = new URL(baseUrl).host || baseUrl;
 
   async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
@@ -89,6 +113,7 @@ export function createHttpTuiSource(opts: HttpSourceOptions): TuiDataSource {
     const res = await fetchImpl(`${baseUrl}${path}`, {
       ...init,
       headers,
+      redirect: "error",
     });
     if (!res.ok) {
       throw new ApiClientError(await parseErrorMessage(res), res.status);
@@ -200,6 +225,64 @@ export function createHttpTuiSource(opts: HttpSourceOptions): TuiDataSource {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+
+    getEdgeStatus: () => requestJson<EdgeStatusSnapshot>("/api/edge/status"),
+    updateEdgeConfig: (patch) =>
+      requestJson<EdgeConfig>("/api/edge/config", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    addEdgeOrigin: (input) =>
+      requestJson<EdgeOriginStatus>("/api/edge/origins", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    updateEdgeOrigin: (id, patch) =>
+      requestJson<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    deleteEdgeOrigin: async (id) => {
+      await requestJson<{ deleted: boolean }>(`/api/edge/origins/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    probeEdgeOrigin: (id) =>
+      requestJson<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}/probe`, {
+        method: "POST",
+      }),
+    resetEdgeOrigin: (id) =>
+      requestJson<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}/reset`, {
+        method: "POST",
+      }),
+    reconnectEdgeLocal: () =>
+      requestJson<EdgeOriginStatus>("/api/edge/origins/local/reconnect", {
+        method: "POST",
+      }),
+    getEdgeModels: () => requestJson<{ models: EdgeAggregatedModel[] }>("/api/edge/models"),
+    refreshEdgeModels: () =>
+      requestJson<{ models: EdgeAggregatedModel[] }>("/api/edge/models/refresh", {
+        method: "POST",
+      }),
+    getEdgeGroups: () => requestJson<{ groups: EdgeGroup[] }>("/api/edge/groups"),
+    createEdgeGroup: (input) =>
+      requestJson<EdgeGroup>("/api/edge/groups", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    updateEdgeGroup: (id, patch) =>
+      requestJson<EdgeGroup>(`/api/edge/groups/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    deleteEdgeGroup: async (id) => {
+      await requestJson<{ deleted: boolean }>(`/api/edge/groups/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    getEdgeSessions: () => requestJson<{ sessions: EdgeSession[] }>("/api/edge/sessions"),
+    clearEdgeSessions: () =>
+      requestJson<{ cleared: number }>("/api/edge/sessions", { method: "DELETE" }),
 
     subscribeLogs(onEvent, onStatus) {
       let closed = false;

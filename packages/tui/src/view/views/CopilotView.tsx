@@ -31,6 +31,19 @@ export function CopilotView({
   onCopyModel: (id: string) => void;
 }) {
   const catCols = computeCopilotCatalogColumns(Math.max(60, width - 4));
+  if (state.live?.runtime_mode === "edge") {
+    return (
+      <box flexDirection="column" flexGrow={1} gap={1} paddingTop={1}>
+        <SectionHeader index="00" title="COPILOT" right="Edge-only mode" />
+        <box border borderStyle="single" borderColor={THEME.accent} padding={1}>
+          <text fg={THEME.fgDim}>
+            Edge-only mode is active. Local GitHub Copilot authentication, quota, and catalog are
+            disabled. Open tab [7] Edge to manage remote origins and aggregated models.
+          </text>
+        </box>
+      </box>
+    );
+  }
   const user = state.copilotUser;
   const sentinel = state.sentinel;
   const counters = sentinel?.counters;

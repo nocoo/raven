@@ -26,6 +26,7 @@ import { TopBar } from "./components/TopBar.tsx";
 import { AnalyticsView } from "./views/AnalyticsView.tsx";
 import { ConnectView } from "./views/ConnectView.tsx";
 import { CopilotView } from "./views/CopilotView.tsx";
+import { EdgeView } from "./views/EdgeView.tsx";
 import { LogsView } from "./views/LogsView.tsx";
 import { ModalLayer } from "./views/Modals.tsx";
 import { OverviewView } from "./views/OverviewView.tsx";
@@ -71,33 +72,23 @@ export function App({
 
       try {
         if (tab === "overview") {
+          const live = await source.getLive();
+          const isEdgeOnly = live.runtime_mode === "edge";
           const needSettings = !s.settings;
-          const needSocks5 = !s.socks5;
-          const [
-            live,
-            sentinel,
-            summary,
-            timeseries,
-            latP,
-            ttftP,
-            models,
-            keys,
-            reqs,
-            settings,
-            socks5,
-          ] = await Promise.all([
-            source.getLive(),
-            source.getSentinelStatus(),
-            source.getSummary(q),
-            source.getTimeseries({ ...q, interval: win.interval }),
-            source.getPercentiles("latency_ms", q),
-            source.getPercentiles("ttft_ms", q),
-            source.getBreakdown("model", { ...q, limit: 8 }),
-            source.getBreakdown("key_id", { ...q, limit: 8 }),
-            source.getRequests({ ...q, sort: s.overviewSort, order: "desc", limit: 40 }),
-            needSettings ? source.getSettings() : Promise.resolve(undefined),
-            needSocks5 ? source.getSocks5() : Promise.resolve(undefined),
-          ]);
+          const needSocks5 = !isEdgeOnly && !s.socks5;
+          const [sentinel, summary, timeseries, latP, ttftP, models, keys, reqs, settings, socks5] =
+            await Promise.all([
+              isEdgeOnly ? Promise.resolve(null) : source.getSentinelStatus(),
+              source.getSummary(q),
+              source.getTimeseries({ ...q, interval: win.interval }),
+              source.getPercentiles("latency_ms", q),
+              source.getPercentiles("ttft_ms", q),
+              source.getBreakdown("model", { ...q, limit: 8 }),
+              source.getBreakdown("key_id", { ...q, limit: 8 }),
+              source.getRequests({ ...q, sort: s.overviewSort, order: "desc", limit: 40 }),
+              needSettings ? source.getSettings() : Promise.resolve(undefined),
+              needSocks5 ? source.getSocks5() : Promise.resolve(undefined),
+            ]);
           dispatch({
             type: "SET_OVERVIEW_SNAPSHOT",
             live,
@@ -112,7 +103,7 @@ export function App({
             ...(settings ? { settings } : {}),
             ...(socks5 ? { socks5 } : {}),
           });
-          if (!s.copilotUser) {
+          if (!isEdgeOnly && !s.copilotUser) {
             source
               .getCopilotUser(false)
               .then((user) =>
@@ -127,7 +118,7 @@ export function App({
                 /* optional initial fetch */
               });
           }
-          if (s.copilotModels.length === 0) {
+          if (!isEdgeOnly && s.copilotModels.length === 0) {
             source
               .getCopilotModels()
               .then((res) =>
@@ -205,6 +196,9 @@ export function App({
             });
           }
         } else if (tab === "copilot") {
+          const live = s.live ?? (await source.getLive());
+          if (!s.live) dispatch({ type: "SET_LIVE", live });
+          if (live.runtime_mode === "edge") return;
           const [sentinel, modelsRes] = await Promise.all([
             source.getSentinelStatus(),
             source.getCopilotModels(),
@@ -229,15 +223,36 @@ export function App({
           ]);
           dispatch({ type: "SET_CONNECT_DATA", keys, globalIp, connectionInfo });
         } else if (tab === "settings") {
+          const live = s.live ?? (await source.getLive());
+          if (!s.live) dispatch({ type: "SET_LIVE", live });
+          const isEdgeOnly = live.runtime_mode === "edge";
           const [settings, socks5, globalIp] = await Promise.all([
             source.getSettings(),
-            source.getSocks5(),
+            isEdgeOnly ? Promise.resolve(null) : source.getSocks5(),
             source.getGlobalIPPolicy(),
           ]);
           dispatch({ type: "SET_SETTINGS_DATA", settings, socks5, globalIp });
         } else if (tab === "logs") {
-          const sentinel = await source.getSentinelStatus();
-          dispatch({ type: "SET_SENTINEL", sentinel });
+          const live = s.live ?? (await source.getLive());
+          if (!s.live) dispatch({ type: "SET_LIVE", live });
+          if (live.runtime_mode !== "edge") {
+            const sentinel = await source.getSentinelStatus();
+            dispatch({ type: "SET_SENTINEL", sentinel });
+          }
+        } else if (tab === "edge") {
+          const [status, modelsRes, groupsRes, sessionsRes] = await Promise.all([
+            source.getEdgeStatus(),
+            source.getEdgeModels(),
+            source.getEdgeGroups(),
+            source.getEdgeSessions(),
+          ]);
+          dispatch({
+            type: "SET_EDGE_DATA",
+            status,
+            models: modelsRes.models,
+            groups: groupsRes.groups,
+            sessions: sessionsRes.sessions,
+          });
         }
         if (stateRef.current.errorBanner !== null) {
           dispatch({ type: "SET_ERROR", msg: null });
@@ -696,6 +711,307 @@ export function App({
     [source, showToast, loadTabData],
   );
 
+  const handleCycleEdgeStrategy = useCallback(async () => {
+    const cur = stateRef.current.edgeStatus?.config.strategy ?? "auto";
+    const order: Array<"auto" | "order" | "balanced"> = ["auto", "order", "balanced"];
+    const next = order[(order.indexOf(cur) + 1) % order.length] ?? "auto";
+    try {
+      await source.updateEdgeConfig({ strategy: next });
+      showToast(`Edge strategy: ${next}`);
+      await loadTabData("edge");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Strategy update failed");
+    }
+  }, [source, showToast, loadTabData]);
+
+  const handleMoveEdgeOrigin = useCallback(
+    async (originId: string, dir: -1 | 1) => {
+      const cfg = stateRef.current.edgeStatus?.config;
+      if (!cfg) return;
+      const list = [...cfg.origin_order];
+      const idx = list.indexOf(originId);
+      const swap = idx + dir;
+      if (idx < 0 || swap < 0 || swap >= list.length) return;
+      const target = list[swap];
+      const moving = list[idx];
+      if (!target || !moving) return;
+      list[swap] = moving;
+      list[idx] = target;
+      try {
+        await source.updateEdgeConfig({ origin_order: list });
+        showToast(`Reordered ${originId}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Reorder failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleToggleEdgeOrigin = useCallback(
+    async (id: string, enabled: boolean) => {
+      try {
+        await source.updateEdgeOrigin(id, { enabled });
+        showToast(`Origin ${id} ${enabled ? "enabled" : "disabled"}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Toggle failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleProbeEdgeOrigin = useCallback(
+    async (id: string) => {
+      try {
+        const res = await source.probeEdgeOrigin(id);
+        showToast(`Probe ${id}: ${res.state} (${res.model_count} models)`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Probe failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleResetEdgeOrigin = useCallback(
+    async (id: string) => {
+      try {
+        const res = await source.resetEdgeOrigin(id);
+        showToast(`Reset ${id}: ${res.state}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Reset failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleReconnectEdgeLocal = useCallback(async () => {
+    try {
+      const res = await source.reconnectEdgeLocal();
+      showToast(`Local reconnect: ${res.state}`);
+      await loadTabData("edge");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Local reconnect failed");
+    }
+  }, [source, showToast, loadTabData]);
+
+  const handleRefreshEdgeModels = useCallback(async () => {
+    try {
+      const res = await source.refreshEdgeModels();
+      showToast(`Refreshed ${res.models.length} Edge models`);
+      await loadTabData("edge");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Refresh failed");
+    }
+  }, [source, showToast, loadTabData]);
+
+  const handleClearEdgeSessions = useCallback(async () => {
+    try {
+      const res = await source.clearEdgeSessions();
+      showToast(`Cleared ${res.cleared} sticky sessions`);
+      await loadTabData("edge");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Clear failed");
+    }
+  }, [source, showToast, loadTabData]);
+
+  const handleOpenAddEdgeOrigin = useCallback(() => {
+    dispatch({
+      type: "OPEN_MODAL",
+      modal: {
+        type: "edge-origin-form",
+        mode: "add",
+        id: "",
+        name: "",
+        url: "https://",
+        apiKey: "",
+        focusField: "id",
+      },
+    });
+  }, []);
+
+  const handleOpenEditEdgeOrigin = useCallback((id: string) => {
+    const cur = stateRef.current.edgeStatus?.origins.find((o) => o.id === id);
+    if (!cur || cur.id === "local") return;
+    dispatch({
+      type: "OPEN_MODAL",
+      modal: {
+        type: "edge-origin-form",
+        mode: "edit",
+        id: cur.id,
+        name: cur.name,
+        url: cur.url ?? "",
+        apiKey: "",
+        focusField: "name",
+      },
+    });
+  }, []);
+
+  const handleSubmitEdgeOrigin = useCallback(
+    async (modal: Extract<ModalState, { type: "edge-origin-form" }>) => {
+      try {
+        if (modal.mode === "add") {
+          await source.addEdgeOrigin({
+            id: modal.id.trim(),
+            name: modal.name.trim() || modal.id.trim(),
+            url: modal.url.trim(),
+            api_key: modal.apiKey.trim(),
+          });
+          showToast(`Added origin ${modal.id.trim()}`);
+        } else {
+          await source.updateEdgeOrigin(modal.id, {
+            name: modal.name.trim(),
+            url: modal.url.trim(),
+            ...(modal.apiKey.trim() ? { api_key: modal.apiKey.trim() } : {}),
+          });
+          showToast(`Updated origin ${modal.id}`);
+        }
+        dispatch({ type: "CLOSE_MODAL" });
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Origin save failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleDeleteEdgeOrigin = useCallback(
+    async (originId: string) => {
+      try {
+        await source.deleteEdgeOrigin(originId);
+        dispatch({ type: "CLOSE_MODAL" });
+        showToast(`Deleted origin ${originId}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Delete failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleOpenAddEdgeGroup = useCallback(() => {
+    dispatch({
+      type: "OPEN_MODAL",
+      modal: {
+        type: "edge-group-form",
+        mode: "add",
+        id: "",
+        name: "",
+        modelsText: "",
+        focusField: "id",
+      },
+    });
+  }, []);
+
+  const handleOpenEditEdgeGroup = useCallback((id: string) => {
+    const cur = stateRef.current.edgeGroups.find((g) => g.id === id);
+    if (!cur) return;
+    dispatch({
+      type: "OPEN_MODAL",
+      modal: {
+        type: "edge-group-form",
+        mode: "edit",
+        id: cur.id,
+        name: cur.name,
+        modelsText: cur.models.join(", "),
+        focusField: "name",
+      },
+    });
+  }, []);
+
+  const handleSubmitEdgeGroup = useCallback(
+    async (modal: Extract<ModalState, { type: "edge-group-form" }>) => {
+      const models = parseNonEmptyLines(modal.modelsText);
+      try {
+        if (modal.mode === "add") {
+          await source.createEdgeGroup({
+            id: modal.id.trim(),
+            name: modal.name.trim() || modal.id.trim(),
+            models,
+          });
+          showToast(`Created group/${modal.id.trim()}`);
+        } else {
+          await source.updateEdgeGroup(modal.id, {
+            name: modal.name.trim(),
+            models,
+          });
+          showToast(`Updated group/${modal.id}`);
+        }
+        dispatch({ type: "CLOSE_MODAL" });
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Group save failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleToggleEdgeGroup = useCallback(
+    async (id: string, enabled: boolean) => {
+      try {
+        await source.updateEdgeGroup(id, { enabled });
+        showToast(`Group ${id} ${enabled ? "enabled" : "disabled"}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Toggle failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleDeleteEdgeGroup = useCallback(
+    async (groupId: string) => {
+      try {
+        await source.deleteEdgeGroup(groupId);
+        dispatch({ type: "CLOSE_MODAL" });
+        showToast(`Deleted group/${groupId}`);
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Delete failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
+  const handleOpenEdgeConfig = useCallback(() => {
+    const cfg = stateRef.current.edgeStatus?.config;
+    if (!cfg) return;
+    dispatch({
+      type: "OPEN_MODAL",
+      modal: {
+        type: "edge-config-form",
+        strategy: cfg.strategy,
+        compression: cfg.compression,
+        sessionTtlSec: String(cfg.session_ttl_sec),
+        cooldownSec: String(cfg.cooldown_sec),
+        focusField: "sessionTtlSec",
+      },
+    });
+  }, []);
+
+  const handleSubmitEdgeConfig = useCallback(
+    async (modal: Extract<ModalState, { type: "edge-config-form" }>) => {
+      const ttl = Number.parseInt(modal.sessionTtlSec, 10);
+      const cooldown = Number.parseInt(modal.cooldownSec, 10);
+      try {
+        await source.updateEdgeConfig({
+          strategy: modal.strategy,
+          compression: modal.compression,
+          ...(Number.isInteger(ttl) ? { session_ttl_sec: ttl } : {}),
+          ...(Number.isInteger(cooldown) ? { cooldown_sec: cooldown } : {}),
+        });
+        dispatch({ type: "CLOSE_MODAL" });
+        showToast("Edge config saved");
+        await loadTabData("edge");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Config save failed");
+      }
+    },
+    [source, showToast, loadTabData],
+  );
+
   // Global keyboard handler
   useKeyboard((key: KeyEvent) => {
     const s = stateRef.current;
@@ -730,6 +1046,66 @@ export function App({
         (key.name === "return" || key.name === "enter")
       ) {
         void handleDeleteKey(s.modal.keyId);
+        return;
+      }
+      if (
+        s.modal.type === "confirm-delete-edge-origin" &&
+        (key.name === "return" || key.name === "enter")
+      ) {
+        void handleDeleteEdgeOrigin(s.modal.originId);
+        return;
+      }
+      if (
+        s.modal.type === "confirm-delete-edge-group" &&
+        (key.name === "return" || key.name === "enter")
+      ) {
+        void handleDeleteEdgeGroup(s.modal.groupId);
+        return;
+      }
+      if (s.modal.type === "edge-origin-form" && key.name === "tab") {
+        const order: Array<"id" | "name" | "url" | "apiKey"> =
+          s.modal.mode === "add" ? ["id", "name", "url", "apiKey"] : ["name", "url", "apiKey"];
+        const idx = order.indexOf(s.modal.focusField);
+        dispatch({
+          type: "OPEN_MODAL",
+          modal: { ...s.modal, focusField: order[(idx + 1) % order.length] ?? "name" },
+        });
+        return;
+      }
+      if (s.modal.type === "edge-group-form" && key.name === "tab") {
+        const order: Array<"id" | "name" | "modelsText"> =
+          s.modal.mode === "add" ? ["id", "name", "modelsText"] : ["name", "modelsText"];
+        const idx = order.indexOf(s.modal.focusField);
+        dispatch({
+          type: "OPEN_MODAL",
+          modal: { ...s.modal, focusField: order[(idx + 1) % order.length] ?? "name" },
+        });
+        return;
+      }
+      if (s.modal.type === "edge-config-form") {
+        if (key.name === "tab") {
+          dispatch({
+            type: "OPEN_MODAL",
+            modal: {
+              ...s.modal,
+              focusField: s.modal.focusField === "sessionTtlSec" ? "cooldownSec" : "sessionTtlSec",
+            },
+          });
+        } else if (key.ctrl && key.name === "s") {
+          const strategies: Array<"auto" | "order" | "balanced"> = ["auto", "order", "balanced"];
+          const next =
+            strategies[(strategies.indexOf(s.modal.strategy) + 1) % strategies.length] ?? "auto";
+          dispatch({ type: "OPEN_MODAL", modal: { ...s.modal, strategy: next } });
+        } else if (key.ctrl && key.name === "z") {
+          const comps: Array<"auto" | "cas-zstd" | "zstd" | "off"> = [
+            "auto",
+            "cas-zstd",
+            "zstd",
+            "off",
+          ];
+          const next = comps[(comps.indexOf(s.modal.compression) + 1) % comps.length] ?? "auto";
+          dispatch({ type: "OPEN_MODAL", modal: { ...s.modal, compression: next } });
+        }
         return;
       }
       if (s.modal.type === "create-key" && s.modal.createdSecret) {
@@ -776,6 +1152,7 @@ export function App({
       "4": "connect",
       "5": "settings",
       "6": "logs",
+      "7": "edge",
     };
     const nextTab = tabMap[key.name];
     if (nextTab) {
@@ -795,6 +1172,16 @@ export function App({
       return;
     }
     if (key.name === "space") {
+      if (s.activeTab === "edge" && s.edgeStatus?.enabled) {
+        if (s.edgeSubTab === "origins") {
+          const cur = s.edgeStatus.origins.find((o) => o.id === s.selectedEdgeOriginId);
+          if (cur) void handleToggleEdgeOrigin(cur.id, !cur.enabled);
+        } else if (s.edgeSubTab === "groups") {
+          const cur = s.edgeGroups.find((g) => g.id === s.selectedEdgeGroupId);
+          if (cur) void handleToggleEdgeGroup(cur.id, !cur.enabled);
+        }
+        return;
+      }
       dispatch({ type: "TOGGLE_PAUSE" });
       return;
     }
@@ -1032,6 +1419,79 @@ export function App({
         });
       } else if (key.name === "escape" && s.logRequestIdFilter) {
         dispatch({ type: "SET_LOG_FILTERS", requestId: null });
+      }
+      return;
+    }
+
+    if (s.activeTab === "edge") {
+      if (key.name === "o") {
+        dispatch({ type: "SET_EDGE_SUB", sub: "origins" });
+      } else if (key.name === "m") {
+        dispatch({ type: "SET_EDGE_SUB", sub: "models" });
+      } else if (key.name === "g") {
+        dispatch({ type: "SET_EDGE_SUB", sub: "groups" });
+      } else if (key.name === "v") {
+        dispatch({ type: "SET_EDGE_SUB", sub: "sessions" });
+      } else if (!s.edgeStatus?.enabled) {
+        return;
+      } else if (key.name === "s") {
+        void handleCycleEdgeStrategy();
+      } else if (key.name === "c") {
+        handleOpenEdgeConfig();
+      } else if (key.shift && key.name === "l") {
+        void handleReconnectEdgeLocal();
+      } else if (key.shift && key.name === "r") {
+        void handleRefreshEdgeModels();
+      } else if (key.name === "x" && s.edgeSubTab === "sessions") {
+        void handleClearEdgeSessions();
+      } else if (s.edgeSubTab === "origins") {
+        const origins = s.edgeStatus.origins;
+        const idx = origins.findIndex((o) => o.id === s.selectedEdgeOriginId);
+        const cur = origins[idx] ?? origins[0] ?? null;
+        if (key.shift && key.name === "k" && cur) {
+          void handleMoveEdgeOrigin(cur.id, -1);
+        } else if (key.shift && key.name === "j" && cur) {
+          void handleMoveEdgeOrigin(cur.id, 1);
+        } else if (key.name === "down" || key.name === "j") {
+          const next = origins[Math.min(origins.length - 1, idx + 1)];
+          if (next) dispatch({ type: "SELECT_EDGE_ORIGIN", id: next.id });
+        } else if (key.name === "up" || key.name === "k") {
+          const prev = origins[Math.max(0, idx - 1)];
+          if (prev) dispatch({ type: "SELECT_EDGE_ORIGIN", id: prev.id });
+        } else if (key.name === "a") {
+          handleOpenAddEdgeOrigin();
+        } else if (key.name === "e" && cur && cur.id !== "local") {
+          handleOpenEditEdgeOrigin(cur.id);
+        } else if (key.name === "d" && cur && cur.id !== "local") {
+          dispatch({
+            type: "OPEN_MODAL",
+            modal: { type: "confirm-delete-edge-origin", originId: cur.id, originName: cur.name },
+          });
+        } else if (key.name === "t" && cur) {
+          void handleProbeEdgeOrigin(cur.id);
+        } else if (key.name === "r" && cur) {
+          void handleResetEdgeOrigin(cur.id);
+        }
+      } else if (s.edgeSubTab === "groups") {
+        const groups = s.edgeGroups;
+        const idx = groups.findIndex((g) => g.id === s.selectedEdgeGroupId);
+        const cur = groups[idx] ?? groups[0] ?? null;
+        if (key.name === "down" || key.name === "j") {
+          const next = groups[Math.min(groups.length - 1, idx + 1)];
+          if (next) dispatch({ type: "SELECT_EDGE_GROUP", id: next.id });
+        } else if (key.name === "up" || key.name === "k") {
+          const prev = groups[Math.max(0, idx - 1)];
+          if (prev) dispatch({ type: "SELECT_EDGE_GROUP", id: prev.id });
+        } else if (key.name === "a") {
+          handleOpenAddEdgeGroup();
+        } else if (key.name === "e" && cur) {
+          handleOpenEditEdgeGroup(cur.id);
+        } else if (key.name === "d" && cur) {
+          dispatch({
+            type: "OPEN_MODAL",
+            modal: { type: "confirm-delete-edge-group", groupId: cur.id, groupName: cur.name },
+          });
+        }
       }
     }
   });
@@ -1284,6 +1744,42 @@ export function App({
             }}
           />
         )}
+
+        {state.activeTab === "edge" && (
+          <EdgeView
+            state={state}
+            width={width}
+            onSelectSubTab={(sub) => dispatch({ type: "SET_EDGE_SUB", sub })}
+            onSelectOrigin={(id) => dispatch({ type: "SELECT_EDGE_ORIGIN", id })}
+            onSelectGroup={(id) => dispatch({ type: "SELECT_EDGE_GROUP", id })}
+            onCycleStrategy={() => void handleCycleEdgeStrategy()}
+            onMoveOrigin={(id, dir) => void handleMoveEdgeOrigin(id, dir)}
+            onToggleOrigin={(id, enabled) => void handleToggleEdgeOrigin(id, enabled)}
+            onProbeOrigin={(id) => void handleProbeEdgeOrigin(id)}
+            onResetOrigin={(id) => void handleResetEdgeOrigin(id)}
+            onReconnectLocal={() => void handleReconnectEdgeLocal()}
+            onOpenAddOrigin={handleOpenAddEdgeOrigin}
+            onOpenEditOrigin={handleOpenEditEdgeOrigin}
+            onDeleteOrigin={(originId, originName) =>
+              dispatch({
+                type: "OPEN_MODAL",
+                modal: { type: "confirm-delete-edge-origin", originId, originName },
+              })
+            }
+            onOpenConfig={handleOpenEdgeConfig}
+            onRefreshModels={() => void handleRefreshEdgeModels()}
+            onOpenAddGroup={handleOpenAddEdgeGroup}
+            onOpenEditGroup={handleOpenEditEdgeGroup}
+            onToggleGroup={(id, enabled) => void handleToggleEdgeGroup(id, enabled)}
+            onDeleteGroup={(groupId, groupName) =>
+              dispatch({
+                type: "OPEN_MODAL",
+                modal: { type: "confirm-delete-edge-group", groupId, groupName },
+              })
+            }
+            onClearSessions={() => void handleClearEdgeSessions()}
+          />
+        )}
       </box>
 
       {state.filterPromptOpen && (
@@ -1348,6 +1844,11 @@ export function App({
         onSaveIpPolicy={(modal) => void handleSaveIpPolicy(modal)}
         onConfirmDeleteKey={(keyId) => void handleDeleteKey(keyId)}
         onSubmitEditValue={(modal) => void handleSubmitEditValue(modal)}
+        onSubmitEdgeOrigin={(modal) => void handleSubmitEdgeOrigin(modal)}
+        onSubmitEdgeGroup={(modal) => void handleSubmitEdgeGroup(modal)}
+        onSubmitEdgeConfig={(modal) => void handleSubmitEdgeConfig(modal)}
+        onConfirmDeleteEdgeOrigin={(originId) => void handleDeleteEdgeOrigin(originId)}
+        onConfirmDeleteEdgeGroup={(groupId) => void handleDeleteEdgeGroup(groupId)}
         onCopy={(text, label) => copyWithToast(text, label)}
       />
     </box>

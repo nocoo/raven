@@ -98,11 +98,30 @@ describe("http-source", () => {
     await src.getSocks5();
     await src.saveSocks5({ enabled: false });
     await src.testSocks5({ host: "127.0.0.1", port: 1080 });
+    await src.getEdgeStatus();
+    await src.updateEdgeConfig({ strategy: "balanced" });
+    await src.addEdgeOrigin({ id: "jp4", name: "JP4", url: "https://jp4.via.mt", api_key: "rk-1" });
+    await src.updateEdgeOrigin("jp4", { enabled: false });
+    await src.probeEdgeOrigin("jp4");
+    await src.resetEdgeOrigin("jp4");
+    await src.reconnectEdgeLocal();
+    await src.deleteEdgeOrigin("jp4");
+    await src.getEdgeModels();
+    await src.refreshEdgeModels();
+    await src.getEdgeGroups();
+    await src.createEdgeGroup({ id: "coding", name: "Coding", models: ["gpt-5.6-sol"] });
+    await src.updateEdgeGroup("coding", { enabled: false });
+    await src.deleteEdgeGroup("coding");
+    await src.getEdgeSessions();
+    await src.clearEdgeSessions();
 
-    expect(calls.length).toBe(26);
+    expect(calls.length).toBe(42);
     for (const c of calls) {
       expect(c.auth).toBe("Bearer internal-secret");
     }
+    expect(() =>
+      createHttpTuiSource({ baseUrl: "https://remote.example.com", internalKey: "k" }),
+    ).toThrow(/loopback/);
     expect(calls[12]).toMatchObject({
       method: "POST",
       body: JSON.stringify({ name: "dev" }),

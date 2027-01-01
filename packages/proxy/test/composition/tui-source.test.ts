@@ -80,6 +80,14 @@ describe("tui-source composition", () => {
       const savedS5 = await src.saveSocks5({ enabled: false, host: "127.0.0.1", port: 1080 });
       expect(savedS5.host).toBe("127.0.0.1");
 
+      // Edge status & mutations bridged in-process
+      const edgeStatus = await src.getEdgeStatus();
+      expect(edgeStatus.enabled).toBe(false);
+      expect((await src.getEdgeModels()).models).toEqual([]);
+      expect((await src.getEdgeGroups()).groups).toEqual([]);
+      expect((await src.getEdgeSessions()).sessions).toEqual([]);
+      await expect(src.updateEdgeConfig({ strategy: "order" })).rejects.toThrow(/disabled/);
+
       // Validation error propagation (no real external calls)
       await expect(src.updateSetting("unknown_key", "1")).rejects.toThrow(/unknown key/);
       await expect(src.lookupIP("127.0.0.1")).rejects.toThrow(/Only public IPv4/);

@@ -83,13 +83,25 @@ export function FooterBar({
         ];
       case "logs":
         return [
-          ["1-6", "View"],
+          ["1-7", "View"],
           ["Space", paused ? "Resume" : "Pause"],
           ["l", "Level"],
           ["/", "Search"],
           ["c", "Clear"],
           ["↑↓", "Select"],
           ["↵", "JSON"],
+          ["?", "Help"],
+          ["q", "Quit"],
+        ];
+      case "edge":
+        return [
+          ["1-7", "View"],
+          ["o/m/g/v", "Pane"],
+          ["s", "Strategy"],
+          ["K/J", "Order"],
+          ["a/e/d", "CRUD"],
+          ["t/r", "Probe/Reset"],
+          ["c", "Config"],
           ["?", "Help"],
           ["q", "Quit"],
         ];

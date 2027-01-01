@@ -917,4 +917,97 @@ describe("store reducer and pure helpers", () => {
       expect(sys.detailText).toBe("daemon ready");
     }
   });
+
+  it("handles Edge reducer actions cleanly", () => {
+    let s = createInitialState();
+    s = reduceState(s, { type: "SET_EDGE_SUB", sub: "groups" });
+    expect(s.edgeSubTab).toBe("groups");
+    s = reduceState(s, {
+      type: "SET_EDGE_DATA",
+      status: {
+        runtime_mode: "hybrid",
+        edge_version: "4.1.0",
+        enabled: true,
+        ready: true,
+        config: {
+          strategy: "auto",
+          origin_order: ["local", "jp4"],
+          session_ttl_sec: 1800,
+          connect_timeout_ms: 8000,
+          request_deadline_ms: 55000,
+          stream_idle_timeout_ms: 120000,
+          cooldown_sec: 30,
+          rate_limit_cooldown_sec: 60,
+          compression: "auto",
+        },
+        origins: [
+          {
+            id: "jp4",
+            name: "JP4",
+            url: "https://jp4.via.mt",
+            transport: "http",
+            enabled: true,
+            key_prefix: "rk-1234...5678",
+            revision: 1,
+            state: "ready",
+            last_error: null,
+            cooldown_until: null,
+            inflight: 0,
+            ewma_ttft_ms: 100,
+            last_probed_at: 1,
+            model_count: 5,
+            server_version: "4.1.0",
+            capabilities: {
+              server_version: "4.1.0",
+              decompress: ["zstd"],
+              codecs: ["cas-v1"],
+              pre_dispatch_marker: true,
+            },
+            negotiated_codec: "cas-v1+zstd",
+            legacy_no_compression: false,
+          },
+        ],
+        active_sessions: 1,
+        compression_stats: {
+          requests: 1,
+          plain_bytes: 2000,
+          wire_bytes: 400,
+          saved_pct: 80,
+          cas_requests: 1,
+          cas_reused_refs: 1,
+          cas_total_refs: 1,
+          cas_hit_rate: 100,
+        },
+      },
+      models: [
+        { id: "gpt-5.6-sol", object: "model", owned_by: "github-copilot", origins: ["jp4"] },
+      ],
+      groups: [
+        {
+          id: "coding",
+          name: "Coding",
+          models: ["gpt-5.6-sol"],
+          enabled: true,
+          created_at: 1,
+          updated_at: 1,
+        },
+      ],
+      sessions: [
+        {
+          key_hash: "abc",
+          origin_id: "jp4",
+          model: "gpt-5.6-sol",
+          protocol: "chat",
+          target: "gpt-5.6-sol",
+          expires_at: 9999,
+        },
+      ],
+    });
+    expect(s.selectedEdgeOriginId).toBe("jp4");
+    expect(s.selectedEdgeGroupId).toBe("coding");
+    s = reduceState(s, { type: "SELECT_EDGE_ORIGIN", id: null });
+    s = reduceState(s, { type: "SELECT_EDGE_GROUP", id: null });
+    expect(s.selectedEdgeOriginId).toBeNull();
+    expect(s.selectedEdgeGroupId).toBeNull();
+  });
 });

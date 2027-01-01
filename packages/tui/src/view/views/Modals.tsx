@@ -14,6 +14,11 @@ export function ModalLayer({
   onSaveIpPolicy,
   onConfirmDeleteKey,
   onSubmitEditValue,
+  onSubmitEdgeOrigin,
+  onSubmitEdgeGroup,
+  onSubmitEdgeConfig,
+  onConfirmDeleteEdgeOrigin,
+  onConfirmDeleteEdgeGroup,
   onCopy,
 }: {
   state: TuiState;
@@ -25,6 +30,11 @@ export function ModalLayer({
   onSaveIpPolicy: (modal: Extract<ModalState, { type: "ip-policy" }>) => void;
   onConfirmDeleteKey: (keyId: string) => void;
   onSubmitEditValue: (modal: Extract<ModalState, { type: "edit-value" }>) => void;
+  onSubmitEdgeOrigin: (modal: Extract<ModalState, { type: "edge-origin-form" }>) => void;
+  onSubmitEdgeGroup: (modal: Extract<ModalState, { type: "edge-group-form" }>) => void;
+  onSubmitEdgeConfig: (modal: Extract<ModalState, { type: "edge-config-form" }>) => void;
+  onConfirmDeleteEdgeOrigin: (originId: string) => void;
+  onConfirmDeleteEdgeGroup: (groupId: string) => void;
   onCopy: (text: string, label: string) => void;
 }) {
   const modal = state.modal;
@@ -332,6 +342,315 @@ export function ModalLayer({
     );
   }
 
+  if (modal.type === "edge-origin-form") {
+    const nextField = () => {
+      const order: Array<"id" | "name" | "url" | "apiKey"> =
+        modal.mode === "add" ? ["id", "name", "url", "apiKey"] : ["name", "url", "apiKey"];
+      const idx = order.indexOf(modal.focusField);
+      return order[(idx + 1) % order.length] ?? "name";
+    };
+    return (
+      <ModalShell
+        title={modal.mode === "add" ? "ADD EDGE ORIGIN" : `EDIT EDGE ORIGIN · ${modal.id}`}
+        width={72}
+        onClose={onClose}
+        footer={
+          <>
+            <ChipButton
+              label="[Tab] Next Field"
+              onClick={() => onUpdateModal({ ...modal, focusField: nextField() })}
+            />
+            <ChipButton label="Cancel [Esc]" onClick={onClose} />
+            <ChipButton
+              label="Save [Enter]"
+              tone="primary"
+              onClick={() => onSubmitEdgeOrigin(modal)}
+            />
+          </>
+        }
+      >
+        {modal.mode === "add" && (
+          <>
+            <text fg={THEME.fgDim}>Origin ID (lowercase a-z, 0-9, _, -):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "id" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "id"}
+                value={modal.id}
+                placeholder="jp4"
+                onInput={(v) => onUpdateModal({ ...modal, id: v })}
+                onSubmit={() => onSubmitEdgeOrigin(modal)}
+              />
+            </box>
+          </>
+        )}
+        <text fg={THEME.fgDim}>Display Name:</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "name" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "name"}
+            value={modal.name}
+            placeholder="Tokyo JP4"
+            onInput={(v) => onUpdateModal({ ...modal, name: v })}
+            onSubmit={() => onSubmitEdgeOrigin(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Remote URL (https://... or loopback http://...):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "url" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "url"}
+            value={modal.url}
+            placeholder="https://jp4.via.mt"
+            onInput={(v) => onUpdateModal({ ...modal, url: v })}
+            onSubmit={() => onSubmitEdgeOrigin(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>
+          {modal.mode === "add"
+            ? "Remote API Key (stored in 0600 edge_secrets.json):"
+            : "Replacement API Key (leave empty to keep unless URL changed):"}
+        </text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "apiKey" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "apiKey"}
+            value={modal.apiKey}
+            placeholder="rk-..."
+            onInput={(v) => onUpdateModal({ ...modal, apiKey: v })}
+            onSubmit={() => onSubmitEdgeOrigin(modal)}
+          />
+        </box>
+      </ModalShell>
+    );
+  }
+
+  if (modal.type === "edge-group-form") {
+    const nextField = () => {
+      const order: Array<"id" | "name" | "modelsText"> =
+        modal.mode === "add" ? ["id", "name", "modelsText"] : ["name", "modelsText"];
+      const idx = order.indexOf(modal.focusField);
+      return order[(idx + 1) % order.length] ?? "name";
+    };
+    return (
+      <ModalShell
+        title={modal.mode === "add" ? "ADD EDGE MODEL GROUP" : `EDIT GROUP · group/${modal.id}`}
+        width={72}
+        onClose={onClose}
+        footer={
+          <>
+            <ChipButton
+              label="[Tab] Next Field"
+              onClick={() => onUpdateModal({ ...modal, focusField: nextField() })}
+            />
+            <ChipButton label="Cancel [Esc]" onClick={onClose} />
+            <ChipButton
+              label="Save [Enter]"
+              tone="primary"
+              onClick={() => onSubmitEdgeGroup(modal)}
+            />
+          </>
+        }
+      >
+        {modal.mode === "add" && (
+          <>
+            <text fg={THEME.fgDim}>Group ID (exposed as group/&lt;id&gt;):</text>
+            <box
+              border
+              borderStyle="single"
+              borderColor={modal.focusField === "id" ? THEME.accent : THEME.hairline}
+              paddingX={1}
+            >
+              <input
+                focused={modal.focusField === "id"}
+                value={modal.id}
+                placeholder="coding"
+                onInput={(v) => onUpdateModal({ ...modal, id: v })}
+                onSubmit={() => onSubmitEdgeGroup(modal)}
+              />
+            </box>
+          </>
+        )}
+        <text fg={THEME.fgDim}>Display Name:</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "name" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "name"}
+            value={modal.name}
+            placeholder="Coding Models"
+            onInput={(v) => onUpdateModal({ ...modal, name: v })}
+            onSubmit={() => onSubmitEdgeGroup(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Ordered Raw Model IDs (comma separated):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "modelsText" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "modelsText"}
+            value={modal.modelsText}
+            placeholder="gpt-5.6-sol, claude-sonnet-4"
+            onInput={(v) => onUpdateModal({ ...modal, modelsText: v })}
+            onSubmit={() => onSubmitEdgeGroup(modal)}
+          />
+        </box>
+      </ModalShell>
+    );
+  }
+
+  if (modal.type === "edge-config-form") {
+    const strategies: Array<"auto" | "order" | "balanced"> = ["auto", "order", "balanced"];
+    const compressions: Array<"auto" | "cas-zstd" | "zstd" | "off"> = [
+      "auto",
+      "cas-zstd",
+      "zstd",
+      "off",
+    ];
+    return (
+      <ModalShell
+        title="EDGE GLOBAL CONFIGURATION"
+        width={70}
+        onClose={onClose}
+        footer={
+          <>
+            <ChipButton
+              label={`[s] Strategy: ${modal.strategy}`}
+              onClick={() =>
+                onUpdateModal({
+                  ...modal,
+                  strategy:
+                    strategies[(strategies.indexOf(modal.strategy) + 1) % strategies.length] ??
+                    "auto",
+                })
+              }
+            />
+            <ChipButton
+              label={`[z] Comp: ${modal.compression}`}
+              onClick={() =>
+                onUpdateModal({
+                  ...modal,
+                  compression:
+                    compressions[
+                      (compressions.indexOf(modal.compression) + 1) % compressions.length
+                    ] ?? "auto",
+                })
+              }
+            />
+            <ChipButton label="Cancel [Esc]" onClick={onClose} />
+            <ChipButton
+              label="Save [Enter]"
+              tone="primary"
+              onClick={() => onSubmitEdgeConfig(modal)}
+            />
+          </>
+        }
+      >
+        <text fg={THEME.fgDim}>Session TTL (sec, 60..86400):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "sessionTtlSec" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "sessionTtlSec"}
+            value={modal.sessionTtlSec}
+            placeholder="1800"
+            onInput={(v) => onUpdateModal({ ...modal, sessionTtlSec: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
+        <text fg={THEME.fgDim}>Base Cooldown (sec, 5..3600):</text>
+        <box
+          border
+          borderStyle="single"
+          borderColor={modal.focusField === "cooldownSec" ? THEME.accent : THEME.hairline}
+          paddingX={1}
+        >
+          <input
+            focused={modal.focusField === "cooldownSec"}
+            value={modal.cooldownSec}
+            placeholder="30"
+            onInput={(v) => onUpdateModal({ ...modal, cooldownSec: v })}
+            onSubmit={() => onSubmitEdgeConfig(modal)}
+          />
+        </box>
+      </ModalShell>
+    );
+  }
+
+  if (modal.type === "confirm-delete-edge-origin") {
+    return (
+      <ModalShell
+        title="DELETE EDGE ORIGIN"
+        width={62}
+        onClose={onClose}
+        footer={
+          <>
+            <ChipButton label="Cancel [Esc]" onClick={onClose} />
+            <ChipButton
+              label="Delete [Enter]"
+              tone="err"
+              onClick={() => onConfirmDeleteEdgeOrigin(modal.originId)}
+            />
+          </>
+        }
+      >
+        <text fg={THEME.fg}>
+          Delete origin <span fg={THEME.err}>{modal.originName}</span> ({modal.originId}) and its
+          stored secret?
+        </text>
+      </ModalShell>
+    );
+  }
+
+  if (modal.type === "confirm-delete-edge-group") {
+    return (
+      <ModalShell
+        title="DELETE EDGE MODEL GROUP"
+        width={62}
+        onClose={onClose}
+        footer={
+          <>
+            <ChipButton label="Cancel [Esc]" onClick={onClose} />
+            <ChipButton
+              label="Delete [Enter]"
+              tone="err"
+              onClick={() => onConfirmDeleteEdgeGroup(modal.groupId)}
+            />
+          </>
+        }
+      >
+        <text fg={THEME.fg}>
+          Delete model group <span fg={THEME.err}>group/{modal.groupId}</span>?
+        </text>
+      </ModalShell>
+    );
+  }
+
   if (modal.type === "log-json") {
     const events = state.logs.filter(
       (ev) =>
@@ -352,8 +671,8 @@ export function ModalLayer({
         {(
           [
             [
-              "1 .. 6",
-              "Switch primary view (Overview, Analytics, Copilot, Connect, Settings, Logs)",
+              "1 .. 7",
+              "Switch primary view (Overview, Analytics, Copilot, Connect, Settings, Logs, Edge)",
             ],
             ["Tab", "Cycle time range (1H / 6H / 24H / 7D / 30D)"],
             ["↑ / ↓", "Move selection in active list or settings table"],

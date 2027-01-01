@@ -4,6 +4,12 @@ import type {
   ConnectionInfo,
   CopilotModel,
   CopilotUser,
+  EdgeAggregatedModel,
+  EdgeCompressionMode,
+  EdgeGroup,
+  EdgeSession,
+  EdgeStatusSnapshot,
+  EdgeStrategy,
   HostSnapshot,
   InFlightRequest,
   IPLocation,
@@ -22,7 +28,9 @@ import type {
 } from "../model/types.ts";
 import { formatCompact, formatLatency, type TimeRange } from "./format.ts";
 
-export type TuiTab = "overview" | "analytics" | "copilot" | "connect" | "settings" | "logs";
+export type TuiTab =
+  "overview" | "analytics" | "copilot" | "connect" | "settings" | "logs" | "edge";
+export type EdgeSubTab = "origins" | "models" | "groups" | "sessions";
 export type TrafficMetric = "requests" | "tokens" | "latency";
 export type AnalyticsSubTab = "models" | "keys" | "requests";
 export type ConnectSubTab = "keys" | "snippets";
@@ -58,6 +66,33 @@ export type ModalState =
       value: string;
       placeholder: string;
     }
+  | {
+      type: "edge-origin-form";
+      mode: "add" | "edit";
+      id: string;
+      name: string;
+      url: string;
+      apiKey: string;
+      focusField: "id" | "name" | "url" | "apiKey";
+    }
+  | {
+      type: "edge-group-form";
+      mode: "add" | "edit";
+      id: string;
+      name: string;
+      modelsText: string;
+      focusField: "id" | "name" | "modelsText";
+    }
+  | {
+      type: "edge-config-form";
+      strategy: EdgeStrategy;
+      compression: EdgeCompressionMode;
+      sessionTtlSec: string;
+      cooldownSec: string;
+      focusField: "sessionTtlSec" | "cooldownSec";
+    }
+  | { type: "confirm-delete-edge-origin"; originId: string; originName: string }
+  | { type: "confirm-delete-edge-group"; groupId: string; groupName: string }
   | { type: "log-json"; groupKey: string }
   | { type: "help" };
 
@@ -146,6 +181,15 @@ export interface TuiState {
   selectedLogGroupKey: string | null;
   inFlight: Record<string, InFlightRequest>;
 
+  // Edge
+  edgeSubTab: EdgeSubTab;
+  edgeStatus: EdgeStatusSnapshot | null;
+  edgeModels: EdgeAggregatedModel[];
+  edgeGroups: EdgeGroup[];
+  edgeSessions: EdgeSession[];
+  selectedEdgeOriginId: string | null;
+  selectedEdgeGroupId: string | null;
+
   // Feedback
   modal: ModalState | null;
   toast: string | null;
@@ -177,7 +221,7 @@ export type TuiAction =
   | {
       type: "SET_OVERVIEW_SNAPSHOT";
       live: LiveInfo;
-      sentinel: SentinelStatus;
+      sentinel: SentinelStatus | null;
       summary: SummaryResult;
       timeseries: TimeseriesBucket[];
       latPercentiles: PercentilesResult;
@@ -236,7 +280,22 @@ export type TuiAction =
   | { type: "SELECT_CONNECT_KEY"; id: string | null }
   | { type: "SET_KEY_IP_POLICY"; keyId: string; policy: IPPolicy }
   | { type: "SET_SNIPPET_OPTS"; lang?: SnippetLang; guide?: SetupGuideClient; model?: string }
-  | { type: "SET_SETTINGS_DATA"; settings: SettingsData; socks5: Socks5Data; globalIp?: IPPolicy }
+  | {
+      type: "SET_SETTINGS_DATA";
+      settings: SettingsData;
+      socks5?: Socks5Data | null;
+      globalIp?: IPPolicy;
+    }
+  | { type: "SET_EDGE_SUB"; sub: EdgeSubTab }
+  | {
+      type: "SET_EDGE_DATA";
+      status: EdgeStatusSnapshot;
+      models: EdgeAggregatedModel[];
+      groups: EdgeGroup[];
+      sessions: EdgeSession[];
+    }
+  | { type: "SELECT_EDGE_ORIGIN"; id: string | null }
+  | { type: "SELECT_EDGE_GROUP"; id: string | null }
   | { type: "SET_SOCKS5_TEST"; testing: boolean; result: Socks5TestResult | null }
   | { type: "MOVE_SETTING_ROW"; delta: number; maxRows: number }
   | { type: "PUSH_LOG_EVENT"; event: LogEvent }
@@ -341,6 +400,14 @@ export function createInitialState(): TuiState {
     logRequestIdFilter: null,
     selectedLogGroupKey: null,
     inFlight: {},
+
+    edgeSubTab: "origins",
+    edgeStatus: null,
+    edgeModels: [],
+    edgeGroups: [],
+    edgeSessions: [],
+    selectedEdgeOriginId: null,
+    selectedEdgeGroupId: null,
 
     modal: null,
     toast: null,
@@ -565,9 +632,29 @@ export function reduceState(state: TuiState, action: TuiAction): TuiState {
       return {
         ...state,
         settings: action.settings,
-        socks5: action.socks5,
+        socks5: action.socks5 !== undefined ? action.socks5 : state.socks5,
         globalIpPolicy: action.globalIp ?? state.globalIpPolicy,
       };
+    case "SET_EDGE_SUB":
+      return { ...state, edgeSubTab: action.sub };
+    case "SET_EDGE_DATA":
+      return {
+        ...state,
+        edgeStatus: action.status,
+        edgeModels: action.models,
+        edgeGroups: action.groups,
+        edgeSessions: action.sessions,
+        selectedEdgeOriginId: action.status.origins.some((o) => o.id === state.selectedEdgeOriginId)
+          ? state.selectedEdgeOriginId
+          : (action.status.origins[0]?.id ?? null),
+        selectedEdgeGroupId: action.groups.some((g) => g.id === state.selectedEdgeGroupId)
+          ? state.selectedEdgeGroupId
+          : (action.groups[0]?.id ?? null),
+      };
+    case "SELECT_EDGE_ORIGIN":
+      return { ...state, selectedEdgeOriginId: action.id };
+    case "SELECT_EDGE_GROUP":
+      return { ...state, selectedEdgeGroupId: action.id };
     case "SET_SOCKS5_TEST":
       return { ...state, socks5Testing: action.testing, socks5TestResult: action.result };
     case "MOVE_SETTING_ROW": {

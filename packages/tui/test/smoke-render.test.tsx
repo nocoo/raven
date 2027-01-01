@@ -8,6 +8,7 @@ import { App } from "../src/view/App.tsx";
 import { AnalyticsView } from "../src/view/views/AnalyticsView.tsx";
 import { ConnectView } from "../src/view/views/ConnectView.tsx";
 import { CopilotView } from "../src/view/views/CopilotView.tsx";
+import { EdgeView } from "../src/view/views/EdgeView.tsx";
 import { LogsView } from "../src/view/views/LogsView.tsx";
 import { OverviewView } from "../src/view/views/OverviewView.tsx";
 import { SettingsView } from "../src/view/views/SettingsView.tsx";
@@ -177,6 +178,66 @@ function createMockSource(): TuiDataSource {
       throw new Error("unused");
     },
     testSocks5: async () => ({ success: true, latencyMs: 10 }),
+    getEdgeStatus: async () => ({
+      runtime_mode: "hybrid",
+      edge_version: "4.1.0",
+      enabled: true,
+      ready: true,
+      config: {
+        strategy: "auto",
+        origin_order: ["local", "jp4"],
+        session_ttl_sec: 1800,
+        connect_timeout_ms: 8000,
+        request_deadline_ms: 55000,
+        stream_idle_timeout_ms: 120000,
+        cooldown_sec: 30,
+        rate_limit_cooldown_sec: 60,
+        compression: "auto",
+      },
+      origins: [],
+      active_sessions: 0,
+      compression_stats: {
+        requests: 0,
+        plain_bytes: 0,
+        wire_bytes: 0,
+        saved_pct: 0,
+        cas_requests: 0,
+        cas_reused_refs: 0,
+        cas_total_refs: 0,
+        cas_hit_rate: 0,
+      },
+    }),
+    updateEdgeConfig: async () => {
+      throw new Error("unused");
+    },
+    addEdgeOrigin: async () => {
+      throw new Error("unused");
+    },
+    updateEdgeOrigin: async () => {
+      throw new Error("unused");
+    },
+    deleteEdgeOrigin: async () => {},
+    probeEdgeOrigin: async () => {
+      throw new Error("unused");
+    },
+    resetEdgeOrigin: async () => {
+      throw new Error("unused");
+    },
+    reconnectEdgeLocal: async () => {
+      throw new Error("unused");
+    },
+    getEdgeModels: async () => ({ models: [] }),
+    refreshEdgeModels: async () => ({ models: [] }),
+    getEdgeGroups: async () => ({ groups: [] }),
+    createEdgeGroup: async () => {
+      throw new Error("unused");
+    },
+    updateEdgeGroup: async () => {
+      throw new Error("unused");
+    },
+    deleteEdgeGroup: async () => {},
+    getEdgeSessions: async () => ({ sessions: [] }),
+    clearEdgeSessions: async () => ({ cleared: 0 }),
     subscribeLogs: (_onEv, onStatus) => {
       onStatus?.(true);
       return () => onStatus?.(false);
@@ -242,6 +303,7 @@ describe("OpenTUI App smoke render", () => {
         expect(frame).toContain("4 Connect");
         expect(frame).toContain("5 Settings");
         expect(frame).toContain("6 Logs");
+        expect(frame).toContain("7 Edge");
 
         expect(frame).toContain("REQUESTS");
         expect(frame).toContain("TOKENS");
@@ -699,6 +761,91 @@ describe("OpenTUI App smoke render", () => {
     );
     expect(settingsFrame).toContain("00 / GENERAL & VERSIONS");
     expect(settingsFrame).toContain("History Retention");
+
+    const edgeFrame = await renderBox(
+      <EdgeView
+        state={{
+          ...state,
+          edgeStatus: {
+            runtime_mode: "hybrid",
+            edge_version: "4.1.0",
+            enabled: true,
+            ready: true,
+            config: {
+              strategy: "auto",
+              origin_order: ["local", "jp4"],
+              session_ttl_sec: 1800,
+              connect_timeout_ms: 8000,
+              request_deadline_ms: 55000,
+              stream_idle_timeout_ms: 120000,
+              cooldown_sec: 30,
+              rate_limit_cooldown_sec: 60,
+              compression: "auto",
+            },
+            origins: [
+              {
+                id: "jp4",
+                name: "JP4",
+                url: "https://jp4.via.mt",
+                transport: "http",
+                enabled: true,
+                key_prefix: "rk-1234...5678",
+                revision: 1,
+                state: "ready",
+                last_error: null,
+                cooldown_until: null,
+                inflight: 0,
+                ewma_ttft_ms: 120,
+                last_probed_at: Date.now(),
+                model_count: 10,
+                server_version: "4.1.0",
+                capabilities: {
+                  server_version: "4.1.0",
+                  decompress: ["zstd"],
+                  codecs: ["cas-v1"],
+                  pre_dispatch_marker: true,
+                },
+                negotiated_codec: "cas-v1+zstd",
+                legacy_no_compression: false,
+              },
+            ],
+            active_sessions: 1,
+            compression_stats: {
+              requests: 5,
+              plain_bytes: 100000,
+              wire_bytes: 15000,
+              saved_pct: 85,
+              cas_requests: 5,
+              cas_reused_refs: 4,
+              cas_total_refs: 5,
+              cas_hit_rate: 80,
+            },
+          },
+        }}
+        width={136}
+        onSelectSubTab={() => {}}
+        onSelectOrigin={() => {}}
+        onSelectGroup={() => {}}
+        onCycleStrategy={() => {}}
+        onMoveOrigin={() => {}}
+        onToggleOrigin={() => {}}
+        onProbeOrigin={() => {}}
+        onResetOrigin={() => {}}
+        onReconnectLocal={() => {}}
+        onOpenAddOrigin={() => {}}
+        onOpenEditOrigin={() => {}}
+        onDeleteOrigin={() => {}}
+        onOpenConfig={() => {}}
+        onRefreshModels={() => {}}
+        onOpenAddGroup={() => {}}
+        onOpenEditGroup={() => {}}
+        onToggleGroup={() => {}}
+        onDeleteGroup={() => {}}
+        onClearSessions={() => {}}
+      />,
+    );
+    expect(edgeFrame).toContain("00 / RAVEN EDGE");
+    expect(edgeFrame).toContain("cas-v1+zstd");
 
     // Narrow viewports progressively drop lower-priority columns while keeping core data crisp
     const narrowLogsFrame = await renderBox(

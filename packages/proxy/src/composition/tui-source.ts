@@ -6,6 +6,12 @@ import type {
   ConnectionInfo,
   CopilotModel,
   CopilotUser,
+  EdgeAggregatedModel,
+  EdgeConfig,
+  EdgeGroup,
+  EdgeOriginStatus,
+  EdgeSession,
+  EdgeStatusSnapshot,
   IPLocation,
   IPPolicy,
   LiveInfo,
@@ -193,6 +199,64 @@ export function createInProcessTuiSource(opts: InProcessSourceOptions): TuiDataS
         method: "POST",
         body: JSON.stringify(payload),
       }),
+
+    getEdgeStatus: () => callApi<EdgeStatusSnapshot>("/api/edge/status"),
+    updateEdgeConfig: (patch) =>
+      callApi<EdgeConfig>("/api/edge/config", {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    addEdgeOrigin: (input) =>
+      callApi<EdgeOriginStatus>("/api/edge/origins", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    updateEdgeOrigin: (id, patch) =>
+      callApi<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    deleteEdgeOrigin: async (id) => {
+      await callApi<{ deleted: boolean }>(`/api/edge/origins/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    probeEdgeOrigin: (id) =>
+      callApi<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}/probe`, {
+        method: "POST",
+      }),
+    resetEdgeOrigin: (id) =>
+      callApi<EdgeOriginStatus>(`/api/edge/origins/${encodeURIComponent(id)}/reset`, {
+        method: "POST",
+      }),
+    reconnectEdgeLocal: () =>
+      callApi<EdgeOriginStatus>("/api/edge/origins/local/reconnect", {
+        method: "POST",
+      }),
+    getEdgeModels: () => callApi<{ models: EdgeAggregatedModel[] }>("/api/edge/models"),
+    refreshEdgeModels: () =>
+      callApi<{ models: EdgeAggregatedModel[] }>("/api/edge/models/refresh", {
+        method: "POST",
+      }),
+    getEdgeGroups: () => callApi<{ groups: EdgeGroup[] }>("/api/edge/groups"),
+    createEdgeGroup: (input) =>
+      callApi<EdgeGroup>("/api/edge/groups", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    updateEdgeGroup: (id, patch) =>
+      callApi<EdgeGroup>(`/api/edge/groups/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }),
+    deleteEdgeGroup: async (id) => {
+      await callApi<{ deleted: boolean }>(`/api/edge/groups/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    getEdgeSessions: () => callApi<{ sessions: EdgeSession[] }>("/api/edge/sessions"),
+    clearEdgeSessions: () =>
+      callApi<{ cleared: number }>("/api/edge/sessions", { method: "DELETE" }),
 
     subscribeLogs(onEvent, onStatus) {
       onStatus?.(true);

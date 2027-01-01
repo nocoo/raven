@@ -13,6 +13,7 @@ const TABS: ReadonlyArray<[TuiTab, string, string]> = [
   ["connect", "4", "Connect"],
   ["settings", "5", "Settings"],
   ["logs", "6", "Logs"],
+  ["edge", "7", "Edge"],
 ];
 
 const RANGES: readonly TimeRange[] = ["1h", "6h", "24h", "7d", "30d"];
@@ -36,7 +37,7 @@ export function TopBar({
   onSelectTab: (tab: TuiTab) => void;
   onSelectRange: (range: TimeRange) => void;
 }) {
-  const showRanges = width >= 132;
+  const showRanges = width >= 146;
   const showClock = width >= 100;
   const compactClock = width < 158;
   const versionBadge = formatVersionBadge(version);
