@@ -371,18 +371,38 @@ type ExecuteAttemptResult =
       error: Error;
     };
 
-function hostMatchesNoProxy(hostname: string, noProxyRaw: string): boolean {
+function parseNoProxyEntry(rawEntry: string): { host: string; port: string | null } | null {
+  const entry = rawEntry.trim().toLowerCase();
+  if (!entry) return null;
+  if (entry === "*") return { host: "*", port: null };
+  if (entry.startsWith("[")) {
+    const closeIdx = entry.indexOf("]");
+    if (closeIdx < 0) return null;
+    const host = entry.slice(1, closeIdx);
+    const rest = entry.slice(closeIdx + 1);
+    const port = rest.startsWith(":") && /^\d+$/.test(rest.slice(1)) ? rest.slice(1) : null;
+    return host ? { host, port } : null;
+  }
+  const firstColon = entry.indexOf(":");
+  const lastColon = entry.lastIndexOf(":");
+  // Single colon with numeric suffix is host:port; multiple colons is an unbracketed IPv6 literal
+  if (firstColon > 0 && firstColon === lastColon && /^\d+$/.test(entry.slice(lastColon + 1))) {
+    return { host: entry.slice(0, lastColon), port: entry.slice(lastColon + 1) };
+  }
+  return { host: entry, port: null };
+}
+
+function hostMatchesNoProxy(hostname: string, effectivePort: string, noProxyRaw: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   for (const rawEntry of noProxyRaw.split(",")) {
-    const entry = rawEntry.trim().toLowerCase();
-    if (!entry) continue;
-    if (entry === "*") return true;
-    const cleaned = entry.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
-    if (!cleaned) continue;
-    if (cleaned.startsWith(".")) {
-      const suffix = cleaned.slice(1);
-      if (host === suffix || host.endsWith(cleaned)) return true;
-    } else if (host === cleaned || host.endsWith(`.${cleaned}`)) {
+    const parsed = parseNoProxyEntry(rawEntry);
+    if (!parsed) continue;
+    if (parsed.host === "*") return true;
+    if (parsed.port !== null && parsed.port !== effectivePort) continue;
+    if (parsed.host.startsWith(".")) {
+      const suffix = parsed.host.slice(1);
+      if (host === suffix || host.endsWith(parsed.host)) return true;
+    } else if (host === parsed.host || host.endsWith(`.${parsed.host}`)) {
       return true;
     }
   }
@@ -404,8 +424,9 @@ export function shouldUseProxyForUrl(
       ? env.HTTPS_PROXY || env.https_proxy || env.ALL_PROXY || env.all_proxy
       : env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy;
   if (!schemeProxy || !schemeProxy.trim()) return false;
+  const effectivePort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   const noProxy = env.NO_PROXY || env.no_proxy || "";
-  if (noProxy && hostMatchesNoProxy(parsed.hostname, noProxy)) return false;
+  if (noProxy && hostMatchesNoProxy(parsed.hostname, effectivePort, noProxy)) return false;
   return true;
 }
 
@@ -581,6 +602,10 @@ async function executeDirectHttpAttempt(
               if (!resEndedNormally && !decompressor.destroyed) {
                 decompressor.destroy(new Error("Upstream compressed response closed prematurely"));
               }
+            });
+            decompressor.on("error", () => {
+              res.unpipe(decompressor);
+              if (!res.destroyed) res.destroy();
             });
             res.pipe(decompressor);
             bodySource = decompressor;
@@ -783,15 +808,34 @@ export async function sendToRemoteOrigin(
   let currentAttempt = encodeOutboundPayload(req, snapshot, initialCodec, activeKnown);
   let casFallbackUsed = false;
   let rollbackRetryUsed = false;
+  const deadlineAt = now() + req.requestDeadlineMs;
 
   while (true) {
     const startedAt = now();
+    const remainingDeadlineMs = deadlineAt - startedAt;
+    if (remainingDeadlineMs <= 0) {
+      return {
+        kind: "transport_error",
+        preSendConnectFailure: false,
+        timedOut: true,
+        cancelled: false,
+        error: new DOMException("Upstream request deadline exceeded", "TimeoutError"),
+        metrics: {
+          codec: currentAttempt.codec,
+          plainBytes,
+          wireBytes: currentAttempt.wireBody.byteLength,
+          casReusedRefs: currentAttempt.casReusedRefs,
+          casTotalRefs: currentAttempt.casTotalRefs,
+          ttftMs: 0,
+        },
+      };
+    }
     const res = useFetch
       ? await executeFetchAttempt(
           targetUrl,
           req.method,
           currentAttempt,
-          req.requestDeadlineMs,
+          remainingDeadlineMs,
           req.signal,
           fetchImpl,
         )
@@ -800,7 +844,7 @@ export async function sendToRemoteOrigin(
           req.method,
           currentAttempt,
           connectTimeoutMs,
-          req.requestDeadlineMs,
+          remainingDeadlineMs,
           req.signal,
         );
     const ttftMs = Math.max(0, now() - startedAt);

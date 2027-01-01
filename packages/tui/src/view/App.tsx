@@ -74,12 +74,12 @@ export function App({
       try {
         if (tab === "overview") {
           const live = await source.getLive();
-          const isEdgeOnly = live.runtime_mode === "edge";
+          const copilotEnabled = isCopilotLiveEnabled(live);
           const needSettings = !s.settings;
-          const needSocks5 = !isEdgeOnly && !s.socks5;
+          const needSocks5 = copilotEnabled && !s.socks5;
           const [sentinel, summary, timeseries, latP, ttftP, models, keys, reqs, settings, socks5] =
             await Promise.all([
-              isEdgeOnly ? Promise.resolve(null) : source.getSentinelStatus(),
+              copilotEnabled ? source.getSentinelStatus() : Promise.resolve(null),
               source.getSummary(q),
               source.getTimeseries({ ...q, interval: win.interval }),
               source.getPercentiles("latency_ms", q),
@@ -104,7 +104,7 @@ export function App({
             ...(settings ? { settings } : {}),
             ...(socks5 ? { socks5 } : {}),
           });
-          if (!isEdgeOnly && !s.copilotUser) {
+          if (copilotEnabled && !s.copilotUser) {
             source
               .getCopilotUser(false)
               .then((user) =>
@@ -119,7 +119,7 @@ export function App({
                 /* optional initial fetch */
               });
           }
-          if (!isEdgeOnly && s.copilotModels.length === 0) {
+          if (copilotEnabled && s.copilotModels.length === 0) {
             source
               .getCopilotModels()
               .then((res) =>

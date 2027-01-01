@@ -495,9 +495,12 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     expect(afterFailedProbe.state).toBe("cooling");
     expect(afterFailedProbe.cooldown_until).toBe(embargoUntil);
 
-    // Earlier concurrent send finishing at t=52_000 must preserve Retry-After set at t=51_000
+    // Earlier concurrent send finishing at t=52_000 (and same-tick admission at t=51_000) preserve Retry-After
     clock = 52_000;
     raSvc.recordSuccess("jp6", 50, undefined, undefined, earlierStart);
+    raSvc.recordSuccess("jp6", 50, undefined, undefined, 51_000);
+    // Older concurrent 429 with shorter Retry-After (1s) must NOT shorten the 120s embargo
+    raSvc.recordFailure("jp6", { status: 429, retryAfterHeader: "1" });
     expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.state).toBe("cooling");
     expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.cooldown_until).toBe(embargoUntil);
     raSvc.stop();

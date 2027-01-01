@@ -395,6 +395,36 @@ describe("sendToRemoteOrigin", () => {
       } finally {
         badGzSrv.close();
       }
+
+      // Malformed gzip header followed by an open body destroys the upstream socket cleanly
+      let malformedClosed = false;
+      const corruptGzSrv = net.createServer((sock) => {
+        sock.on("close", () => {
+          malformedClosed = true;
+        });
+        sock.once("data", () => {
+          sock.write(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 9999\r\n\r\n",
+          );
+          sock.write(Buffer.from("not-valid-gzip-header-bytes"));
+        });
+      });
+      await new Promise<void>((r) => corruptGzSrv.listen(0, "127.0.0.1", r));
+      const corruptGzPort = (corruptGzSrv.address() as net.AddressInfo).port;
+      try {
+        const corruptRes = await sendToRemoteOrigin(
+          makeSnapshot({ url: `http://127.0.0.1:${corruptGzPort}` }),
+          makeReq({ connectTimeoutMs: 2000, requestDeadlineMs: 3000 }),
+        );
+        if (corruptRes.kind === "response") {
+          await expect(corruptRes.response.text()).rejects.toThrow();
+          corruptRes.releaseTransport();
+        }
+        await Bun.sleep(20);
+        expect(malformedClosed).toBe(true);
+      } finally {
+        corruptGzSrv.close();
+      }
     } finally {
       for (const [k, v] of Object.entries(savedProxy)) {
         if (v !== undefined) process.env[k] = v;
@@ -585,5 +615,56 @@ describe("probeRemoteOrigin", () => {
         no_proxy: "127.0.0.1",
       }),
     ).toBe(false);
+    // Port-qualified NO_PROXY entry only exempts matching port; IPv6 literal keeps its segments
+    expect(
+      shouldUseProxyForUrl("https://origin.example/v1/chat", {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "origin.example:8443",
+      }),
+    ).toBe(true);
+    expect(
+      shouldUseProxyForUrl("https://origin.example:8443/v1/chat", {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "origin.example:8443",
+      }),
+    ).toBe(false);
+    expect(
+      shouldUseProxyForUrl("http://[::1]:7024/v1/chat", {
+        HTTP_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "[::1]:7024",
+      }),
+    ).toBe(false);
+    expect(
+      shouldUseProxyForUrl("http://[::1]:7025/v1/chat", {
+        HTTP_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "[::1]:7024",
+      }),
+    ).toBe(true);
+  });
+
+  test("internal 415 rollback does not renew an expired request deadline", async () => {
+    let clock = 1000;
+    let calls = 0;
+    const res = await sendToRemoteOrigin(
+      makeSnapshot(),
+      makeReq({ allowRollbackPlaintextRetry: true, requestDeadlineMs: 5000 }),
+      {
+        now: () => clock,
+        fetchImpl: async () => {
+          calls++;
+          clock += 5000; // First attempt consumed the full 5000 ms deadline
+          return new Response("Unsupported Media Type", {
+            status: 415,
+            headers: { "x-raven-pre-dispatch": "1" },
+          });
+        },
+      },
+    );
+    expect(calls).toBe(1);
+    expect(res.kind).toBe("transport_error");
+    if (res.kind === "transport_error") {
+      expect(res.timedOut).toBe(true);
+      expect(res.preSendConnectFailure).toBe(false);
+    }
   });
 });

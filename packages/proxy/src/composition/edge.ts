@@ -227,26 +227,29 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
+function lineEndingLen(buf: Uint8Array, pos: number): number {
+  if (pos >= buf.byteLength) return 0;
+  const b0 = buf[pos];
+  if (b0 === 0x0a) return 1;
+  if (b0 === 0x0d) {
+    if (pos + 1 >= buf.byteLength) return 0;
+    return buf[pos + 1] === 0x0a ? 2 : 1;
+  }
+  return 0;
+}
+
 function findSseFrameEnd(buf: Uint8Array): number {
   for (let i = 0; i < buf.byteLength - 1; i++) {
-    const b0 = buf[i];
-    const b1 = buf[i + 1];
-    if (b0 === 0x0a && b1 === 0x0a) return i + 2;
-    if (b0 === 0x0d && b1 === 0x0d) return i + 2;
-    if (
-      b0 === 0x0d &&
-      b1 === 0x0a &&
-      i + 3 < buf.byteLength &&
-      buf[i + 2] === 0x0d &&
-      buf[i + 3] === 0x0a
-    ) {
-      return i + 4;
-    }
+    const e1 = lineEndingLen(buf, i);
+    if (e1 === 0) continue;
+    const e2 = lineEndingLen(buf, i + e1);
+    if (e2 > 0) return i + e1 + e2;
+    i += e1 - 1;
   }
   return -1;
 }
 
-const NON_NULL_ERROR_FIELD_RE = /"error"\s*:\s*(?!null\b)/i;
+const NON_NULL_ERROR_FIELD_RE = /"error"\s*:(?!\s*null\b)/i;
 const KNOWN_NORMAL_SSE_EVENTS = new Set([
   "response.created",
   "response.in_progress",
@@ -366,9 +369,7 @@ function classifyOversizedSseBuffer(buf: Uint8Array): {
     (eventLower && KNOWN_NORMAL_SSE_EVENTS.has(eventLower)) ||
     /"type"\s*:\s*"(response\.completed|response\.output_text\.delta|response\.output_item\.done|content_block_delta|message_delta|message_start)"/.test(
       headText,
-    ) ||
-    /"choices"\s*:\s*\[/.test(headText) ||
-    /"candidates"\s*:\s*\[/.test(headText)
+    )
   ) {
     return { classification: "normal", eventName, eventId };
   }
@@ -1040,7 +1041,33 @@ async function dispatchThroughEdge(opts: {
 
       disableRequestIdleTimeout(c.env);
       const attemptStartedAt = Date.now();
-      const remainingDeadlineMs = Math.max(1, logicalDeadlineAt - attemptStartedAt);
+      const remainingDeadlineMs = logicalDeadlineAt - attemptStartedAt;
+      if (remainingDeadlineMs <= 0) {
+        finalizeOnce(() => {
+          emitEdgeRequestEnd(ctx, {
+            level: "error",
+            msg: `504 ${format}`,
+            status: "error",
+            statusCode: 504,
+            upstreamStatus: null,
+            originId,
+            codec: "none",
+            plainBytes: outboundPlain.byteLength,
+            wireBytes: 0,
+            ttftMs: null,
+            error: "Upstream request deadline exceeded",
+          });
+        });
+        return c.json(
+          {
+            error: {
+              type: "upstream_timeout",
+              message: "Upstream request deadline exceeded",
+            },
+          },
+          504,
+        );
+      }
       const releaseRemote = edgeService.beginInflight(originId);
       let streamOwnsRelease = false;
       let releaseTransport: (() => void) | null = null;

@@ -669,11 +669,18 @@ export class EdgeService {
     if (res.ok) {
       current.models = res.models;
       current.capabilities = res.capabilities;
-      const activeCooldown =
-        current.state === "cooling" &&
+      const activeRetryAfter =
+        current.cooldown_is_retry_after &&
         current.cooldown_until !== null &&
         current.cooldown_until > nowTs;
-      if (!activeCooldown) {
+      const activeCooldown =
+        activeRetryAfter ||
+        (current.state === "cooling" &&
+          current.cooldown_until !== null &&
+          current.cooldown_until > nowTs);
+      if (activeRetryAfter && current.enabled) {
+        current.state = "cooling";
+      } else if (!activeCooldown) {
         current.last_error = null;
         current.consecutive_failures = 0;
         current.cooldown_until = null;
@@ -1024,13 +1031,12 @@ export class EdgeService {
       }
       const nowTs = this.now();
       const preserveNewerRetryAfter =
-        origin.state === "cooling" &&
         origin.cooldown_is_retry_after &&
         origin.cooldown_until !== null &&
         origin.cooldown_until > nowTs &&
         attemptStartedAt !== undefined &&
         origin.retry_after_set_at != null &&
-        origin.retry_after_set_at > attemptStartedAt;
+        origin.retry_after_set_at >= attemptStartedAt;
       if (!preserveNewerRetryAfter) {
         origin.consecutive_failures = 0;
         origin.cooldown_until = null;
@@ -1077,16 +1083,15 @@ export class EdgeService {
       now: nowTs,
     });
     const nextUntil = nowTs + cd.cooldownMs;
-    const keepExistingRetryAfter =
-      origin.state === "cooling" &&
+    const activeExistingRetryAfter =
       origin.cooldown_is_retry_after &&
       origin.cooldown_until !== null &&
-      origin.cooldown_until > nowTs &&
-      !cd.isRetryAfter;
+      origin.cooldown_until > nowTs;
     origin.state = "cooling";
-    if (keepExistingRetryAfter) {
+    if (activeExistingRetryAfter) {
       origin.cooldown_until = Math.max(origin.cooldown_until ?? nextUntil, nextUntil);
       origin.cooldown_is_retry_after = true;
+      if (cd.isRetryAfter) origin.retry_after_set_at = nowTs;
     } else {
       origin.cooldown_until = nextUntil;
       origin.cooldown_is_retry_after = cd.isRetryAfter;

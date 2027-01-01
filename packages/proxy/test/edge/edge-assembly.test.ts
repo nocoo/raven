@@ -904,13 +904,20 @@ describe("Raven Edge full HTTP assembly", () => {
   test("preserves large response.completed with error:null across chunk splits, catches bare-CR & oversized errors, and preserves SSE id/event within 8192 bytes", async () => {
     const SECRET = "rk-sse-r2-secret-55556666";
     let scenario:
-      "large-ok-split" | "large-ok-one" | "bare-cr-err" | "failed-id-9k" | "oversized-late-err" =
-      "large-ok-split";
+      | "large-ok-split"
+      | "large-ok-one"
+      | "large-ok-spaced-null"
+      | "mixed-lf-crlf"
+      | "oversized-choices-err"
+      | "bare-cr-err"
+      | "failed-id-9k"
+      | "oversized-late-err" = "large-ok-split";
 
     const largeCompletedPayload = `event: response.completed\ndata: ${JSON.stringify({
       type: "response.completed",
       response: { id: "resp_1", error: null, output_text: "A".repeat(300 * 1024) },
     })}\n\n`;
+    const largeSpacedNullPayload = `event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_2","error": null,"output_text":"${"B".repeat(300 * 1024)}"}}\n\n`;
 
     const edgeService = new EdgeService({
       db,
@@ -941,6 +948,19 @@ describe("Raven Edge full HTTP assembly", () => {
               const all = enc.encode(largeCompletedPayload);
               ctrl.enqueue(all.subarray(0, 270 * 1024));
               ctrl.enqueue(all.subarray(270 * 1024));
+            } else if (scenario === "large-ok-spaced-null") {
+              const all = enc.encode(largeSpacedNullPayload);
+              ctrl.enqueue(all.subarray(0, 270 * 1024));
+              ctrl.enqueue(all.subarray(270 * 1024));
+            } else if (scenario === "mixed-lf-crlf") {
+              // Event 1 ends with LF + CRLF blank line split across chunks; Event 2 is JSON error with secret
+              ctrl.enqueue(enc.encode('data: {"ok":true}\n\r'));
+              ctrl.enqueue(enc.encode(`\ndata: {"error":{"message":"mixed ${SECRET}"}}\n\n`));
+            } else if (scenario === "oversized-choices-err") {
+              const huge = `data: {"choices":[],"meta":"${"C".repeat(265 * 1024)}","error":{"message":"late ${SECRET}"}}\n\n`;
+              const all = enc.encode(huge);
+              ctrl.enqueue(all.subarray(0, 260 * 1024));
+              ctrl.enqueue(all.subarray(260 * 1024));
             } else if (scenario === "bare-cr-err") {
               ctrl.enqueue(
                 enc.encode(
@@ -1003,6 +1023,30 @@ describe("Raven Edge full HTTP assembly", () => {
     const splitText = await (await edgeApp.request("/v1/responses", reqInit("s2"))).text();
     expect(splitText).toBe(largeCompletedPayload);
     expect(edgeService.listOrigins()[0]?.state).toBe("ready");
+
+    // 1b. Large 300 KiB response.completed with spaced `"error": null` passes verbatim too
+    scenario = "large-ok-spaced-null";
+    const spacedText = await (await edgeApp.request("/v1/responses", reqInit("s2b"))).text();
+    expect(spacedText).toBe(largeSpacedNullPayload);
+    expect(edgeService.listOrigins()[0]?.state).toBe("ready");
+
+    // 1c. Mixed LF + CRLF split across chunks separates events and catches the second error event
+    edgeService.clearSessions();
+    scenario = "mixed-lf-crlf";
+    const mixedText = await (await edgeApp.request("/v1/responses", reqInit("s-mix"))).text();
+    expect(mixedText).not.toContain(SECRET);
+    expect(mixedText).toContain("[REDACTED]");
+    expect(edgeService.listSessions()).toHaveLength(0);
+
+    // 1d. Oversized data-only JSON with choices:[] + late error applies overflow policy
+    await edgeService.resetOrigin("jp4");
+    edgeService.clearSessions();
+    scenario = "oversized-choices-err";
+    const choicesErrText = await (await edgeApp.request("/v1/responses", reqInit("s-ch"))).text();
+    expect(choicesErrText).not.toContain(SECRET);
+    expect(choicesErrText).toContain("oversized error response");
+    expect(edgeService.listSessions()).toHaveLength(0);
+    await edgeService.resetOrigin("jp4");
 
     // 2. Bare CR SSE error frames are redacted & never establish sticky sessions
     edgeService.clearSessions();
