@@ -20,6 +20,7 @@ import { decompressMiddleware } from "./middleware/decompress";
 import { hopGuardMiddleware } from "./middleware/hop-guard";
 import { geminiError } from "./protocols/gemini/response";
 import { createAnalyticsRoute } from "./routes/analytics";
+import { createEdgeManagementRoutes } from "./routes/edge-management";
 import { embeddingRoutes } from "./routes/embeddings/route";
 import { geminiErrorResponses, geminiRoutes } from "./routes/gemini/route";
 import { handleGeneration } from "./routes/generation";
@@ -45,14 +46,23 @@ export function createInternalApiApp(
   deps: Pick<AppDeps, "db" | "port" | "baseUrl" | "runtimeMode" | "edgeService">,
 ): Hono {
   const { db, port, baseUrl } = deps;
+  const runtimeMode: RuntimeMode = deps.runtimeMode ?? "proxy";
+  const edgeService = deps.edgeService ?? null;
   const internal = new Hono();
   internal.route("/api", createAnalyticsRoute(db));
   internal.route(
     "/api",
-    createManagementRoutes({ db, port: port ?? 7024, baseUrl: baseUrl ?? null }),
+    createManagementRoutes({
+      db,
+      port: port ?? 7024,
+      baseUrl: baseUrl ?? null,
+      runtimeMode,
+      edgeService,
+    }),
   );
-  internal.route("/api", createSettingsRoute(db));
-  internal.route("/api", createSocks5SettingsRoute(db));
+  internal.route("/api", createEdgeManagementRoutes({ db, runtimeMode, edgeService }));
+  internal.route("/api", createSettingsRoute(db, runtimeMode));
+  internal.route("/api", createSocks5SettingsRoute(db, runtimeMode));
   return internal;
 }
 
@@ -185,9 +195,19 @@ export function createApp(deps: AppDeps): Hono {
   }
 
   app.route("/api", createAnalyticsRoute(db));
-  app.route("/api", createManagementRoutes({ db, port: port ?? 7024, baseUrl: baseUrl ?? null }));
-  app.route("/api", createSettingsRoute(db));
-  app.route("/api", createSocks5SettingsRoute(db));
+  app.route(
+    "/api",
+    createManagementRoutes({
+      db,
+      port: port ?? 7024,
+      baseUrl: baseUrl ?? null,
+      runtimeMode,
+      edgeService,
+    }),
+  );
+  app.route("/api", createEdgeManagementRoutes({ db, runtimeMode, edgeService }));
+  app.route("/api", createSettingsRoute(db, runtimeMode));
+  app.route("/api", createSocks5SettingsRoute(db, runtimeMode));
 
   return app;
 }

@@ -9,6 +9,13 @@ import {
   cacheVersions,
   state,
 } from "../lib/state";
+import type { RuntimeMode } from "../lib/version";
+
+const EDGE_ALLOWED_SETTING_KEYS = new Set<string>([
+  RETENTION_SETTING,
+  "cors_enabled",
+  "cors_allowed_origins",
+]);
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 
@@ -131,7 +138,7 @@ function getSettingsSnapshot(db: Database) {
   };
 }
 
-export function createSettingsRoute(db: Database): Hono {
+export function createSettingsRoute(db: Database, runtimeMode: RuntimeMode = "proxy"): Hono {
   const route = new Hono();
   route.get("/settings", (c) => c.json(getSettingsSnapshot(db)));
 
@@ -141,6 +148,17 @@ export function createSettingsRoute(db: Database): Hono {
     const spec = SETTING_SPECS[key];
     if (!spec)
       return validationError(c, `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`);
+    if (runtimeMode === "edge" && !EDGE_ALLOWED_SETTING_KEYS.has(key)) {
+      return c.json(
+        {
+          error: {
+            type: "mode_unsupported",
+            message: `Setting "${key}" is disabled in edge-only mode`,
+          },
+        },
+        409,
+      );
+    }
     if (!value || typeof value !== "string") return validationError(c, "value is required");
 
     const trimmed = value.trim();
@@ -157,6 +175,17 @@ export function createSettingsRoute(db: Database): Hono {
     const spec = SETTING_SPECS[key];
     if (!spec)
       return validationError(c, `unknown key: ${key}. Must be one of: ${KNOWN_KEYS.join(", ")}`);
+    if (runtimeMode === "edge" && !EDGE_ALLOWED_SETTING_KEYS.has(key)) {
+      return c.json(
+        {
+          error: {
+            type: "mode_unsupported",
+            message: `Setting "${key}" is disabled in edge-only mode`,
+          },
+        },
+        409,
+      );
+    }
     deleteSetting(db, key);
     await spec.refresh?.(db);
     return c.json(getSettingsSnapshot(db));

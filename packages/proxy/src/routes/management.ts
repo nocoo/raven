@@ -14,11 +14,12 @@ import {
   writeIPPolicy,
 } from "../db/ip-policy";
 import { createApiKey, deleteApiKey, listApiKeys, parseKeyName, revokeApiKey } from "../db/keys";
+import type { EdgeService } from "../edge/service";
 import { ApiError, forwardError, HTTPError } from "../lib/error";
 import { isPublicIP, normalizeIP } from "../lib/ip-access";
 import { cacheIPWhitelist, state } from "../lib/state";
 import { getSentinelStatus } from "../lib/token-sentinel";
-import { RAVEN_VERSION } from "../lib/version";
+import { RAVEN_VERSION, type RuntimeMode } from "../lib/version";
 import { getCopilotUsage } from "../services/github";
 
 const bootedAt = Date.now();
@@ -49,15 +50,30 @@ export interface ManagementRouteOptions {
   port?: number;
   baseUrl?: string | null;
   ipLookupApiKey?: string | undefined;
+  runtimeMode?: RuntimeMode;
+  edgeService?: EdgeService | null;
 }
 
 export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
   const { db, port = 7024, baseUrl = null } = opts;
+  const runtimeMode: RuntimeMode = opts.runtimeMode ?? "proxy";
+  const edgeService = opts.edgeService ?? null;
+  const edgeEnabled = runtimeMode !== "proxy" && Boolean(edgeService?.enabled);
   const ipLookupApiKey =
     "ipLookupApiKey" in opts ? opts.ipLookupApiKey : process.env.RAVEN_IP_LOOKUP_API_KEY;
   let ipTableReady = false;
   const route = new Hono();
   let cachedUser: unknown = null;
+
+  const assertCopilotAvailable = () => {
+    if (runtimeMode === "edge") {
+      throw new ApiError(
+        "Copilot endpoints are disabled in edge-only mode",
+        "mode_unsupported",
+        409,
+      );
+    }
+  };
 
   route.onError((error, c) => {
     if (error instanceof ApiError) {
@@ -97,6 +113,8 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
         status: healthy ? "ok" : "error",
         version: RAVEN_VERSION,
         component: "proxy",
+        runtime_mode: runtimeMode,
+        edge_enabled: edgeEnabled,
         timestamp: new Date().toISOString(),
         uptime: Math.round((Date.now() - bootedAt) / 1000),
         database,
@@ -106,12 +124,20 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
     );
   });
 
-  route.get("/sentinel-status", (c) => c.json(getSentinelStatus()));
+  route.get("/sentinel-status", (c) => {
+    if (runtimeMode === "edge") {
+      return c.json({ active: false, state: "disabled", runtime_mode: "edge" });
+    }
+    return c.json(getSentinelStatus());
+  });
 
   route.get("/connection-info", (c) => {
-    const models = projectCopilotModels(db);
+    const models =
+      edgeEnabled && edgeService ? edgeService.listAggregatedModels() : projectCopilotModels(db);
     return c.json({
       base_url: baseUrl || `http://localhost:${port}`,
+      runtime_mode: runtimeMode,
+      edge_enabled: edgeEnabled,
       endpoints: {
         chat_completions: "/v1/chat/completions",
         messages: "/v1/messages",
@@ -132,12 +158,18 @@ export function createManagementRoutes(opts: ManagementRouteOptions): Hono {
       data: enrichCopilotModelsWithFirstSeen(db, data),
     };
   };
-  route.get("/copilot/models", (c) => c.json(copilotModelsResponse()));
+  route.get("/copilot/models", (c) => {
+    assertCopilotAvailable();
+    return c.json(copilotModelsResponse());
+  });
   route.post("/copilot/models/refresh", async (c) => {
+    assertCopilotAvailable();
     await refreshCopilotCatalog(db);
+    if (edgeService) edgeService.syncLocalModels(getCopilotCatalog(db).models);
     return c.json(copilotModelsResponse());
   });
   route.get("/copilot/user", async (c) => {
+    assertCopilotAvailable();
     try {
       if (c.req.query("refresh") === "true" || cachedUser === null)
         cachedUser = await getCopilotUsage();

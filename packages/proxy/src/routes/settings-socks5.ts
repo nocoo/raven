@@ -11,6 +11,7 @@ import {
   type Socks5BridgeConfig,
 } from "../lib/socks5-bridge";
 import { cacheSocks5Settings, state } from "../lib/state";
+import type { RuntimeMode } from "../lib/version";
 
 const IP_ECHO_URLS = ["https://api.ipify.org?format=json", "https://httpbin.org/ip"];
 
@@ -58,8 +59,33 @@ function buildResponse() {
   };
 }
 
-export function createSocks5SettingsRoute(db: Database): Hono {
+export function createSocks5SettingsRoute(db: Database, runtimeMode: RuntimeMode = "proxy"): Hono {
   const route = new Hono();
+  if (runtimeMode === "edge") {
+    route.all("/settings/socks5", (c) =>
+      c.json(
+        {
+          error: {
+            type: "mode_unsupported",
+            message: "SOCKS5 settings are disabled in edge-only mode",
+          },
+        },
+        409,
+      ),
+    );
+    route.all("/settings/socks5/*", (c) =>
+      c.json(
+        {
+          error: {
+            type: "mode_unsupported",
+            message: "SOCKS5 settings are disabled in edge-only mode",
+          },
+        },
+        409,
+      ),
+    );
+    return route;
+  }
   route.get("/settings/socks5", (c) => c.json(buildResponse()));
 
   route.put("/settings/socks5", async (c) => {
