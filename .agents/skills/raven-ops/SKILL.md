@@ -123,6 +123,51 @@ Key runtime behaviors to verify:
   `session_ttl_sec`; run `--session-ttl 21600` explicitly when upgrading older
   Edge databases to the 6h window.
 
+### Private-Mesh (`*.ts.net`) Alternate Routes Without Global MagicDNS
+
+On corporate or managed workstations where Tailscale global DNS is disabled
+(`CorpDNS: false`) to avoid conflicting with enterprise DNS / ZTNA clients,
+`https://<origin>.<tailnet>.ts.net` will fail OS DNS lookup even when the
+underlying Tailscale IP (`100.x.y.z`) and HTTPS endpoint are reachable.
+
+1. **Diagnose reachability first (read-only)**:
+   ```bash
+   # Confirm Tailscale's local resolver knows the node and the HTTPS endpoint answers directly
+   dig @100.100.100.100 +time=2 +tries=1 +short <origin>.<tailnet>.ts.net
+   curl -fsSI --resolve <origin>.<tailnet>.ts.net:443:<tailnet-ip> \
+     https://<origin>.<tailnet>.ts.net/health
+   ```
+2. **Option A — Static `/etc/hosts` mapping (recommended when enterprise ZTNA/VPN is active)**:
+   `/etc/hosts` is evaluated before system DNS/ZTNA interceptors, keeping TLS
+   SNI intact while sending packets straight into the Tailscale tunnel without
+   synthetic fake-IP detours:
+   ```bash
+   # Add entries (idempotent), flush macOS DNS cache, and verify the real 100.x.y.z peer IP
+   grep -q '<origin>\.<tailnet>\.ts\.net' /etc/hosts || \
+     printf '\n<tailnet-ip> <origin>.<tailnet>.ts.net\n' | sudo tee -a /etc/hosts >/dev/null
+   dscacheutil -flushcache && sudo killall -HUP mDNSResponder
+   curl -fsS -o /dev/null -w "HTTP %{http_code} ip=%{remote_ip} total=%{time_total}s\n" \
+     https://<origin>.<tailnet>.ts.net/health
+   ```
+3. **Option B — macOS per-domain split resolver (dynamic, unmanaged Macs)**:
+   Forward only `<tailnet>.ts.net` to Tailscale's local DNS without enabling
+   global `accept-dns`:
+   ```bash
+   printf 'nameserver 100.100.100.100\n' | sudo tee /etc/resolver/<tailnet>.ts.net >/dev/null
+   dscacheutil -q host -a name <origin>.<tailnet>.ts.net
+   curl -fsS -o /dev/null -w "HTTP %{http_code} ip=%{remote_ip} total=%{time_total}s\n" \
+     https://<origin>.<tailnet>.ts.net/health
+   ```
+   - **Check `remote_ip`**: If an enterprise ZTNA agent intercepts
+     `/etc/resolver` and returns a synthetic proxy IP instead of `100.x.y.z`,
+     remove `/etc/resolver/<tailnet>.ts.net` and switch to **Option A**
+     (`/etc/hosts`).
+4. **Refresh Edge H2 pool after DNS changes**:
+   If `--alt-url` was already registered before fixing DNS, restart the local
+   Raven Edge process so the persistent HTTP/2 pool drops sockets bound to old
+   or proxied IPs, then run `bun run edge -- origin probe <origin-id>` and
+   confirm `bun run edge -- status` shows both routes `ready`.
+
 ## Local Gateway / Client Integration Checklist
 
 When placing a local multi-provider gateway (such as Magpie) in front of local

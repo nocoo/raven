@@ -485,6 +485,28 @@ decoupled from **Transport Routes** (`[url, ...alt_urls]`):
   - Every Edge `request_end` event carries `routeHost`, rendered by
     `util/terminal-format.ts` as `<originId>@<routeHost>` on terminal and
     daemon log lines (pure `proxy` mode log lines are unchanged).
+- **Private-mesh HTTPS routes (`*.ts.net`) without global MagicDNS**:
+  - Workstations behind corporate DNS or Zero Trust Network Access (ZTNA)
+    agents often disable global Tailscale DNS (`CorpDNS: false`) to avoid
+    resolver conflicts, causing `https://<origin>.<tailnet>.ts.net` to fail
+    system DNS resolution even when the underlying Tailscale IP (`100.x.y.z`)
+    is directly reachable.
+  - Because `alt_urls` require valid HTTPS hostnames matching the remote TLS
+    certificate (SNI), operators can bypass global MagicDNS in two ways:
+    1. **Static `/etc/hosts` entries (preferred on managed/ZTNA laptops)**:
+       Map `<tailnet-ip> <origin>.<tailnet>.ts.net` in `/etc/hosts` and flush
+       the OS DNS cache. `/etc/hosts` resolves ahead of corporate ZTNA DNS
+       interceptors (avoiding synthetic fake-IP detours) and routes traffic
+       directly over the Tailscale tunnel interface with valid TLS SNI.
+    2. **Per-domain split resolver (macOS `/etc/resolver/<tailnet>.ts.net`)**:
+       Point only `<tailnet>.ts.net` to `nameserver 100.100.100.100` for
+       dynamic tailnet resolution without touching global DNS. Verify via
+       `curl -w "%{remote_ip}"` that traffic reaches the real `100.x.y.z`
+       address rather than a corporate ZTNA synthetic IP; if intercepted, fall
+       back to `/etc/hosts`.
+  - After changing OS DNS resolution for an already-attached alternate route,
+    restart local Raven Edge so the HTTP/2 persistent pool drops any sockets
+    opened against stale/proxied IPs, then re-probe.
 
 ## 6. Wire Compression & Lightweight `cas-v1`
 
