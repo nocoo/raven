@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.1.5
+
+### Changed
+- Standardize dashboard root metadata for `system1-pwa` `bookmark` tier (`apple-mobile-web-app-title: "Raven"`, `hexly.ai` proxy favicon and `apple-touch-icon` links, and remove duplicate file-convention icon files in `packages/dashboard/src/app/`)
+
 ## v4.1.4
 
 ### Added

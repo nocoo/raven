@@ -28,6 +28,8 @@ export const viewport: Viewport = {
   ],
 };
 
+const HEXLY_ICON_BASE = "https://hexly.ai/api/projects/nocoo/raven";
+
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXTAUTH_URL || "http://localhost:7023"),
   title: {
@@ -35,6 +37,18 @@ export const metadata: Metadata = {
     template: "%s - raven",
   },
   description: "GitHub Copilot proxy dashboard",
+  icons: {
+    icon: [
+      { url: `${HEXLY_ICON_BASE}/favicon.ico`, sizes: "any" },
+      { url: `${HEXLY_ICON_BASE}/favicon-32.png`, sizes: "32x32", type: "image/png" },
+    ],
+    apple: [
+      { url: `${HEXLY_ICON_BASE}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" },
+    ],
+  },
+  other: {
+    "apple-mobile-web-app-title": "Raven",
+  },
   openGraph: {
     title: "raven - Copilot Proxy Dashboard",
     description: "GitHub Copilot proxy dashboard",
