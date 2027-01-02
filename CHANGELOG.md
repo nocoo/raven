@@ -1,5 +1,18 @@
 # Changelog
 
+## v4.1.3
+
+### Added
+- Add deterministic prefix chunking
+- Add http2 pool with ping keepalive
+- Extend cas ttl and rendezvous routing
+- Support raven_host bind address
+
+### Fixed
+- Record usage tokens and session id
+- Record inbound compression metrics
+- Hide local from edge-mode origin_order
+
 ## v4.1.2
 
 ### Changed
