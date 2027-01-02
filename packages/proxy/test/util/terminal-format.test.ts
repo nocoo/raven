@@ -116,6 +116,36 @@ describe("formatEvent", () => {
     expect(ok).not.toContain("gpt-5-mini");
     expect(ok).toContain("ttft 2.4s");
     expect(ok).toContain("243→315 tok");
+
+    const edgeRoute = formatEvent(
+      ev({
+        type: "request_end",
+        data: {
+          model: "gpt-5.6-sol",
+          statusCode: 200,
+          status: "success",
+          latencyMs: 1200,
+          originId: "jp4",
+          routeHost: "jp4.tigon-royal.ts.net",
+          clientName: "pi/1.12.0",
+        },
+      }),
+    )!;
+    expect(edgeRoute).toContain("jp4@jp4.tigon-royal.ts.net");
+    const edgeLocal = formatEvent(
+      ev({
+        type: "request_end",
+        data: {
+          model: "gpt-5.6-sol",
+          statusCode: 200,
+          status: "success",
+          latencyMs: 500,
+          originId: "local",
+        },
+      }),
+    )!;
+    expect(edgeLocal).toContain("local");
+    expect(edgeLocal).not.toContain("local@");
     expect(
       formatEvent(
         ev({

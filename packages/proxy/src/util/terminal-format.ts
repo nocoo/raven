@@ -50,6 +50,15 @@ function truncateError(msg: string, maxLen = 80): string {
   return clamp(msg.replace(/\.?\s*For more information,.*$/i, ""));
 }
 
+function originTrail(data: Record<string, unknown>): string[] {
+  if (typeof data.originId !== "string" || !data.originId) return [];
+  const label =
+    typeof data.routeHost === "string" && data.routeHost
+      ? `${data.originId}@${data.routeHost}`
+      : data.originId;
+  return [dim(label)];
+}
+
 function clientTrail(data: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (data.clientName) out.push(dim(String(data.clientName)));
@@ -89,7 +98,7 @@ export function formatEvent(event: LogEvent): string | null {
         if (data.ttftMs != null) parts.push(dim(`ttft ${formatDuration(Number(data.ttftMs))}`));
         parts.push(dim(`${data.inputTokens ?? 0}→${data.outputTokens ?? 0} tok`));
       }
-      return [...parts, ...clientTrail(data)].join("  ");
+      return [...parts, ...originTrail(data), ...clientTrail(data)].join("  ");
     }
     case "upstream_error":
       return `${time} ${red("ERR")}  ${event.msg}${data.error ? `: ${data.error}` : ""}`;

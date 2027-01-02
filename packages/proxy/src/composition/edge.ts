@@ -717,6 +717,15 @@ function createControlledStreamResponse(opts: {
   return new Response(stream, { status, headers });
 }
 
+function extractRouteHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 function emitEdgeRequestEnd(
   ctx: RequestContext,
   fields: {
@@ -726,6 +735,7 @@ function emitEdgeRequestEnd(
     statusCode: number;
     upstreamStatus: number | null;
     originId: string | null;
+    routeUrl?: string | null;
     codec: string | null;
     plainBytes: number;
     wireBytes: number;
@@ -735,6 +745,7 @@ function emitEdgeRequestEnd(
   },
 ): void {
   const latencyMs = Math.round(performance.now() - ctx.startTime);
+  const routeHost = extractRouteHost(fields.routeUrl);
   logEmitter.emitLog({
     ts: Date.now(),
     level: fields.level,
@@ -752,6 +763,7 @@ function emitEdgeRequestEnd(
       ttftMs: fields.ttftMs,
       processingMs: null,
       originId: fields.originId,
+      ...(routeHost ? { routeHost } : {}),
       codec: fields.codec,
       plainBytes: fields.plainBytes,
       wireBytes: fields.wireBytes,
@@ -1176,6 +1188,7 @@ async function dispatchThroughEdge(opts: {
                 statusCode: 499,
                 upstreamStatus: null,
                 originId,
+                routeUrl: sendResult.metrics.routeUrl ?? null,
                 codec: sendResult.metrics.codec,
                 plainBytes: sendResult.metrics.plainBytes,
                 wireBytes: sendResult.metrics.wireBytes,
@@ -1204,6 +1217,7 @@ async function dispatchThroughEdge(opts: {
               statusCode,
               upstreamStatus: null,
               originId,
+              routeUrl: sendResult.metrics.routeUrl ?? null,
               codec: sendResult.metrics.codec,
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
@@ -1236,6 +1250,7 @@ async function dispatchThroughEdge(opts: {
               statusCode: 502,
               upstreamStatus: 502,
               originId,
+              routeUrl: sendResult.metrics.routeUrl ?? null,
               codec: sendResult.metrics.codec,
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
@@ -1253,6 +1268,13 @@ async function dispatchThroughEdge(opts: {
           const isSuccess =
             sendResult.status >= 200 && sendResult.status < 300 && !sendResult.semanticError;
           if (isSuccess) {
+            if (sendResult.metrics.routeUrl) {
+              edgeService.recordRouteTransportSuccess(
+                originId,
+                sendResult.metrics.routeUrl,
+                remoteGen,
+              );
+            }
             edgeService.recordSuccess(
               originId,
               sendResult.metrics.ttftMs,
@@ -1278,6 +1300,7 @@ async function dispatchThroughEdge(opts: {
                 statusCode: sendResult.status,
                 upstreamStatus: sendResult.status,
                 originId,
+                routeUrl: sendResult.metrics.routeUrl ?? null,
                 codec: sendResult.metrics.codec,
                 plainBytes: sendResult.metrics.plainBytes,
                 wireBytes: sendResult.metrics.wireBytes,
@@ -1323,6 +1346,7 @@ async function dispatchThroughEdge(opts: {
               statusCode: sendResult.status,
               upstreamStatus: sendResult.status,
               originId,
+              routeUrl: sendResult.metrics.routeUrl ?? null,
               codec: sendResult.metrics.codec,
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
@@ -1399,6 +1423,7 @@ async function dispatchThroughEdge(opts: {
                   statusCode: sendResult.status,
                   upstreamStatus: sendResult.status,
                   originId,
+                  routeUrl: metrics.routeUrl ?? null,
                   codec: metrics.codec,
                   plainBytes: metrics.plainBytes,
                   wireBytes: metrics.wireBytes,
@@ -1429,6 +1454,7 @@ async function dispatchThroughEdge(opts: {
                 statusCode: 499,
                 upstreamStatus: sendResult.status,
                 originId,
+                routeUrl: sendResult.metrics.routeUrl ?? null,
                 codec: sendResult.metrics.codec,
                 plainBytes: sendResult.metrics.plainBytes,
                 wireBytes: sendResult.metrics.wireBytes,
@@ -1451,6 +1477,7 @@ async function dispatchThroughEdge(opts: {
               statusCode,
               upstreamStatus: sendResult.status,
               originId,
+              routeUrl: sendResult.metrics.routeUrl ?? null,
               codec: sendResult.metrics.codec,
               plainBytes: sendResult.metrics.plainBytes,
               wireBytes: sendResult.metrics.wireBytes,
@@ -1502,6 +1529,7 @@ async function dispatchThroughEdge(opts: {
             statusCode: sendResult.status,
             upstreamStatus: sendResult.status,
             originId,
+            routeUrl: sendResult.metrics.routeUrl ?? null,
             codec: sendResult.metrics.codec,
             plainBytes: sendResult.metrics.plainBytes,
             wireBytes: sendResult.metrics.wireBytes,

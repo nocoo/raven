@@ -37,6 +37,7 @@ import {
   probeRemoteOrigin,
   subscribeEdgeHttp2Ping,
 } from "../upstream/edge-client";
+import { logger } from "../util/logger";
 import {
   aggregateEdgeModels,
   aggregateGeminiModels,
@@ -124,6 +125,43 @@ function localCapabilities(): OriginCapabilities {
     codecs: [],
     pre_dispatch_marker: true,
   };
+}
+
+function formatRouteHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function formatRouteLabel(origin: OriginRuntimeSnapshot, url: string): string {
+  const host = formatRouteHost(url);
+  const route = origin.routes?.find((r) => r.url === url);
+  return route && route.ewma_rtt_ms !== null ? `${host} (${route.ewma_rtt_ms}ms)` : host;
+}
+
+function logRouteSwitch(opts: {
+  origin: OriginRuntimeSnapshot;
+  prevUrl: string | null | undefined;
+  nextUrl: string | null | undefined;
+  reason: string;
+  level?: "info" | "warn";
+  detail?: string;
+}): void {
+  const { origin, prevUrl, nextUrl, reason, level = "info", detail } = opts;
+  if (!prevUrl || !nextUrl || prevUrl === nextUrl) return;
+  const suffix = detail ? `${reason}: ${detail}` : reason;
+  const msg = `Edge ${origin.id} route switched: ${formatRouteLabel(origin, prevUrl)} -> ${formatRouteLabel(origin, nextUrl)} (${suffix})`;
+  const data = {
+    originId: origin.id,
+    fromUrl: prevUrl,
+    toUrl: nextUrl,
+    reason,
+    ...(detail ? { detail } : {}),
+  };
+  if (level === "warn") logger.warn(msg, data);
+  else logger.info(msg, data);
 }
 
 export class EdgeService {
@@ -312,8 +350,19 @@ export class EdgeService {
         }
       }
       if (touched) {
-        const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, nowTs);
-        if (best) origin.active_url = best.url;
+        const prevUrl = origin.active_url ?? origin.url;
+        const best = selectBestRoute(origin.routes, prevUrl, nowTs);
+        if (best) {
+          origin.active_url = best.url;
+          logRouteSwitch({
+            origin,
+            prevUrl,
+            nextUrl: best.url,
+            reason: sample.ok ? "h2-ping" : "h2-ping-failed",
+            level: sample.ok ? "info" : "warn",
+            ...(sample.error ? { detail: sample.error } : {}),
+          });
+        }
       }
     }
   }
@@ -814,11 +863,18 @@ export class EdgeService {
     }
 
     if (succeeded.length > 0) {
-      const bestRoute = selectBestRoute(routes, current.active_url ?? current.url, nowTs);
+      const prevUrl = current.active_url ?? current.url;
+      const bestRoute = selectBestRoute(routes, prevUrl, nowTs);
       const chosen =
         (bestRoute ? succeeded.find((s) => s.url === bestRoute.url) : undefined) ?? succeeded[0];
       if (!chosen) return this.toPublicOrigin(current, this.getConfig());
       current.active_url = chosen.url;
+      logRouteSwitch({
+        origin: current,
+        prevUrl,
+        nextUrl: chosen.url,
+        reason: "probe",
+      });
       current.models = chosen.res.models;
       current.capabilities = chosen.res.capabilities;
       const activeRetryAfter =
@@ -896,8 +952,12 @@ export class EdgeService {
         route.last_error = null;
         if (route.state === "cooling") route.state = "ready";
       }
-      const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, this.now());
-      if (best) origin.active_url = best.url;
+      const prevUrl = origin.active_url ?? origin.url;
+      const best = selectBestRoute(origin.routes, prevUrl, this.now());
+      if (best) {
+        origin.active_url = best.url;
+        logRouteSwitch({ origin, prevUrl, nextUrl: best.url, reason: "reset" });
+      }
     }
     if (origin.transport === "http") {
       if (origin.models.length > 0 && origin.state === "cooling") {
@@ -1171,9 +1231,33 @@ export class EdgeService {
     const route = origin.routes.find((r) => r.url === routeUrl);
     if (!route) return;
     const nowTs = this.now();
+    const prevUrl = origin.active_url ?? origin.url;
     recordRouteFailure(route, errorMessage, this.getConfig().cooldown_sec, nowTs);
-    const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, nowTs);
+    const best = selectBestRoute(origin.routes, prevUrl, nowTs);
     if (best) origin.active_url = best.url;
+    const nextUrl = best?.url ?? null;
+    if (nextUrl && nextUrl !== routeUrl) {
+      logger.warn(
+        `Edge ${origin.id} route failover: ${formatRouteHost(routeUrl)} -> ${formatRouteHost(nextUrl)} (${errorMessage})`,
+        {
+          originId: origin.id,
+          fromUrl: routeUrl,
+          toUrl: nextUrl,
+          reason: "failover",
+          detail: errorMessage,
+        },
+      );
+    } else {
+      logger.warn(
+        `Edge ${origin.id} route failed: ${formatRouteHost(routeUrl)} (${errorMessage})`,
+        {
+          originId: origin.id,
+          fromUrl: routeUrl,
+          reason: "route-error",
+          detail: errorMessage,
+        },
+      );
+    }
   }
 
   recordRouteTransportSuccess(originId: string, routeUrl: string, gen?: OriginGeneration): void {
@@ -1184,9 +1268,13 @@ export class EdgeService {
     const route = origin.routes.find((r) => r.url === routeUrl);
     if (!route) return;
     const nowTs = this.now();
+    const prevUrl = origin.active_url ?? origin.url;
     recordRouteSuccess(route, null, nowTs);
     const best = selectBestRoute(origin.routes, routeUrl, nowTs);
-    if (best) origin.active_url = best.url;
+    if (best) {
+      origin.active_url = best.url;
+      logRouteSwitch({ origin, prevUrl, nextUrl: best.url, reason: "transport" });
+    }
   }
 
   handleLegacyRollback(originId: string, revision: number, instanceId?: number): void {

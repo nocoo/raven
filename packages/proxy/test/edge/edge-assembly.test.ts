@@ -1338,6 +1338,13 @@ describe("Raven Edge full HTTP assembly", () => {
     await edgeService.probeOrigin("jp4");
 
     const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+    const endEvents: LogEvent[] = [];
+    const sysEvents: LogEvent[] = [];
+    const listener = (ev: LogEvent) => {
+      if (ev.type === "request_end") endEvents.push(ev);
+      if (ev.type === "system") sysEvents.push(ev);
+    };
+    logEmitter.on("log", listener);
     try {
       const bigSys = "Consistent system instructions for multi-route CAS test. ".repeat(400);
       const res1 = await edgeApp.request("/v1/chat/completions", {
@@ -1387,7 +1394,21 @@ describe("Raven Edge full HTTP assembly", () => {
       expect(origin?.active_url).toBe("https://jp4.tigon-royal.ts.net");
       expect(origin?.routes?.find((r) => r.url === "https://jp4.via.mt")?.state).toBe("cooling");
       expect(edgeService.getCompressionStats().cas_reused_refs).toBeGreaterThan(0);
+
+      // Per-request logs carry routeHost and system logs record route failover
+      expect(endEvents.map((e) => e.data?.routeHost)).toEqual([
+        "jp4.via.mt",
+        "jp4.tigon-royal.ts.net",
+      ]);
+      expect(
+        sysEvents.some(
+          (e) =>
+            e.level === "warn" &&
+            e.msg.includes("Edge jp4 route failover: jp4.via.mt -> jp4.tigon-royal.ts.net"),
+        ),
+      ).toBe(true);
     } finally {
+      logEmitter.off("log", listener);
       edgeService.stop();
       remoteDb.close();
     }

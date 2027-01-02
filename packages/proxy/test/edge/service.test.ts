@@ -8,6 +8,7 @@ import { initSchema } from "../../src/db/schema";
 import { EdgeService } from "../../src/edge/service";
 import { EdgeSecretStore } from "../../src/lib/edge-secrets";
 import type { EdgeFetchFn } from "../../src/upstream/edge-client";
+import { type LogEvent, logEmitter } from "../../src/util/logger";
 
 let db: Database;
 let tmpDir: string;
@@ -605,18 +606,46 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     const afterReset = await svc.resetOrigin("jp4");
     expect(afterReset.routes?.every((r) => r.cooldown_until === null)).toBe(true);
 
-    // H2 PING RTT hysteresis switches back when ts route recovers and is significantly faster
-    clock += 5_000;
-    svc.handleRoutePingSample("https://jp4.via.mt", { ok: true, rttMs: 220 });
-    svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", { ok: true, rttMs: 30 });
-    expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.tigon-royal.ts.net");
+    // H2 PING RTT hysteresis switches when backup becomes significantly faster, and cools failed route
+    const routeLogs: LogEvent[] = [];
+    const onLog = (ev: LogEvent) => {
+      if (ev.type === "system") routeLogs.push(ev);
+    };
+    logEmitter.on("log", onLog);
+    try {
+      clock += 5_000;
+      // After resetOrigin, active_url is ts.net (~40ms). Drive ts.net up and via.mt down to trigger h2-ping switch.
+      svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", { ok: true, rttMs: 400 });
+      svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", { ok: true, rttMs: 400 });
+      svc.handleRoutePingSample("https://jp4.via.mt", { ok: true, rttMs: 30 });
+      svc.handleRoutePingSample("https://jp4.via.mt", { ok: true, rttMs: 30 });
+      expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.via.mt");
+      expect(
+        routeLogs.some(
+          (e) =>
+            e.level === "info" &&
+            e.msg.includes("Edge jp4 route switched:") &&
+            e.msg.includes("(h2-ping)"),
+        ),
+      ).toBe(true);
 
-    // H2 PING failure cools active route immediately and shifts to healthy backup
-    svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", {
-      ok: false,
-      error: "PING timeout",
-    });
-    expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.via.mt");
+      // H2 PING failure cools active route immediately and shifts to healthy backup
+      svc.handleRoutePingSample("https://jp4.via.mt", {
+        ok: false,
+        error: "PING timeout",
+      });
+      expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.tigon-royal.ts.net");
+      expect(
+        routeLogs.some(
+          (e) =>
+            e.level === "warn" &&
+            e.msg.includes("Edge jp4 route switched:") &&
+            e.msg.includes("h2-ping-failed: PING timeout"),
+        ),
+      ).toBe(true);
+    } finally {
+      logEmitter.off("log", onLog);
+    }
 
     // Transport failure on active route shifts back once ts route is reset
     await svc.resetOrigin("jp4");
