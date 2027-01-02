@@ -103,7 +103,6 @@ export function ServerToolsContent({
                   onClick={onSaveKey}
                   loading={keyAction.saving}
                   disabled={!apiKey.trim()}
-                  className="shrink-0"
                 >
                   Save
                 </Button>

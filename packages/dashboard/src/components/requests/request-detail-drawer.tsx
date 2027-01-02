@@ -5,8 +5,10 @@ import {
   Button,
   LayerCard,
   Sheet,
+  SheetBody,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@nocoo/basalt";
@@ -146,9 +148,9 @@ export function RequestDetailDrawer({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetContent side="right" className="w-full sm:max-w-lg">
         <SheetHeader>
-          <SheetTitle className="flex items-center gap-2 pr-8">
+          <SheetTitle className="flex items-center gap-2">
             <Badge
               tone={
                 request.status === "success"
@@ -170,7 +172,7 @@ export function RequestDetailDrawer({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-4">
+        <SheetBody className="space-y-4">
           <LayerCard padding="sm" className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -339,22 +341,22 @@ export function RequestDetailDrawer({
               />
             )}
           </section>
+        </SheetBody>
 
-          <div className="pt-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => {
-                onOpenChange(false);
-                openLogs(request.id);
-              }}
-            >
-              <Terminal className="size-basalt-icon" />
-              View in Live Logs
-            </Button>
-          </div>
-        </div>
+        <SheetFooter>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => {
+              onOpenChange(false);
+              openLogs(request.id);
+            }}
+          >
+            <Terminal className="size-basalt-icon" />
+            View in Live Logs
+          </Button>
+        </SheetFooter>
       </SheetContent>
     </Sheet>
   );

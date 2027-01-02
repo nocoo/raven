@@ -25,9 +25,12 @@
 }
 
 @layer base {
+  html {
+    background-color: hsl(var(--basalt-background));
+  }
   html,
   body {
-    height: 100%;
+    min-height: 100%;
   }
   * {
     @apply border-basalt-border;

@@ -49,9 +49,9 @@ export function UsageDistribution({
       description={`All ${isKey ? "keys" : "models"}`}
       help="Time and other filters are retained. Top five by requests; Others includes every remaining identity."
     >
-      <div className="grid items-center gap-3 @min-[26rem]/panel:grid-cols-2">
+      <div className="grid grid-cols-1 items-center gap-3 @min-[26rem]/panel:grid-cols-2">
         <div
-          className="relative mx-auto size-44 max-w-full"
+          className="relative mx-auto size-44 min-w-0 max-w-full"
           role="img"
           aria-label={`${formatCompact(distribution.total)} requests across ${isKey ? "keys" : "models"}`}
         >

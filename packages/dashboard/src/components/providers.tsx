@@ -11,7 +11,7 @@ type AppLinkProps = Omit<ComponentPropsWithoutRef<typeof Link>, "href"> & {
 };
 
 function AppLink({ href, className, children, ...props }: AppLinkProps) {
-  if (/^(https?:|mailto:|tel:)/.test(href)) {
+  if (/^(https?:|\/\/|mailto:|tel:)/.test(href)) {
     return (
       <a href={href} className={className} {...(props as AnchorHTMLAttributes<HTMLAnchorElement>)}>
         {children}

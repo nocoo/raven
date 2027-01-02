@@ -182,7 +182,7 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
             </p>
           )}
           <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
-            <div>
+            <div className="min-w-0">
               <Label htmlFor="socks5-host" className="text-xs">
                 Host
               </Label>
@@ -196,7 +196,7 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                 disabled={saving}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <Label htmlFor="socks5-port" className="text-xs">
                 Port
               </Label>
@@ -218,8 +218,8 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
               Authentication (optional)
             </CollapsibleTrigger>
             <CollapsibleContent unstyled>
-              <div className="grid gap-2 pt-3 @min-[26rem]/page:grid-cols-2">
-                <div>
+              <div className="grid grid-cols-1 gap-2 pt-3 @min-[26rem]/page:grid-cols-2">
+                <div className="min-w-0">
                   <Label htmlFor="socks5-username" className="text-xs">
                     Username <span className="text-basalt-muted-foreground">(optional)</span>
                   </Label>
@@ -233,7 +233,7 @@ export function Socks5Content({ data }: { data: Socks5Data }) {
                     disabled={saving}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <Label htmlFor="socks5-password" className="text-xs">
                     Password <span className="text-basalt-muted-foreground">(optional)</span>
                   </Label>

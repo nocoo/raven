@@ -29,9 +29,16 @@ import { TimeRangePicker } from "./time-range-picker";
 const SKIP_CHIPS = new Set(["range", "from", "to"]);
 
 const INVESTIGATION_FIELDS = [
-  ["client_ip", "monitor-ip", "Source IP", "Source IP", "Exact IPv4 / IPv6 address", "w-64"],
-  ["client", "monitor-client", "Client", "Client name", "Exact client name", "w-44"],
-  ["session", "monitor-session", "Session", "Session ID", "Exact session ID", "w-64"],
+  [
+    "client_ip",
+    "monitor-ip",
+    "Source IP",
+    "Source IP",
+    "Exact IPv4 / IPv6 address",
+    "max-w-full w-64",
+  ],
+  ["client", "monitor-client", "Client", "Client name", "Exact client name", "max-w-full w-44"],
+  ["session", "monitor-session", "Session", "Session ID", "Exact session ID", "max-w-full w-64"],
 ] as const;
 
 function FilterSelect({
@@ -40,7 +47,7 @@ function FilterSelect({
   ariaLabel,
   placeholder,
   options,
-  className = "w-auto min-w-36",
+  className = "w-auto min-w-36 max-w-full",
   title,
 }: {
   value: string;
@@ -190,7 +197,7 @@ export function FilterBar({
                 }
                 ariaLabel="Filter by API key"
                 placeholder="All keys"
-                className="w-auto min-w-36 max-w-64"
+                className="w-auto min-w-36 max-w-full sm:max-w-64"
                 title={filters.key_id ? keyIdentity(filters.key_id) : undefined}
                 options={keys.map((k) => ({
                   value: k.id,
@@ -223,7 +230,7 @@ export function FilterBar({
               onChange={(v) => setDim("status", v)}
               ariaLabel="Filter by status"
               placeholder="All statuses"
-              className="w-auto min-w-32"
+              className="w-auto min-w-32 max-w-full"
               options={strOpts(["success", "error", "cancelled", "denied"])}
             />
             <FilterSelect
@@ -233,7 +240,7 @@ export function FilterBar({
               }
               ariaLabel="Filter by stream"
               placeholder="All modes"
-              className="w-auto min-w-32"
+              className="w-auto min-w-32 max-w-full"
               options={[
                 { value: "true", label: "Streaming" },
                 { value: "false", label: "Synchronous" },
@@ -311,7 +318,7 @@ export function FilterBar({
               }}
             >
               {INVESTIGATION_FIELDS.map(([name, id, label, ariaLabel, placeholder, width]) => (
-                <label key={name} htmlFor={id} className="space-y-1">
+                <label key={name} htmlFor={id} className="min-w-0 max-w-full space-y-1">
                   {label}
                   <Input
                     id={id}

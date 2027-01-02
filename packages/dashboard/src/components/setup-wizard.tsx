@@ -199,7 +199,7 @@ export function SetupWizard() {
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 pr-8">
+          <DialogTitle className="flex items-center gap-2">
             <Rocket className="h-5 w-5 text-basalt-primary" /> Welcome to Raven
           </DialogTitle>
           <DialogDescription>Let&apos;s get you set up in a few quick steps.</DialogDescription>

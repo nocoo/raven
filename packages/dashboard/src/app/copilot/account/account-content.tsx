@@ -72,7 +72,7 @@ function QuotaCard({ id, snapshot }: { id: string; snapshot: CopilotQuotaSnapsho
   const clamped = Math.min(Math.max(snapshot.percent_remaining, 0), 100);
   const label = id.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   return (
-    <LayerCard className="flex items-center gap-4">
+    <LayerCard className="flex min-w-0 items-center gap-4">
       <div className="relative flex size-20 items-center justify-center">
         <svg
           width={80}
@@ -236,7 +236,7 @@ export function AccountContent({ data }: { data: CopilotUser }) {
         ]
           .filter((item): item is Exclude<typeof item, false> => Boolean(item))
           .map((item) => (
-            <LayerCard key={item.label} padding="sm" className="flex items-center gap-3">
+            <LayerCard key={item.label} padding="sm" className="flex min-w-0 items-center gap-3">
               <SectionIcon icon={item.icon} tone={item.tone} />
               <div className="min-w-0 flex-1">
                 <p className="text-xs text-basalt-muted-foreground">{item.label}</p>

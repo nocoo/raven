@@ -141,7 +141,7 @@ const COLUMNS: ReadonlyArray<{
         <Button
           variant="ghost"
           size="sm"
-          className="h-auto max-w-full justify-start p-0 text-xs font-normal"
+          className="h-auto min-w-0 max-w-full shrink justify-start p-0 text-xs font-normal"
         >
           <span className="truncate">{r.account_name || "Unattributed"}</span>
         </Button>
@@ -332,7 +332,7 @@ export function RequestTable({
         </div>
       </LayerCard>
 
-      <div className="flex items-center justify-between mt-4">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-basalt-muted-foreground">
           {total != null ? `${total.toLocaleString()} total` : `${data.length} shown`}
         </p>

@@ -37,7 +37,7 @@ export function LogItem({ events }: { events: LogEvent[] }) {
         <Button
           variant="secondary"
           aria-label={`View log details: ${entry.model}`}
-          className="h-auto w-full min-w-0 flex-col items-stretch gap-1 text-left font-normal"
+          className="h-auto w-full min-w-0 shrink flex-col items-stretch gap-1 whitespace-normal text-left font-normal"
         >
           <span className="flex min-w-0 items-center gap-2">
             <time
