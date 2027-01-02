@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { initIPPolicies } from "./ip-policy";
 import { initSettings, setSetting } from "./settings";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const FRESH_SCHEMA = `
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS edge_origins (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   url TEXT NOT NULL,
+  alt_urls_json TEXT NOT NULL DEFAULT '[]',
   enabled INTEGER NOT NULL DEFAULT 1,
   key_prefix TEXT NOT NULL,
   revision INTEGER NOT NULL DEFAULT 1,
@@ -125,6 +126,19 @@ function migrateV2ToV3(db: Database): void {
   db.transaction(() => {
     db.exec(EDGE_TABLES_SQL);
     verifyForeignKeys(db);
+    db.exec("PRAGMA user_version = 3");
+  }).immediate();
+}
+
+function migrateV3ToV4(db: Database): void {
+  db.transaction(() => {
+    const cols = (db.query("PRAGMA table_info(edge_origins)").all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    );
+    if (!cols.includes("alt_urls_json")) {
+      db.exec("ALTER TABLE edge_origins ADD COLUMN alt_urls_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    verifyForeignKeys(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   }).immediate();
 }
@@ -146,10 +160,16 @@ export function initSchema(db: Database): void {
   if (version === 1) {
     migrateV1ToV2(db);
     migrateV2ToV3(db);
+    migrateV3ToV4(db);
     return;
   }
   if (version === 2) {
     migrateV2ToV3(db);
+    migrateV3ToV4(db);
+    return;
+  }
+  if (version === 3) {
+    migrateV3ToV4(db);
     return;
   }
   db.transaction(() => {

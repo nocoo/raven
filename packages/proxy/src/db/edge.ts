@@ -22,6 +22,7 @@ export interface EdgeOriginRecord {
   id: string;
   name: string;
   url: string;
+  alt_urls: string[];
   enabled: boolean;
   key_prefix: string;
   revision: number;
@@ -42,6 +43,7 @@ export interface CreateEdgeOriginInput {
   id: string;
   name: string;
   url: string;
+  alt_urls?: string[];
   key_prefix: string;
   enabled?: boolean;
 }
@@ -49,6 +51,7 @@ export interface CreateEdgeOriginInput {
 export interface UpdateEdgeOriginInput {
   name?: string;
   url?: string;
+  alt_urls?: string[];
   key_prefix?: string;
   enabled?: boolean;
   bumpRevision?: boolean;
@@ -146,6 +149,40 @@ export function normalizeEdgeOriginUrl(rawUrl: string): string {
   return `${parsed.origin}${cleanPath}`;
 }
 
+export const MAX_ORIGIN_ALT_URLS = 4;
+
+export function normalizeEdgeAltUrls(rawUrls: unknown, primaryUrl: string): string[] {
+  if (rawUrls === undefined || rawUrls === null) return [];
+  if (!Array.isArray(rawUrls)) {
+    throw new ApiError("alt_urls must be an array of URLs", "validation_error", 400);
+  }
+  if (rawUrls.length > MAX_ORIGIN_ALT_URLS) {
+    throw new ApiError(
+      `alt_urls supports at most ${MAX_ORIGIN_ALT_URLS} alternate URLs`,
+      "validation_error",
+      400,
+    );
+  }
+  const seen = new Set<string>([primaryUrl]);
+  const out: string[] = [];
+  for (const item of rawUrls) {
+    if (typeof item !== "string") {
+      throw new ApiError("alt_urls entries must be strings", "validation_error", 400);
+    }
+    const normalized = normalizeEdgeOriginUrl(item);
+    if (seen.has(normalized)) {
+      throw new ApiError(
+        `Duplicate origin URL "${normalized}" in alt_urls`,
+        "validation_error",
+        400,
+      );
+    }
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
 export function validateOriginId(id: string): string {
   const trimmed = id.trim();
   if (trimmed === "local") {
@@ -195,6 +232,7 @@ interface RawOriginRow {
   id: string;
   name: string;
   url: string;
+  alt_urls_json?: string | null;
   enabled: number;
   key_prefix: string;
   revision: number;
@@ -212,9 +250,27 @@ interface RawGroupRow {
 }
 
 function mapOriginRow(row: RawOriginRow): EdgeOriginRecord {
+  let altUrls: string[] = [];
+  if (typeof row.alt_urls_json === "string" && row.alt_urls_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.alt_urls_json);
+      if (Array.isArray(parsed)) {
+        altUrls = parsed.filter((u): u is string => typeof u === "string" && u.length > 0);
+      }
+    } catch {
+      altUrls = [];
+    }
+  }
   return {
-    ...row,
+    id: row.id,
+    name: row.name,
+    url: row.url,
+    alt_urls: altUrls,
     enabled: row.enabled === 1,
+    key_prefix: row.key_prefix,
+    revision: row.revision,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
   };
 }
 
@@ -398,6 +454,7 @@ export function createEdgeOrigin(db: Database, input: CreateEdgeOriginInput): Ed
     throw new ApiError(`name: ${zodErrorMessage(nameParsed.error)}`, "validation_error", 400);
   }
   const url = normalizeEdgeOriginUrl(input.url);
+  const altUrls = normalizeEdgeAltUrls(input.alt_urls, url);
   const keyPrefix = input.key_prefix.trim();
   if (!keyPrefix) {
     throw new ApiError("key_prefix must not be empty", "validation_error", 400);
@@ -411,9 +468,18 @@ export function createEdgeOrigin(db: Database, input: CreateEdgeOriginInput): Ed
       }
       const now = Date.now();
       db.query(
-        `INSERT INTO edge_origins (id, name, url, enabled, key_prefix, revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-      ).run(id, nameParsed.data, url, enabled ? 1 : 0, keyPrefix, now, now);
+        `INSERT INTO edge_origins (id, name, url, alt_urls_json, enabled, key_prefix, revision, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      ).run(
+        id,
+        nameParsed.data,
+        url,
+        JSON.stringify(altUrls),
+        enabled ? 1 : 0,
+        keyPrefix,
+        now,
+        now,
+      );
 
       const cfg = getEdgeConfig(db);
       if (!cfg.origin_order.includes(id)) {
@@ -425,6 +491,7 @@ export function createEdgeOrigin(db: Database, input: CreateEdgeOriginInput): Ed
         id,
         name: nameParsed.data,
         url,
+        alt_urls: altUrls,
         enabled,
         key_prefix: keyPrefix,
         revision: 1,
@@ -458,6 +525,10 @@ export function updateEdgeOrigin(
         nextName = parsed.data;
       }
       const nextUrl = patch.url !== undefined ? normalizeEdgeOriginUrl(patch.url) : existing.url;
+      const nextAltUrls =
+        patch.alt_urls !== undefined
+          ? normalizeEdgeAltUrls(patch.alt_urls, nextUrl)
+          : normalizeEdgeAltUrls(existing.alt_urls, nextUrl);
       const nextKeyPrefix =
         patch.key_prefix !== undefined ? patch.key_prefix.trim() : existing.key_prefix;
       if (!nextKeyPrefix) {
@@ -469,14 +540,24 @@ export function updateEdgeOrigin(
 
       db.query(
         `UPDATE edge_origins
-         SET name = ?, url = ?, enabled = ?, key_prefix = ?, revision = ?, updated_at = ?
+         SET name = ?, url = ?, alt_urls_json = ?, enabled = ?, key_prefix = ?, revision = ?, updated_at = ?
          WHERE id = ?`,
-      ).run(nextName, nextUrl, nextEnabled ? 1 : 0, nextKeyPrefix, nextRevision, now, id);
+      ).run(
+        nextName,
+        nextUrl,
+        JSON.stringify(nextAltUrls),
+        nextEnabled ? 1 : 0,
+        nextKeyPrefix,
+        nextRevision,
+        now,
+        id,
+      );
 
       return {
         id,
         name: nextName,
         url: nextUrl,
+        alt_urls: nextAltUrls,
         enabled: nextEnabled,
         key_prefix: nextKeyPrefix,
         revision: nextRevision,
@@ -490,11 +571,12 @@ export function updateEdgeOrigin(
 export function restoreEdgeOrigin(db: Database, record: EdgeOriginRecord): void {
   db.query(
     `UPDATE edge_origins
-     SET name = ?, url = ?, enabled = ?, key_prefix = ?, revision = ?, updated_at = ?
+     SET name = ?, url = ?, alt_urls_json = ?, enabled = ?, key_prefix = ?, revision = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
     record.name,
     record.url,
+    JSON.stringify(record.alt_urls),
     record.enabled ? 1 : 0,
     record.key_prefix,
     record.revision,

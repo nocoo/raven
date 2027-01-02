@@ -4,14 +4,14 @@ import { getCopilotCatalog } from "../../src/db/copilot-catalog";
 import { validateApiKey } from "../../src/db/keys";
 import { initSchema, SCHEMA_VERSION } from "../../src/db/schema";
 
-describe("database schema & v1->v2->v3 migration", () => {
-  test("initializes a fresh v3 schema idempotently and rejects newer versions", () => {
+describe("database schema & v1->v2->v3->v4 migration", () => {
+  test("initializes a fresh v4 schema idempotently and rejects newer versions", () => {
     const db = new Database(":memory:");
     initSchema(db);
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(
       SCHEMA_VERSION,
     );
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     const tables = (
       db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as {
         name: string;
@@ -57,7 +57,7 @@ describe("database schema & v1->v2->v3 migration", () => {
     initSchema(db);
 
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(
-      3,
+      SCHEMA_VERSION,
     );
     const tables = (
       db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as {
@@ -74,6 +74,58 @@ describe("database schema & v1->v2->v3 migration", () => {
     expect(
       db.query("SELECT value FROM settings WHERE key = 'history_retention_days'").get(),
     ).toEqual({ value: "30" });
+    db.close();
+  });
+
+  test("upgrades a v3 database cleanly to v4 adding alt_urls_json column", () => {
+    const db = new Database(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec(`
+      CREATE TABLE api_keys (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE TABLE key_ip_policies (
+        key_id TEXT PRIMARY KEY REFERENCES api_keys(id) ON DELETE CASCADE,
+        enabled INTEGER NOT NULL,
+        ranges TEXT NOT NULL
+      );
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE edge_origins (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        key_prefix TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE edge_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        models_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO edge_origins (id, name, url, enabled, key_prefix, revision, created_at, updated_at)
+      VALUES ('jp4', 'JP4', 'https://jp4.via.mt', 1, 'rk-1...2', 1, 100, 100);
+      PRAGMA user_version = 3;
+    `);
+
+    initSchema(db);
+
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(
+      4,
+    );
+    const row = db.query("SELECT id, alt_urls_json FROM edge_origins WHERE id = 'jp4'").get();
+    expect(row).toEqual({ id: "jp4", alt_urls_json: "[]" });
     db.close();
   });
 

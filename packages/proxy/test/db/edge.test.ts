@@ -13,6 +13,7 @@ import {
   isLoopbackOriginUrl,
   listEdgeGroups,
   listEdgeOrigins,
+  normalizeEdgeAltUrls,
   normalizeEdgeOriginUrl,
   setEdgeConfig,
   setEdgeLocalEnabled,
@@ -220,5 +221,53 @@ describe("edge origins, config, and groups CRUD", () => {
     expect(deleteEdgeGroup(db, "coding")).toBe(true);
     expect(deleteEdgeGroup(db, "coding")).toBe(false);
     expect(listEdgeGroups(db)).toEqual([]);
+  });
+
+  test("validates and persists origin alt_urls", () => {
+    expect(
+      normalizeEdgeAltUrls(["https://jp4.tigon-royal.ts.net/v1/"], "https://jp4.via.mt"),
+    ).toEqual(["https://jp4.tigon-royal.ts.net"]);
+    expect(() => normalizeEdgeAltUrls(["https://jp4.via.mt"], "https://jp4.via.mt")).toThrow(
+      /Duplicate/,
+    );
+    expect(() =>
+      normalizeEdgeAltUrls(["https://a.example", "https://a.example/v1"], "https://jp4.via.mt"),
+    ).toThrow(/Duplicate/);
+    expect(() =>
+      normalizeEdgeAltUrls(
+        [
+          "https://1.example",
+          "https://2.example",
+          "https://3.example",
+          "https://4.example",
+          "https://5.example",
+        ],
+        "https://jp4.via.mt",
+      ),
+    ).toThrow(/at most 4/);
+    expect(() => normalizeEdgeAltUrls("not-array", "https://jp4.via.mt")).toThrow(/array/);
+    expect(() => normalizeEdgeAltUrls([123], "https://jp4.via.mt")).toThrow(/strings/);
+
+    const created = createEdgeOrigin(db, {
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      alt_urls: ["https://jp4.tigon-royal.ts.net/v1"],
+      key_prefix: "rk-1111...2222",
+    });
+    expect(created.alt_urls).toEqual(["https://jp4.tigon-royal.ts.net"]);
+    expect(getEdgeOrigin(db, "jp4")?.alt_urls).toEqual(["https://jp4.tigon-royal.ts.net"]);
+
+    const updated = updateEdgeOrigin(db, "jp4", {
+      alt_urls: ["https://jp4-direct.via.mt", "https://jp4.tigon-royal.ts.net"],
+      bumpRevision: true,
+    });
+    expect(updated.alt_urls).toEqual([
+      "https://jp4-direct.via.mt",
+      "https://jp4.tigon-royal.ts.net",
+    ]);
+
+    const cleared = updateEdgeOrigin(db, "jp4", { alt_urls: [] });
+    expect(cleared.alt_urls).toEqual([]);
   });
 });

@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { EdgeSecretStore, redactKeyPrefix } from "../../src/lib/edge-secrets";
+import {
+  EdgeSecretStore,
+  redactKeyPrefix,
+  secretMatchesDestinations,
+} from "../../src/lib/edge-secrets";
 import { FILE_MODE } from "../../src/lib/paths";
 
 describe("redactKeyPrefix", () => {
@@ -84,5 +88,25 @@ describe("EdgeSecretStore", () => {
 
     await fs.writeFile(secretsPath, JSON.stringify({ version: 2, secrets: {} }));
     await expect(store.load()).rejects.toThrow(/unexpected structure/);
+  });
+
+  test("binds and validates alt_urls destinations alongside primary url", async () => {
+    await store.set("jp4", "rk-test-jp4-11112222", "https://jp4.via.mt", [
+      "https://jp4.tigon-royal.ts.net",
+    ]);
+    const loaded = await store.get("jp4");
+    expect(loaded).toEqual({
+      key: "rk-test-jp4-11112222",
+      url: "https://jp4.via.mt",
+      alt_urls: ["https://jp4.tigon-royal.ts.net"],
+    });
+    expect(
+      secretMatchesDestinations(loaded, "https://jp4.via.mt", ["https://jp4.tigon-royal.ts.net"]),
+    ).toBe(true);
+    expect(secretMatchesDestinations(loaded, "https://jp4.via.mt", [])).toBe(false);
+    expect(
+      secretMatchesDestinations(loaded, "https://jp4.via.mt", ["https://evil.example.com"]),
+    ).toBe(false);
+    expect(secretMatchesDestinations(null, "https://jp4.via.mt", [])).toBe(false);
   });
 });

@@ -6,6 +6,21 @@ import { ensureConfigDir, FILE_MODE } from "./paths";
 export interface EdgeSecretEntry {
   key: string;
   url: string;
+  alt_urls?: string[];
+}
+
+export function secretMatchesDestinations(
+  secret: EdgeSecretEntry | undefined | null,
+  primaryUrl: string,
+  altUrls: readonly string[] = [],
+): boolean {
+  if (!secret || secret.url !== primaryUrl) return false;
+  const boundAlt = secret.alt_urls ?? [];
+  if (boundAlt.length !== altUrls.length) return false;
+  for (let i = 0; i < altUrls.length; i++) {
+    if (boundAlt[i] !== altUrls[i]) return false;
+  }
+  return true;
 }
 
 interface SecretFilePayload {
@@ -48,8 +63,15 @@ function parsePayload(raw: string): Record<string, EdgeSecretEntry> {
     ) {
       const key = (v as { key: string }).key.trim();
       const url = (v as { url: string }).url.trim();
+      const rawAlt = (v as { alt_urls?: unknown }).alt_urls;
+      const altUrls = Array.isArray(rawAlt)
+        ? rawAlt
+            .filter((u): u is string => typeof u === "string")
+            .map((u) => u.trim())
+            .filter((u) => u.length > 0)
+        : [];
       if (key.length > 0 && url.length > 0) {
-        out[k] = { key, url };
+        out[k] = altUrls.length > 0 ? { key, url, alt_urls: altUrls } : { key, url };
       }
     }
   }
@@ -85,14 +107,23 @@ export class EdgeSecretStore {
     return Object.keys(secrets).sort();
   }
 
-  async set(originId: string, apiKey: string, url: string): Promise<void> {
+  async set(
+    originId: string,
+    apiKey: string,
+    url: string,
+    altUrls: readonly string[] = [],
+  ): Promise<void> {
     const trimmedKey = apiKey.trim();
     const trimmedUrl = url.trim();
     if (!trimmedKey) throw new Error("API key must not be empty");
     if (!trimmedUrl) throw new Error("Origin URL must not be empty");
+    const cleanAlt = altUrls.map((u) => u.trim()).filter((u) => u.length > 0);
     await this.enqueue(async () => {
       const secrets = await this.load();
-      secrets[originId] = { key: trimmedKey, url: trimmedUrl };
+      secrets[originId] =
+        cleanAlt.length > 0
+          ? { key: trimmedKey, url: trimmedUrl, alt_urls: cleanAlt }
+          : { key: trimmedKey, url: trimmedUrl };
       await this.writeAtomic(secrets);
     });
   }
