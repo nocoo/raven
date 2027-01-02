@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.1.1
+
+### Fixed
+- Forward user-agent and raise deadline
+
 ## v4.1.0
 
 ### Added
