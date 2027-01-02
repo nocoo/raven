@@ -13,7 +13,7 @@ import { encodeCasEnvelope } from "../protocols/cas/codec";
 import { isRecord } from "../protocols/shared";
 
 const MAX_KNOWN_HASHES = 16_384;
-const KNOWN_HASH_TTL_MS = 30 * 60 * 1000;
+const KNOWN_HASH_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_ERROR_INSPECT_BYTES = 256 * 1024;
 const MAX_ERROR_OUTPUT_BYTES = 8192;
 

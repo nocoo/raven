@@ -73,7 +73,7 @@ export const EDGE_LOCAL_ENABLED_KEY = "edge_local_enabled";
 export const DEFAULT_EDGE_CONFIG: EdgeConfig = {
   strategy: "auto",
   origin_order: ["local"],
-  session_ttl_sec: 1800,
+  session_ttl_sec: 21600,
   connect_timeout_ms: 8000,
   request_deadline_ms: 120000,
   stream_idle_timeout_ms: 120000,

@@ -864,6 +864,7 @@ async function dispatchThroughEdge(opts: {
         candidates,
         routeKind,
         sticky,
+        sessionKey,
         excludeOriginIds,
       });
 

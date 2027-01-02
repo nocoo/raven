@@ -932,6 +932,7 @@ export class EdgeService {
     candidates: readonly EligibleCandidate[];
     routeKind: EdgeRouteKind;
     sticky: { originId: string; model: string } | null;
+    sessionKey?: string | null;
     excludeOriginIds?: ReadonlySet<string>;
   }): SelectionResult {
     const config = this.getConfig();
@@ -941,6 +942,7 @@ export class EdgeService {
       originOrder: config.origin_order,
       routeKind: opts.routeKind,
       sticky: opts.sticky,
+      ...(opts.sessionKey !== undefined ? { sessionKey: opts.sessionKey } : {}),
       ...(opts.excludeOriginIds ? { excludeOriginIds: opts.excludeOriginIds } : {}),
       now: this.now(),
     });

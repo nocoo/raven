@@ -566,16 +566,75 @@ function matchesSticky(
   );
 }
 
+const RENDEZVOUS_DEGRADED_RATIO = 2;
+const RENDEZVOUS_DEGRADED_MIN_DELTA_MS = 2000;
+
+export function rendezvousScore(sessionKey: string, originId: string): number {
+  const digest = new Bun.CryptoHasher("sha256").update(`${sessionKey}\0${originId}`).digest();
+  return (
+    (((digest[0] ?? 0) << 24) >>> 0) +
+    ((digest[1] ?? 0) << 16) +
+    ((digest[2] ?? 0) << 8) +
+    (digest[3] ?? 0)
+  );
+}
+
+function selectAutoRemoteByRendezvous(
+  ready: readonly EligibleCandidate[],
+  originOrder: readonly string[],
+  sessionKey: string,
+): EligibleCandidate | undefined {
+  let minModelIdx = Number.POSITIVE_INFINITY;
+  for (const c of ready) {
+    if (c.modelIndex < minModelIdx) minModelIdx = c.modelIndex;
+  }
+  const byModel = ready.filter((c) => c.modelIndex === minModelIdx);
+
+  let minInflight = Number.POSITIVE_INFINITY;
+  for (const c of byModel) {
+    if (c.origin.inflight < minInflight) minInflight = c.origin.inflight;
+  }
+  const tier = byModel.filter((c) => c.origin.inflight === minInflight);
+  if (tier.length <= 1) return tier[0];
+
+  let minKnownTtft = Number.POSITIVE_INFINITY;
+  for (const c of tier) {
+    const ttft = c.origin.ewma_ttft_ms;
+    if (ttft !== null && ttft < minKnownTtft) minKnownTtft = ttft;
+  }
+
+  const isDegraded = (c: EligibleCandidate): boolean => {
+    const ttft = c.origin.ewma_ttft_ms;
+    if (ttft === null || !Number.isFinite(minKnownTtft)) return false;
+    return (
+      ttft > minKnownTtft * RENDEZVOUS_DEGRADED_RATIO &&
+      ttft - minKnownTtft > RENDEZVOUS_DEGRADED_MIN_DELTA_MS
+    );
+  };
+
+  const healthy = tier.filter((c) => !isDegraded(c));
+  const pool = healthy.length > 0 ? healthy : tier;
+
+  const sorted = [...pool].sort((a, b) => {
+    const scoreDiff =
+      rendezvousScore(sessionKey, b.origin.id) - rendezvousScore(sessionKey, a.origin.id);
+    if (scoreDiff !== 0) return scoreDiff;
+    return orderIndexOf(originOrder, a.origin.id) - orderIndexOf(originOrder, b.origin.id);
+  });
+  return sorted[0];
+}
+
 export function selectCandidate(opts: {
   candidates: readonly EligibleCandidate[];
   strategy: EdgeStrategy;
   originOrder: readonly string[];
   routeKind: EdgeRouteKind;
   sticky: { originId: string; model: string } | null;
+  sessionKey?: string | null;
   excludeOriginIds?: ReadonlySet<string>;
   now?: number;
 }): SelectionResult {
-  const { strategy, originOrder, routeKind, sticky, excludeOriginIds } = opts;
+  const { strategy, originOrder, routeKind, sticky, sessionKey, excludeOriginIds } = opts;
   const now = opts.now ?? Date.now();
   const filtered = excludeOriginIds?.size
     ? opts.candidates.filter((c) => !excludeOriginIds.has(c.origin.id))
@@ -608,8 +667,9 @@ export function selectCandidate(opts: {
           isCoolingFallback: false,
         };
       }
-      const sorted = [...ready].sort((a, b) => compareByBalanced(a, b, originOrder));
-      const picked = sorted[0];
+      const picked = sessionKey
+        ? selectAutoRemoteByRendezvous(ready, originOrder, sessionKey)
+        : [...ready].sort((a, b) => compareByBalanced(a, b, originOrder))[0];
       if (picked) {
         return { kind: "selected", candidate: picked, stickyHit: false, isCoolingFallback: false };
       }

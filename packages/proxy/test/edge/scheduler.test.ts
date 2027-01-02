@@ -8,6 +8,7 @@ import {
   type EligibleCandidate,
   extractSessionSignal,
   parseRetryAfterSec,
+  rendezvousScore,
   selectCandidate,
   updateEwmaTtft,
 } from "../../src/edge/scheduler";
@@ -505,5 +506,87 @@ describe("selectCandidate & cooldown breaker", () => {
 
     expect(updateEwmaTtft(null, 200)).toBe(200);
     expect(updateEwmaTtft(200, 100)).toBe(170);
+  });
+
+  test("auto mode uses rendezvous hashing by sessionKey across healthy remotes while yielding to inflight or severe degradation", () => {
+    const jp4 = makeOrigin({ id: "jp4", inflight: 0, ewma_ttft_ms: 6800 });
+    const jp6 = makeOrigin({ id: "jp6", inflight: 0, ewma_ttft_ms: 6200 });
+    const makeCandidates = (o4 = jp4, o6 = jp6): EligibleCandidate[] => [
+      {
+        origin: o4,
+        runnability: "ready",
+        modelIndex: 0,
+        candidateModel: "m1",
+        resolvedModel: "m1",
+      },
+      {
+        origin: o6,
+        runnability: "ready",
+        modelIndex: 0,
+        candidateModel: "m1",
+        resolvedModel: "m1",
+      },
+    ];
+
+    // Pick a sessionKey that deterministically prefers jp4 despite slightly higher ewma_ttft_ms
+    let keyForJp4 = "";
+    let keyForJp6 = "";
+    for (let i = 0; i < 64 && (!keyForJp4 || !keyForJp6); i++) {
+      const k = computeSessionKey("k1", "chat", "m1", `sess-${i}`);
+      if (rendezvousScore(k, "jp4") > rendezvousScore(k, "jp6") && !keyForJp4) keyForJp4 = k;
+      if (rendezvousScore(k, "jp6") > rendezvousScore(k, "jp4") && !keyForJp6) keyForJp6 = k;
+    }
+    expect(keyForJp4).toBeTruthy();
+    expect(keyForJp6).toBeTruthy();
+
+    // Stable across minor TTFT jitter (6800ms vs 6200ms) when sticky expired
+    const pick1 = selectCandidate({
+      candidates: makeCandidates(),
+      strategy: "auto",
+      originOrder: ["jp4", "jp6"],
+      routeKind: "chat",
+      sticky: null,
+      sessionKey: keyForJp4,
+    });
+    expect(pick1.kind).toBe("selected");
+    if (pick1.kind === "selected") expect(pick1.candidate.origin.id).toBe("jp4");
+
+    const pick2 = selectCandidate({
+      candidates: makeCandidates(),
+      strategy: "auto",
+      originOrder: ["jp4", "jp6"],
+      routeKind: "chat",
+      sticky: null,
+      sessionKey: keyForJp6,
+    });
+    expect(pick2.kind).toBe("selected");
+    if (pick2.kind === "selected") expect(pick2.candidate.origin.id).toBe("jp6");
+
+    // Yields to idle peer when preferred origin has higher inflight
+    const pickBusy = selectCandidate({
+      candidates: makeCandidates(makeOrigin({ id: "jp4", inflight: 1, ewma_ttft_ms: 6800 }), jp6),
+      strategy: "auto",
+      originOrder: ["jp4", "jp6"],
+      routeKind: "chat",
+      sticky: null,
+      sessionKey: keyForJp4,
+    });
+    expect(pickBusy.kind).toBe("selected");
+    if (pickBusy.kind === "selected") expect(pickBusy.candidate.origin.id).toBe("jp6");
+
+    // Yields to healthy peer when preferred origin is severely degraded (>2x AND >2000ms slower)
+    const pickDegraded = selectCandidate({
+      candidates: makeCandidates(
+        makeOrigin({ id: "jp4", inflight: 0, ewma_ttft_ms: 15_000 }),
+        makeOrigin({ id: "jp6", inflight: 0, ewma_ttft_ms: 3000 }),
+      ),
+      strategy: "auto",
+      originOrder: ["jp4", "jp6"],
+      routeKind: "chat",
+      sticky: null,
+      sessionKey: keyForJp4,
+    });
+    expect(pickDegraded.kind).toBe("selected");
+    if (pickDegraded.kind === "selected") expect(pickDegraded.candidate.origin.id).toBe("jp6");
   });
 });

@@ -5,7 +5,7 @@ import { resolveMaxBodyBytes } from "./decompress";
 
 const DEFAULT_CAS_PER_KEY_BYTES = 128 * 1024 * 1024;
 const DEFAULT_CAS_GLOBAL_BYTES = 256 * 1024 * 1024;
-const DEFAULT_CAS_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_CAS_TTL_MS = 6 * 60 * 60 * 1000;
 
 interface CasEntry {
   keyId: string;
@@ -34,7 +34,8 @@ export class CasBlobStore {
     this.maxGlobalBytes =
       opts.maxGlobalBytes ??
       (Number.parseInt(process.env.RAVEN_CAS_MAX_BYTES ?? "", 10) || DEFAULT_CAS_GLOBAL_BYTES);
-    this.ttlMs = opts.ttlMs ?? DEFAULT_CAS_TTL_MS;
+    this.ttlMs =
+      opts.ttlMs ?? (Number.parseInt(process.env.RAVEN_CAS_TTL_MS ?? "", 10) || DEFAULT_CAS_TTL_MS);
     this.now = opts.now ?? Date.now;
   }
 
