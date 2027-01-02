@@ -22,6 +22,9 @@ export function requestIdentity(ctx: RequestContext): Record<string, unknown> {
     sessionId: ctx.sessionId,
     clientName: ctx.clientName,
     clientVersion: ctx.clientVersion,
+    ...(ctx.inboundCodec != null ? { codec: ctx.inboundCodec } : {}),
+    ...(ctx.inboundPlainBytes != null ? { plainBytes: ctx.inboundPlainBytes } : {}),
+    ...(ctx.inboundWireBytes != null ? { wireBytes: ctx.inboundWireBytes } : {}),
   };
 }
 

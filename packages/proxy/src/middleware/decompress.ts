@@ -168,6 +168,7 @@ export function decompressMiddleware(opts: DecompressOptions = {}) {
       });
       Object.defineProperty(c.req, "raw", { value: nextReq, configurable: true });
       c.set("originalContentEncoding", normalized);
+      c.set("inboundCodec", normalized);
       c.set("inboundWireBytes", wireBytes);
       c.set("inboundPlainBytes", decoded.byteLength);
     } catch (err) {

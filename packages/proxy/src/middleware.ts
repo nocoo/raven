@@ -19,6 +19,7 @@ declare module "hono" {
     db: Database;
     ravenHop?: number;
     originalContentEncoding?: string | null;
+    inboundCodec?: string | null;
     inboundWireBytes?: number;
     inboundPlainBytes?: number;
     internalTransportBypass?: boolean;

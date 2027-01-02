@@ -282,6 +282,7 @@ export function casDecodeMiddleware(opts: CasDecodeMiddlewareOptions) {
       signal: c.req.raw.signal,
     });
     Object.defineProperty(c.req, "raw", { value: nextReq, configurable: true });
+    c.set("inboundCodec", "cas-v1+zstd");
     c.set("inboundPlainBytes", decoded.bytes.byteLength);
 
     await next();

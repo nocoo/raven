@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { gzipSync } from "node:zlib";
 import { createApp } from "../src/app";
 import { replaceCopilotCatalog } from "../src/db/copilot-catalog";
+import { startRequestSink } from "../src/db/request-sink";
 import { initDatabase } from "../src/db/requests";
 import { initSchema } from "../src/db/schema";
 import { encodeCasEnvelope } from "../src/protocols/cas/codec";
@@ -65,24 +66,90 @@ describe("createApp compression, capabilities, and Gemini error boundary assembl
     expect(edgeHealth.headers.get("X-Raven-Capabilities")).not.toContain("codec=cas-v1");
   });
 
-  test("handles gzip-compressed /v1/messages/count_tokens end-to-end", async () => {
-    const { app } = makeTestApp("proxy");
-    const payload = JSON.stringify({
-      model: "gemini-4-neon",
-      messages: [{ role: "user", content: "Hello compressed count_tokens" }],
-    });
-    const res = await app.request("/v1/messages/count_tokens", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer test-client-key",
-        "Content-Type": "application/json",
-        "Content-Encoding": "gzip",
-      },
-      body: gzipSync(payload),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { input_tokens: number };
-    expect(body.input_tokens).toBeGreaterThan(0);
+  test("handles gzip-compressed /v1/messages/count_tokens end-to-end and records inbound metrics in DB", async () => {
+    const { db, app } = makeTestApp("proxy");
+    const stopSink = startRequestSink(db);
+    try {
+      const payload = JSON.stringify({
+        model: "gemini-4-neon",
+        messages: [{ role: "user", content: "Hello compressed count_tokens" }],
+      });
+      const compressed = gzipSync(payload);
+      const res = await app.request("/v1/messages/count_tokens", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-client-key",
+          "Content-Type": "application/json",
+          "Content-Encoding": "gzip",
+        },
+        body: compressed,
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { input_tokens: number };
+      expect(body.input_tokens).toBeGreaterThan(0);
+
+      const row = db
+        .query(
+          "SELECT codec, plain_bytes, wire_bytes FROM requests ORDER BY timestamp DESC LIMIT 1",
+        )
+        .get() as {
+        codec: string | null;
+        plain_bytes: number | null;
+        wire_bytes: number | null;
+      } | null;
+      expect(row).toEqual({
+        codec: "gzip",
+        plain_bytes: enc.encode(payload).byteLength,
+        wire_bytes: compressed.byteLength,
+      });
+    } finally {
+      stopSink();
+    }
+  });
+
+  test("records cas-v1+zstd inbound codec and byte metrics in proxy mode DB", async () => {
+    const { db, app } = makeTestApp("proxy");
+    const stopSink = startRequestSink(db);
+    try {
+      const raw = JSON.stringify({
+        model: "",
+        messages: [{ role: "user", content: "x".repeat(5000) }],
+      });
+      const rawBytes = enc.encode(raw);
+      const encoded = encodeCasEnvelope(rawBytes, new Set())!;
+      const wire = new Uint8Array(
+        Bun.zstdCompressSync(enc.encode(JSON.stringify(encoded.envelope))),
+      );
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-client-key",
+          "Content-Type": "application/json",
+          "Content-Encoding": "zstd",
+          "X-Raven-Codec": "cas-v1",
+          "X-Raven-Plain-Sha256": encoded.plainSha256,
+        },
+        body: wire,
+      });
+      expect(res.status).toBe(400);
+
+      const row = db
+        .query(
+          "SELECT codec, plain_bytes, wire_bytes FROM requests ORDER BY timestamp DESC LIMIT 1",
+        )
+        .get() as {
+        codec: string | null;
+        plain_bytes: number | null;
+        wire_bytes: number | null;
+      } | null;
+      expect(row).toEqual({
+        codec: "cas-v1+zstd",
+        plain_bytes: rawBytes.byteLength,
+        wire_bytes: wire.byteLength,
+      });
+    } finally {
+      stopSink();
+    }
   });
 
   test("preserves Google error envelope on /v1beta/* auth/corrupt errors while bypassing internal CAS 409 miss", async () => {

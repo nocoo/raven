@@ -32,6 +32,9 @@ export interface RequestContext {
   sessionId: string;
   clientName: string;
   clientVersion: string | null;
+  inboundCodec?: string | null;
+  inboundPlainBytes?: number | null;
+  inboundWireBytes?: number | null;
 }
 
 export interface IdentitySignals {
@@ -71,5 +74,8 @@ export function buildContext(
     sessionId,
     clientName,
     clientVersion,
+    inboundCodec: c.get("inboundCodec") ?? null,
+    inboundPlainBytes: c.get("inboundPlainBytes") ?? null,
+    inboundWireBytes: c.get("inboundWireBytes") ?? null,
   };
 }
