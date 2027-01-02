@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.1.4
+
+### Added
+- Log active route and failover switches
+- Expose multi-route cli and ui types
+- Wire multi-route probing and failover
+- Add route selector and h2 ping rtt
+- Add multi-route schema and secrets
+
 ## v4.1.3
 
 ### Added
