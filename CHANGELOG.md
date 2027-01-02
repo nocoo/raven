@@ -1,5 +1,10 @@
 # Changelog
 
+## v4.1.2
+
+### Changed
+- Upgrade @nocoo/basalt to ^3.10.5 and polish mobile Safari (#605)
+
 ## v4.1.1
 
 ### Fixed
