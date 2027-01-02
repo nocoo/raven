@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 
 export const CAS_ENVELOPE_VERSION = 1;
-export const DEFAULT_MIN_ITEM_BYTES = 4 * 1024;
+export const DEFAULT_MIN_ITEM_BYTES = 2 * 1024;
 export const DEFAULT_MIN_NESTED_STRING_BYTES = 16 * 1024;
+export const DEFAULT_PREFIX_GROUP_TARGET_BYTES = 16 * 1024;
 export const DEFAULT_MAX_BLOB_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_REASSEMBLED_BYTES = 64 * 1024 * 1024;
 
@@ -21,6 +22,7 @@ export interface ByteSlice {
 export interface CasScanOptions {
   minItemBytes?: number;
   minNestedStringBytes?: number;
+  prefixGroupTargetBytes?: number;
   maxBlobBytes?: number;
 }
 
@@ -199,6 +201,8 @@ export function scanReusableJsonSlices(
 ): ByteSlice[] | null {
   const minItemBytes = options.minItemBytes ?? DEFAULT_MIN_ITEM_BYTES;
   const minNestedStringBytes = options.minNestedStringBytes ?? DEFAULT_MIN_NESTED_STRING_BYTES;
+  const prefixGroupTargetBytes =
+    options.prefixGroupTargetBytes ?? DEFAULT_PREFIX_GROUP_TARGET_BYTES;
   const maxBlobBytes = options.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
 
   let cur = skipWhitespace(bytes, 0);
@@ -234,12 +238,39 @@ export function scanReusableJsonSlices(
     } else if (TOP_LEVEL_ARRAY_KEYS.has(key) && bytes[valStart] === 0x5b) {
       let itemCur = skipWhitespace(bytes, valStart + 1);
       if (bytes[itemCur] !== 0x5d) {
+        const groupItems: ByteSlice[] = [];
+        let groupStart = -1;
+        let groupEnd = -1;
+
+        const flushClosedGroup = () => {
+          if (groupItems.length === 0) return;
+          const span = groupEnd - groupStart;
+          if (span >= minItemBytes && span <= maxBlobBytes) {
+            slices.push({ start: groupStart, end: groupEnd });
+          }
+          groupItems.length = 0;
+          groupStart = -1;
+          groupEnd = -1;
+        };
+
+        const flushTailGroup = () => {
+          for (const it of groupItems) {
+            const len = it.end - it.start;
+            if (len >= minItemBytes && len <= maxBlobBytes) {
+              slices.push(it);
+            }
+          }
+          groupItems.length = 0;
+          groupStart = -1;
+          groupEnd = -1;
+        };
+
         while (itemCur < valEnd) {
           const itemStart = skipWhitespace(bytes, itemCur);
           const itemEnd = scanValueEnd(bytes, itemStart, 2);
           if (itemEnd < 0 || itemEnd > valEnd) return null;
           const itemLen = itemEnd - itemStart;
-          const nested =
+          const hasLargeNested =
             itemLen >= minNestedStringBytes
               ? collectNestedLargeStrings(
                   bytes,
@@ -249,11 +280,34 @@ export function scanReusableJsonSlices(
                   maxBlobBytes,
                 )
               : [];
-          if (nested.length > 0) {
-            slices.push(...nested);
-          } else if (itemLen >= minItemBytes && itemLen <= maxBlobBytes) {
-            slices.push({ start: itemStart, end: itemEnd });
+
+          if (hasLargeNested.length > 0) {
+            flushClosedGroup();
+            // When drilling into a message with a >=16 KiB string (e.g. image), also capture
+            // companion >=minItemBytes text/tool strings in the same message
+            const nestedMin = Math.min(minItemBytes, minNestedStringBytes);
+            const allNested =
+              nestedMin < minNestedStringBytes
+                ? collectNestedLargeStrings(bytes, itemStart, itemEnd, nestedMin, maxBlobBytes)
+                : hasLargeNested;
+            slices.push(...(allNested.length > 0 ? allNested : hasLargeNested));
+          } else if (prefixGroupTargetBytes <= 0 || itemLen >= prefixGroupTargetBytes) {
+            flushClosedGroup();
+            if (itemLen >= minItemBytes && itemLen <= maxBlobBytes) {
+              slices.push({ start: itemStart, end: itemEnd });
+            }
+          } else {
+            if (groupStart >= 0 && itemEnd - groupStart > maxBlobBytes) {
+              flushClosedGroup();
+            }
+            if (groupStart < 0) groupStart = itemStart;
+            groupEnd = itemEnd;
+            groupItems.push({ start: itemStart, end: itemEnd });
+            if (groupEnd - groupStart >= prefixGroupTargetBytes) {
+              flushClosedGroup();
+            }
           }
+
           itemCur = skipWhitespace(bytes, itemEnd);
           if (bytes[itemCur] === 0x2c) {
             itemCur++;
@@ -262,6 +316,7 @@ export function scanReusableJsonSlices(
           if (bytes[itemCur] === 0x5d) break;
           return null;
         }
+        flushTailGroup();
       }
     }
 

@@ -166,4 +166,61 @@ describe("cas-v1 pure codec", () => {
     );
     expect(badSeqItem.ok).toBe(false);
   });
+
+  test("groups consecutive small history messages into deterministic prefix chunks and reuses them across turns", () => {
+    const smallMessages = Array.from({ length: 80 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Turn ${i}: ` + `step_detail_${i}_`.repeat(80),
+    }));
+    const raw1 = JSON.stringify({ model: "gemini-4-neon", messages: smallMessages });
+    const bytes1 = enc.encode(raw1);
+
+    const enc1 = encodeCasEnvelope(bytes1, new Set())!;
+    expect(enc1).not.toBeNull();
+    // ~100 KiB of <2 KiB messages grouped into ~16 KiB prefix chunks
+    expect(enc1.putHashes.length).toBeGreaterThanOrEqual(5);
+
+    const store = new Map<string, Uint8Array>();
+    const dec1 = decodeCasEnvelope(enc1.envelope, enc1.plainSha256, (h) => store.get(h));
+    expect(dec1.ok).toBe(true);
+    if (!dec1.ok) throw new Error("expected ok");
+    expect(dec.decode(dec1.bytes)).toBe(raw1);
+    for (const [h, b] of dec1.putBlobs) store.set(h, b);
+
+    // Append 2 new small messages: every previously sealed prefix chunk MUST hit 100%
+    const raw2 = JSON.stringify({
+      model: "gemini-4-neon",
+      messages: [
+        ...smallMessages,
+        { role: "user", content: "follow-up question" },
+        { role: "assistant", content: "short answer" },
+      ],
+    });
+    const bytes2 = enc.encode(raw2);
+    const enc2 = encodeCasEnvelope(bytes2, new Set(enc1.putHashes))!;
+    expect(enc2.omittedRefs.size).toBe(enc1.putHashes.length);
+
+    const wire2 = Bun.zstdCompressSync(enc.encode(JSON.stringify(enc2.envelope)));
+    // >100 KiB conversation compresses to a few KiB on turn 2
+    expect(wire2.byteLength).toBeLessThan(8 * 1024);
+
+    const dec2 = decodeCasEnvelope(enc2.envelope, enc2.plainSha256, (h) => store.get(h));
+    expect(dec2.ok).toBe(true);
+    if (!dec2.ok) throw new Error("expected ok");
+    expect(dec.decode(dec2.bytes)).toBe(raw2);
+  });
+
+  test("extracts both >=16 KiB image and companion >=2 KiB text from mixed multimodal messages", () => {
+    const b64Image = `"data:image/png;base64,${"B".repeat(20_000)}"`;
+    const bigText = `"${"context-line-".repeat(300)}"`;
+    const item = `{"role":"user","content":[{"type":"text","text":${bigText}},{"type":"image_url","image_url":{"url":${b64Image}}}]}`;
+    const raw = `{"model":"gemini-4-neon","messages":[${item}]}`;
+    const bytes = enc.encode(raw);
+
+    const slices = scanReusableJsonSlices(bytes);
+    expect(slices).not.toBeNull();
+    expect(slices?.length).toBe(2);
+    expect(dec.decode(bytes.subarray(slices![0]!.start, slices![0]!.end))).toBe(bigText);
+    expect(dec.decode(bytes.subarray(slices![1]!.start, slices![1]!.end))).toBe(b64Image);
+  });
 });
