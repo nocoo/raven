@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { getEdgeConfig } from "../../src/db/edge";
 import { initSchema } from "../../src/db/schema";
 import { EdgeService } from "../../src/edge/service";
 import { EdgeSecretStore } from "../../src/lib/edge-secrets";
@@ -504,5 +505,37 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.state).toBe("cooling");
     expect(raSvc.listOrigins().find((o) => o.id === "jp6")?.cooldown_until).toBe(embargoUntil);
     raSvc.stop();
+  });
+
+  test("omits local from origin_order in edge mode while preserving DB slot for hybrid", async () => {
+    const svc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: mockRemoteFetch([{ id: "m1", supported_endpoints: ["/chat/completions"] }]),
+    });
+    await svc.start();
+    await svc.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-11112222",
+    });
+    await svc.addOrigin({
+      id: "jp6",
+      name: "JP6",
+      url: "https://jp6.via.mt",
+      api_key: "rk-jp6-33334444",
+    });
+
+    expect(svc.getConfig().origin_order).toEqual(["jp4", "jp6"]);
+    expect(svc.getStatus().config.origin_order).toEqual(["jp4", "jp6"]);
+
+    const updated = await svc.updateConfig({ origin_order: ["jp6", "jp4"] });
+    expect(updated.origin_order).toEqual(["jp6", "jp4"]);
+    expect(svc.getConfig().origin_order).toEqual(["jp6", "jp4"]);
+    expect(getEdgeConfig(db).origin_order).toEqual(["local", "jp6", "jp4"]);
+    svc.stop();
   });
 });

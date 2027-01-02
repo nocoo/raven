@@ -407,8 +407,13 @@ export class EdgeService {
     };
   }
 
+  private toPublicConfig(cfg: EdgeConfig): EdgeConfig {
+    if (this.runtimeMode !== "edge") return cfg;
+    return { ...cfg, origin_order: cfg.origin_order.filter((id) => id !== "local") };
+  }
+
   getConfig(): EdgeConfig {
-    return getEdgeConfig(this.db);
+    return this.toPublicConfig(getEdgeConfig(this.db));
   }
 
   getStatus(): EdgeStatusSnapshot {
@@ -438,7 +443,9 @@ export class EdgeService {
   async updateConfig(patch: unknown): Promise<EdgeConfig> {
     this.assertEdgeEnabled();
     return this.withConfigMutex(async () =>
-      setEdgeConfig(this.db, patch, { preserveLocalIndex: this.runtimeMode === "edge" }),
+      this.toPublicConfig(
+        setEdgeConfig(this.db, patch, { preserveLocalIndex: this.runtimeMode === "edge" }),
+      ),
     );
   }
 
