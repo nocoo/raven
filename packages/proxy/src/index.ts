@@ -201,10 +201,13 @@ const app = createApp({
   runtimeMode: config.runtimeMode,
   edgeService,
 });
-logger.info(`Raven ${config.runtimeMode} listening on port ${config.port}`);
+logger.info(
+  `Raven ${config.runtimeMode} listening on ${config.host ? `${config.host}:${config.port}` : `port ${config.port}`}`,
+);
 
 const server = Bun.serve<WsData>({
   port: config.port,
+  ...(config.host ? { hostname: config.host } : {}),
   fetch(req: Request, srv: Server<WsData>) {
     const url = new URL(req.url);
     if (url.pathname === "/ws/logs") {

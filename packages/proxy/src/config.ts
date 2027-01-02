@@ -5,6 +5,7 @@ const VALID_RUNTIME_MODES = new Set<RuntimeMode>(["proxy", "hybrid", "edge"]);
 
 export interface Config {
   port: number;
+  host: string | undefined;
   apiKey: string;
   internalKey: string;
   tokenPath: string;
@@ -14,6 +15,32 @@ export interface Config {
   baseUrl: string;
   runtimeMode: RuntimeMode;
   webEnabled: boolean;
+}
+
+export function parseHost(
+  argv: readonly string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  let cliHost: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--host") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error('Missing value for "--host"');
+      }
+      cliHost = next;
+      i++;
+    } else if (arg?.startsWith("--host=")) {
+      cliHost = arg.slice("--host=".length);
+      if (!cliHost.trim()) {
+        throw new Error('Missing value for "--host"');
+      }
+    }
+  }
+
+  const raw = (cliHost ?? env.RAVEN_HOST ?? "").trim();
+  return raw === "" ? undefined : raw;
 }
 
 export function parseRuntimeMode(
@@ -66,6 +93,7 @@ export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): Config {
   const port = parseInt(env.RAVEN_PORT ?? "7024", 10);
+  const host = parseHost(argv, env);
   const apiKey = env.RAVEN_API_KEY ?? "";
   const internalKey = env.RAVEN_INTERNAL_KEY ?? "";
   const tokenPath = getDefaultTokenPath();
@@ -78,6 +106,7 @@ export function loadConfig(
 
   return {
     port,
+    host,
     apiKey,
     internalKey,
     tokenPath,

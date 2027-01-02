@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { loadConfig, parseRuntimeMode, parseWebEnabled } from "../src/config.ts";
+import { loadConfig, parseHost, parseRuntimeMode, parseWebEnabled } from "../src/config.ts";
 import { getConfigDir, getDataDir } from "../src/lib/paths";
 
 describe("loadConfig", () => {
@@ -8,6 +8,7 @@ describe("loadConfig", () => {
   beforeEach(() => {
     originalEnv = { ...process.env };
     delete process.env.RAVEN_PORT;
+    delete process.env.RAVEN_HOST;
     delete process.env.RAVEN_API_KEY;
     delete process.env.RAVEN_TOKEN_PATH;
     delete process.env.RAVEN_DB_PATH;
@@ -23,6 +24,7 @@ describe("loadConfig", () => {
     const config = loadConfig([], process.env);
 
     expect(config.port).toBe(7024);
+    expect(config.host).toBeUndefined();
     expect(config.apiKey).toBe("");
     expect(config.logLevel).toBe("info");
     expect(config.runtimeMode).toBe("proxy");
@@ -41,6 +43,7 @@ describe("loadConfig", () => {
 
   test("reads values from env vars", () => {
     process.env.RAVEN_PORT = "9999";
+    process.env.RAVEN_HOST = "127.0.0.1";
     process.env.RAVEN_API_KEY = "sk-test-key";
     process.env.RAVEN_TOKEN_PATH = "/tmp/token";
     process.env.RAVEN_DB_PATH = "data/raven-test.db";
@@ -52,6 +55,7 @@ describe("loadConfig", () => {
     const config = loadConfig([], process.env);
 
     expect(config.port).toBe(9999);
+    expect(config.host).toBe("127.0.0.1");
     expect(config.apiKey).toBe("sk-test-key");
     expect(config.tokenPath).toBe("/tmp/token");
     expect(config.dbPath).toBe("data/raven-test.db");
@@ -112,6 +116,18 @@ describe("loadConfig", () => {
     expect(parseWebEnabled(["--no-web"], { RAVEN_WEB: "1" }, true)).toBe(false);
     expect(parseWebEnabled(["--web", "--no-web"], {}, false)).toBe(false);
     expect(() => parseWebEnabled([], { RAVEN_WEB: "maybe" }, false)).toThrow(/Invalid RAVEN_WEB/);
+  });
+
+  test("parses listen host with CLI > RAVEN_HOST > undefined precedence", () => {
+    expect(parseHost([], {})).toBeUndefined();
+    expect(parseHost([], { RAVEN_HOST: "   " })).toBeUndefined();
+    expect(parseHost([], { RAVEN_HOST: "127.0.0.1" })).toBe("127.0.0.1");
+    expect(parseHost(["--host", "::1"], { RAVEN_HOST: "127.0.0.1" })).toBe("::1");
+    expect(parseHost(["--host=0.0.0.0"], { RAVEN_HOST: "127.0.0.1" })).toBe("0.0.0.0");
+
+    expect(() => parseHost(["--host"], {})).toThrow(/Missing value/);
+    expect(() => parseHost(["--host", "--mode"], {})).toThrow(/Missing value/);
+    expect(() => parseHost(["--host="], {})).toThrow(/Missing value/);
   });
 
   afterEach(() => {
