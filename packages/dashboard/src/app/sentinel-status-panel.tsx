@@ -112,7 +112,7 @@ export function SentinelStatusPanel({
           )}
           <dl className="grid grid-cols-2 gap-3 @min-[36rem]/page:grid-cols-3 @min-[54rem]/page:grid-cols-6">
             {stats.map((item) => (
-              <div key={item.label} className="space-y-1">
+              <div key={item.label} className="min-w-0 space-y-1">
                 <dt className="text-xs text-basalt-muted-foreground">{item.label}</dt>
                 <dd className="text-sm font-semibold tabular-nums text-basalt-foreground">
                   {item.value}

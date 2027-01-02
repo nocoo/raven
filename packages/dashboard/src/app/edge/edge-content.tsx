@@ -20,6 +20,13 @@ import {
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@nocoo/basalt/components/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -199,7 +206,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
       ) : null}
       {notice ? <Banner tone="success" title="Updated" description={notice} /> : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Runtime Mode"
           value={status.runtime_mode.toUpperCase()}
@@ -226,26 +233,28 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
         />
       </div>
 
-      <Tabs defaultValue="origins" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="origins">Origins ({status.origins.length})</TabsTrigger>
-          <TabsTrigger value="config">Global Config</TabsTrigger>
-          <TabsTrigger value="groups">Groups ({groups.length})</TabsTrigger>
-          <TabsTrigger value="models">Models ({models.length})</TabsTrigger>
-          <TabsTrigger value="sessions">Sessions ({sessions.length})</TabsTrigger>
-        </TabsList>
+      <Tabs defaultValue="origins" className="min-w-0 space-y-4">
+        <div className="overflow-x-auto pb-1">
+          <TabsList className="w-max min-w-full flex-nowrap">
+            <TabsTrigger value="origins">Origins ({status.origins.length})</TabsTrigger>
+            <TabsTrigger value="config">Global Config</TabsTrigger>
+            <TabsTrigger value="groups">Groups ({groups.length})</TabsTrigger>
+            <TabsTrigger value="models">Models ({models.length})</TabsTrigger>
+            <TabsTrigger value="sessions">Sessions ({sessions.length})</TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="origins">
           <LayerCard>
             <LayerCard.Header>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">Origins &amp; Priority Order</h2>
                 <p className="text-xs text-basalt-muted-foreground">
                   In auto mode, ready local always beats remotes. Remote API keys are stored only in
                   0600 edge_secrets.json.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {status.runtime_mode === "hybrid" ? (
                   <Button
                     size="sm"
@@ -253,142 +262,144 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     disabled={busy}
                     onClick={() => void vm.reconnectLocal()}
                   >
-                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    <RotateCcw className="size-basalt-icon" />
                     Reconnect Local
                   </Button>
                 ) : null}
                 <Button size="sm" disabled={busy} onClick={openAddOrigin}>
-                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  <Plus className="size-basalt-icon" />
                   Add Origin
                 </Button>
               </div>
             </LayerCard.Header>
             <LayerCard.Body>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Origin</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead>Version / Codec</TableHead>
-                    <TableHead>Models</TableHead>
-                    <TableHead>Inflight / TTFT</TableHead>
-                    <TableHead>Enabled</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {status.origins.map((origin, idx) => (
-                    <TableRow key={origin.id}>
-                      <TableCell>
-                        <div className="font-medium">{origin.name}</div>
-                        <div className="text-xs text-basalt-muted-foreground">
-                          <code>{origin.id}</code> · {origin.url ?? "in-process"}
-                          {origin.key_prefix ? ` · ${origin.key_prefix}` : ""}
-                        </div>
-                        {origin.last_error ? (
-                          <div className="text-xs text-basalt-danger">{origin.last_error}</div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <Badge tone={originBadgeTone(origin.state)}>{origin.state}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-xs">
-                          v{origin.server_version ?? "legacy"} ·{" "}
-                          <code>{origin.negotiated_codec}</code>
-                        </div>
-                        {origin.legacy_no_compression ? (
-                          <Badge variant="outline" className="mt-1 text-xs">
-                            legacy (no compression)
-                          </Badge>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>{origin.model_count}</TableCell>
-                      <TableCell className="text-xs">
-                        {origin.inflight} /{" "}
-                        {origin.ewma_ttft_ms !== null ? `${origin.ewma_ttft_ms}ms` : "—"}
-                      </TableCell>
-                      <TableCell>
-                        <Switch
-                          checked={origin.enabled}
-                          disabled={busy}
-                          aria-label={`Toggle origin ${origin.id}`}
-                          onCheckedChange={(checked) =>
-                            void vm.updateOrigin(origin.id, { enabled: checked })
-                          }
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy || idx === 0}
-                            aria-label={`Move ${origin.id} up`}
-                            onClick={() => void vm.moveOrigin(origin.id, -1)}
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy || idx === status.origins.length - 1}
-                            aria-label={`Move ${origin.id} down`}
-                            onClick={() => void vm.moveOrigin(origin.id, 1)}
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => void vm.probeOrigin(origin.id)}
-                          >
-                            Probe
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => void vm.resetOrigin(origin.id)}
-                          >
-                            Reset
-                          </Button>
-                          {origin.id !== "local" ? (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => openEditOrigin(origin)}
-                              >
-                                Edit
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={busy}
-                                aria-label={`Delete ${origin.id}`}
-                                onClick={() => void vm.deleteOrigin(origin.id)}
-                              >
-                                <Trash2 className="h-3.5 w-3.5 text-basalt-danger" />
-                              </Button>
-                            </>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {status.origins.length === 0 ? (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center text-basalt-muted-foreground">
-                        No origins configured yet. Click &ldquo;Add Origin&rdquo; to register a
-                        remote Raven server.
-                      </TableCell>
+                      <TableHead>Origin</TableHead>
+                      <TableHead>State</TableHead>
+                      <TableHead>Version / Codec</TableHead>
+                      <TableHead>Models</TableHead>
+                      <TableHead>Inflight / TTFT</TableHead>
+                      <TableHead>Enabled</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {status.origins.map((origin, idx) => (
+                      <TableRow key={origin.id}>
+                        <TableCell>
+                          <div className="font-medium">{origin.name}</div>
+                          <div className="text-xs text-basalt-muted-foreground">
+                            <code>{origin.id}</code> · {origin.url ?? "in-process"}
+                            {origin.key_prefix ? ` · ${origin.key_prefix}` : ""}
+                          </div>
+                          {origin.last_error ? (
+                            <div className="text-xs text-basalt-danger">{origin.last_error}</div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <Badge tone={originBadgeTone(origin.state)}>{origin.state}</Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="text-xs">
+                            v{origin.server_version ?? "legacy"} ·{" "}
+                            <code>{origin.negotiated_codec}</code>
+                          </div>
+                          {origin.legacy_no_compression ? (
+                            <Badge variant="outline" className="mt-1">
+                              legacy (no compression)
+                            </Badge>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>{origin.model_count}</TableCell>
+                        <TableCell className="text-xs">
+                          {origin.inflight} /{" "}
+                          {origin.ewma_ttft_ms !== null ? `${origin.ewma_ttft_ms}ms` : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Switch
+                            checked={origin.enabled}
+                            disabled={busy}
+                            aria-label={`Toggle origin ${origin.id}`}
+                            onCheckedChange={(checked) =>
+                              void vm.updateOrigin(origin.id, { enabled: checked })
+                            }
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy || idx === 0}
+                              aria-label={`Move ${origin.id} up`}
+                              onClick={() => void vm.moveOrigin(origin.id, -1)}
+                            >
+                              <ArrowUp className="size-basalt-icon" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy || idx === status.origins.length - 1}
+                              aria-label={`Move ${origin.id} down`}
+                              onClick={() => void vm.moveOrigin(origin.id, 1)}
+                            >
+                              <ArrowDown className="size-basalt-icon" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => void vm.probeOrigin(origin.id)}
+                            >
+                              Probe
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => void vm.resetOrigin(origin.id)}
+                            >
+                              Reset
+                            </Button>
+                            {origin.id !== "local" ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() => openEditOrigin(origin)}
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  aria-label={`Delete ${origin.id}`}
+                                  onClick={() => void vm.deleteOrigin(origin.id)}
+                                >
+                                  <Trash2 className="size-basalt-icon text-basalt-danger" />
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {status.origins.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center text-basalt-muted-foreground">
+                          No origins configured yet. Click &ldquo;Add Origin&rdquo; to register a
+                          remote Raven server.
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </TableBody>
+                </Table>
+              </div>
             </LayerCard.Body>
           </LayerCard>
         </TabsContent>
@@ -396,7 +407,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
         <TabsContent value="config">
           <LayerCard>
             <LayerCard.Header>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">Unified Global Edge Configuration</h2>
                 <p className="text-xs text-basalt-muted-foreground">
                   Applies across all models and Edge groups.
@@ -407,35 +418,38 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
               </Button>
             </LayerCard.Header>
             <LayerCard.Body>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-1.5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-strategy">Strategy</Label>
-                  <select
-                    id="edge-strategy"
-                    className="h-9 w-full rounded-basalt-md border border-basalt-border bg-basalt-surface px-3 text-sm"
-                    value={strategy}
-                    onChange={(e) => setStrategy(e.target.value as EdgeStrategy)}
-                  >
-                    <option value="auto">auto (local first, balanced remotes)</option>
-                    <option value="order">order (strict origin_order)</option>
-                    <option value="balanced">balanced (inflight + EWMA TTFT)</option>
-                  </select>
+                  <Select value={strategy} onValueChange={(v) => setStrategy(v as EdgeStrategy)}>
+                    <SelectTrigger id="edge-strategy" aria-label="Strategy">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">auto (local first, balanced remotes)</SelectItem>
+                      <SelectItem value="order">order (strict origin_order)</SelectItem>
+                      <SelectItem value="balanced">balanced (inflight + EWMA TTFT)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-compression">Compression</Label>
-                  <select
-                    id="edge-compression"
-                    className="h-9 w-full rounded-basalt-md border border-basalt-border bg-basalt-surface px-3 text-sm"
+                  <Select
                     value={compression}
-                    onChange={(e) => setCompression(e.target.value as EdgeCompressionMode)}
+                    onValueChange={(v) => setCompression(v as EdgeCompressionMode)}
                   >
-                    <option value="auto">auto (adaptive cas-v1 + zstd/gzip)</option>
-                    <option value="cas-zstd">cas-zstd</option>
-                    <option value="zstd">zstd</option>
-                    <option value="off">off (plaintext)</option>
-                  </select>
+                    <SelectTrigger id="edge-compression" aria-label="Compression">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">auto (adaptive cas-v1 + zstd/gzip)</SelectItem>
+                      <SelectItem value="cas-zstd">cas-zstd</SelectItem>
+                      <SelectItem value="zstd">zstd</SelectItem>
+                      <SelectItem value="off">off (plaintext)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-session-ttl">Session TTL (sec)</Label>
                   <Input
                     id="edge-session-ttl"
@@ -443,7 +457,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     onChange={(e) => setSessionTtl(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-cooldown">Base Cooldown (sec)</Label>
                   <Input
                     id="edge-cooldown"
@@ -451,7 +465,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     onChange={(e) => setCooldown(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-rl-cooldown">429 Cooldown (sec)</Label>
                   <Input
                     id="edge-rl-cooldown"
@@ -459,7 +473,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     onChange={(e) => setRateLimitCooldown(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-connect-timeout">Connect Timeout (ms)</Label>
                   <Input
                     id="edge-connect-timeout"
@@ -467,7 +481,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     onChange={(e) => setConnectTimeout(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-deadline">Request Deadline (ms)</Label>
                   <Input
                     id="edge-deadline"
@@ -475,7 +489,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                     onChange={(e) => setRequestDeadline(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="edge-idle">Stream Idle Timeout (ms)</Label>
                   <Input
                     id="edge-idle"
@@ -491,79 +505,81 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
         <TabsContent value="groups">
           <LayerCard>
             <LayerCard.Header>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">Edge Model Groups</h2>
                 <p className="text-xs text-basalt-muted-foreground">
                   Exposed as <code>group/&lt;id&gt;</code> for Magpie and direct clients.
                 </p>
               </div>
               <Button size="sm" disabled={busy} onClick={openAddGroup}>
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                <Plus className="size-basalt-icon" />
                 Add Group
               </Button>
             </LayerCard.Header>
             <LayerCard.Body>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Group</TableHead>
-                    <TableHead>Models</TableHead>
-                    <TableHead>Enabled</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {groups.map((group) => (
-                    <TableRow key={group.id}>
-                      <TableCell>
-                        <div className="font-medium">{group.name}</div>
-                        <code className="text-xs text-basalt-muted-foreground">
-                          group/{group.id}
-                        </code>
-                      </TableCell>
-                      <TableCell className="text-xs">{group.models.join(", ")}</TableCell>
-                      <TableCell>
-                        <Switch
-                          checked={group.enabled}
-                          disabled={busy}
-                          aria-label={`Toggle group ${group.id}`}
-                          onCheckedChange={(checked) =>
-                            void vm.updateGroup(group.id, { enabled: checked })
-                          }
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => openEditGroup(group)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            aria-label={`Delete group ${group.id}`}
-                            onClick={() => void vm.deleteGroup(group.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-basalt-danger" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {groups.length === 0 ? (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-basalt-muted-foreground">
-                        No Edge model groups defined.
-                      </TableCell>
+                      <TableHead>Group</TableHead>
+                      <TableHead>Models</TableHead>
+                      <TableHead>Enabled</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {groups.map((group) => (
+                      <TableRow key={group.id}>
+                        <TableCell>
+                          <div className="font-medium">{group.name}</div>
+                          <code className="text-xs text-basalt-muted-foreground">
+                            group/{group.id}
+                          </code>
+                        </TableCell>
+                        <TableCell className="text-xs">{group.models.join(", ")}</TableCell>
+                        <TableCell>
+                          <Switch
+                            checked={group.enabled}
+                            disabled={busy}
+                            aria-label={`Toggle group ${group.id}`}
+                            onCheckedChange={(checked) =>
+                              void vm.updateGroup(group.id, { enabled: checked })
+                            }
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => openEditGroup(group)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={`Delete group ${group.id}`}
+                              onClick={() => void vm.deleteGroup(group.id)}
+                            >
+                              <Trash2 className="size-basalt-icon text-basalt-danger" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {groups.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-basalt-muted-foreground">
+                          No Edge model groups defined.
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </TableBody>
+                </Table>
+              </div>
             </LayerCard.Body>
           </LayerCard>
         </TabsContent>
@@ -571,7 +587,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
         <TabsContent value="models">
           <LayerCard>
             <LayerCard.Header>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">Aggregated Model Catalog</h2>
                 <p className="text-xs text-basalt-muted-foreground">
                   Deduplicated union across enabled origins plus non-shadowed Edge groups.
@@ -583,35 +599,37 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
                 disabled={busy}
                 onClick={() => void vm.refreshModels()}
               >
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                <RefreshCw className="size-basalt-icon" />
                 Refresh
               </Button>
             </LayerCard.Header>
             <LayerCard.Body>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Model ID</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Origins</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {models.map((m) => (
-                    <TableRow key={m.id}>
-                      <TableCell>
-                        <code>{m.id}</code>
-                      </TableCell>
-                      <TableCell>
-                        <Badge tone={m.is_group ? "info" : "neutral"}>
-                          {m.is_group ? "group" : "raw"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">{m.origins.join(", ") || "—"}</TableCell>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Model ID</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Origins</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {models.map((m) => (
+                      <TableRow key={m.id}>
+                        <TableCell>
+                          <code>{m.id}</code>
+                        </TableCell>
+                        <TableCell>
+                          <Badge tone={m.is_group ? "info" : "neutral"}>
+                            {m.is_group ? "group" : "raw"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs">{m.origins.join(", ") || "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             </LayerCard.Body>
           </LayerCard>
         </TabsContent>
@@ -619,7 +637,7 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
         <TabsContent value="sessions">
           <LayerCard>
             <LayerCard.Header>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-semibold">Active Sticky Sessions</h2>
                 <p className="text-xs text-basalt-muted-foreground">
                   Scoped per client API key, protocol, and target model/group.
@@ -635,37 +653,39 @@ export function EdgeContent({ initial }: { initial: EdgeDashboardInitialData }) 
               </Button>
             </LayerCard.Header>
             <LayerCard.Body>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Key Hash</TableHead>
-                    <TableHead>Origin</TableHead>
-                    <TableHead>Protocol</TableHead>
-                    <TableHead>Model</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {sessions.map((s) => (
-                    <TableRow key={s.key_hash}>
-                      <TableCell>
-                        <code>{s.key_hash}</code>
-                      </TableCell>
-                      <TableCell>{s.origin_id}</TableCell>
-                      <TableCell>{s.protocol}</TableCell>
-                      <TableCell>
-                        <code>{s.model}</code>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {sessions.length === 0 ? (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-basalt-muted-foreground">
-                        No active sticky sessions.
-                      </TableCell>
+                      <TableHead>Key Hash</TableHead>
+                      <TableHead>Origin</TableHead>
+                      <TableHead>Protocol</TableHead>
+                      <TableHead>Model</TableHead>
                     </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {sessions.map((s) => (
+                      <TableRow key={s.key_hash}>
+                        <TableCell>
+                          <code>{s.key_hash}</code>
+                        </TableCell>
+                        <TableCell>{s.origin_id}</TableCell>
+                        <TableCell>{s.protocol}</TableCell>
+                        <TableCell>
+                          <code>{s.model}</code>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {sessions.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-basalt-muted-foreground">
+                          No active sticky sessions.
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
+                  </TableBody>
+                </Table>
+              </div>
             </LayerCard.Body>
           </LayerCard>
         </TabsContent>

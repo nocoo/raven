@@ -145,7 +145,7 @@ export function UsageExplorer({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-auto max-w-full justify-start whitespace-normal p-0 text-left text-sm font-semibold"
+                            className="h-auto max-w-full shrink justify-start whitespace-normal p-0 text-left text-sm font-semibold"
                           >
                             {label}
                           </Button>
@@ -177,7 +177,7 @@ export function UsageExplorer({
                     </p>
                   )}
                 </div>
-                <div className="grid min-w-0 gap-4 @min-[34rem]/panel:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <div className="grid grid-cols-1 min-w-0 gap-4 @min-[34rem]/panel:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                   <section
                     className="min-w-0"
                     aria-label={isKey ? "Models called" : "Calling keys"}

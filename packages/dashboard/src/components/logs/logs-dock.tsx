@@ -24,7 +24,7 @@ export function LogsDock() {
         aria-label="Live logs dock"
         dismissLabel="Close live logs dock"
         onDismiss={closeLogs}
-        className="h-full"
+        className={compact ? "fixed top-0 end-0 h-dvh md:absolute md:h-full" : "h-full"}
       >
         <DockBody className="overflow-hidden">
           <Suspense

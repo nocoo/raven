@@ -2,7 +2,6 @@
 
 import { Button, Input, LayerCard } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
-import { PageHeader } from "@nocoo/basalt/components/page-header";
 import {
   Select,
   SelectContent,
@@ -106,28 +105,32 @@ export function LogsContent({
 
   return (
     <div className="@container/logs flex h-full min-h-0 flex-col gap-3 p-2">
-      <PageHeader
-        title="Logs"
-        description={
-          <span className="inline-flex items-center gap-2">
-            Live proxy event stream.
-            <span className="inline-flex items-center gap-2 text-xs">
-              <Circle
-                className={cn(
-                  "size-2 fill-current",
-                  connected
-                    ? "text-basalt-success"
-                    : "text-basalt-danger motion-safe:animate-pulse",
-                )}
-              />
-              <span className="text-basalt-muted-foreground">
-                {connected ? "Connected" : "Reconnecting..."}
+      <header className="min-w-0 shrink-0 space-y-basalt-layout">
+        <div className="flex flex-col gap-basalt-layout md:flex-row md:items-start md:justify-between">
+          <div className="min-w-0 flex-1 space-y-basalt-space-lg">
+            <h2 className="font-basalt-display text-basalt-xl font-semibold leading-basalt-tight text-balance text-basalt-foreground">
+              Logs
+            </h2>
+            <p className="max-w-prose text-basalt-base leading-basalt-relaxed text-pretty text-basalt-muted-foreground">
+              <span className="inline-flex flex-wrap items-center gap-2">
+                Live proxy event stream.
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <Circle
+                    className={cn(
+                      "size-2 fill-current",
+                      connected
+                        ? "text-basalt-success"
+                        : "text-basalt-danger motion-safe:animate-pulse",
+                    )}
+                  />
+                  <span className="text-basalt-muted-foreground">
+                    {connected ? "Connected" : "Reconnecting..."}
+                  </span>
+                </span>
               </span>
-            </span>
-          </span>
-        }
-        actions={
-          <>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-start gap-basalt-space-lg md:justify-end">
             <Input
               size="sm"
               placeholder="Search IP, key, model…"
@@ -176,9 +179,9 @@ export function LogsContent({
                 <X className="size-basalt-icon" />
               </Button>
             )}
-          </>
-        }
-      />
+          </div>
+        </div>
+      </header>
 
       {(paused || requestIdFilter) && (
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -213,7 +216,11 @@ export function LogsContent({
 
       <div className="min-h-0 flex-1 flex flex-col @min-[42rem]/logs:flex-row gap-3">
         <section aria-label="Log events" className="relative min-h-0 min-w-0 flex-1 flex flex-col">
-          <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto">
+          <div
+            ref={scrollRef}
+            onScroll={onScroll}
+            className="-m-basalt-space-sm flex-1 overflow-y-auto p-basalt-space-sm"
+          >
             {groups.length === 0 ? (
               <LayerCard padding="none">
                 <LayerCard.Empty

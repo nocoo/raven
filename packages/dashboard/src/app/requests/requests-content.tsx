@@ -52,7 +52,7 @@ export function RequestsContent({
       {summary && <MonitorSummary summary={summary} percentiles={null} filters={filters} />}
 
       {/* Table toolbar: count badge + column config */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-meta">
           Showing {data.length}
           {total != null && ` of ${total.toLocaleString()}`} matching requests

@@ -31,7 +31,7 @@ export function StatCard({
   return (
     <LayerCard
       padding={compact ? "sm" : "md"}
-      className={cn(compact ? "flex items-center gap-3" : "", className ?? "")}
+      className={cn("min-w-0", compact ? "flex items-center gap-3" : "", className ?? "")}
     >
       <div className={compact ? "contents" : "flex items-center gap-3"}>
         <div

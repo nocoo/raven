@@ -103,7 +103,7 @@ export function CopilotModelsContent({ data, now }: { data: CopilotModel[]; now:
       />
       {refreshError && <p className="text-xs text-basalt-danger">{refreshError}</p>}
 
-      <div className="grid grid-cols-2 @min-[48rem]/page:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 @min-[22rem]/page:grid-cols-2 @min-[48rem]/page:grid-cols-4 gap-3">
         <StatCard icon={Boxes} label="Models" value={data.length.toLocaleString()} />
         <StatCard icon={Building2} label="Vendors" value={groups.length.toLocaleString()} />
         <StatCard

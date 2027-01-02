@@ -96,19 +96,19 @@ export function UsageMetrics({ entry }: { entry: BreakdownEntry }) {
         aria-label="Usage metrics"
         className="grid grid-cols-2 gap-x-3 gap-y-1 text-right text-xs tabular-nums text-basalt-muted-foreground @min-[26rem]/metrics:grid-cols-4"
       >
-        <div>
+        <div className="min-w-0">
           <dt className="sr-only">Tokens</dt>
           <dd>{formatCompact(entry.total_tokens)} tokens</dd>
         </div>
-        <div>
+        <div className="min-w-0">
           <dt className="sr-only">P95 latency</dt>
           <dd>P95 {formatLatency(entry.p95_latency_ms)}</dd>
         </div>
-        <div className={entry.error_count > 0 ? "text-basalt-danger" : ""}>
+        <div className={`min-w-0 ${entry.error_count > 0 ? "text-basalt-danger" : ""}`}>
           <dt className="sr-only">Error rate</dt>
           <dd>{formatPercent(entry.error_rate)} errors</dd>
         </div>
-        <div>
+        <div className="min-w-0">
           <dt className="sr-only">Native share</dt>
           <dd>{share == null ? "—" : formatPercent(share)} native</dd>
         </div>
@@ -118,7 +118,7 @@ export function UsageMetrics({ entry }: { entry: BreakdownEntry }) {
 }
 
 export const MonitorLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <Button variant="ghost" size="sm" className="shrink-0" asChild>
+  <Button variant="ghost" size="sm" asChild>
     <Link prefetch={false} href={href}>
       {children}
       <ArrowRight className="size-basalt-icon" />
@@ -357,8 +357,8 @@ export function BreakdownList({
     <div
       className={
         mode === "rank"
-          ? "max-h-156 space-y-1 overflow-y-auto"
-          : "max-h-72 overflow-y-auto divide-y divide-basalt-border/50"
+          ? "-m-basalt-space-sm max-h-156 space-y-1 overflow-y-auto p-basalt-space-sm"
+          : "-m-basalt-space-sm max-h-72 divide-y divide-basalt-border/50 overflow-y-auto p-basalt-space-sm"
       }
     >
       {entries.map((entry) => {
@@ -495,7 +495,7 @@ export function InvestigationPanel({
 }) {
   return (
     <MonitorPanel title="Investigate" description="Open matching requests.">
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 @min-[20rem]/panel:grid-cols-2">
         <Button variant="outline" size="sm" asChild>
           <Link prefetch={false} href={monitorHref("/requests", filters, { status: "error" })}>
             {formatCompact(summary.error_count)} errors <ArrowRight className="size-3" />
@@ -512,7 +512,7 @@ export function InvestigationPanel({
       ].map((group) => (
         <section key={group.label} aria-label={group.label} className="mt-3">
           <h3 className="mb-2 text-xs font-medium text-basalt-muted-foreground">{group.label}</h3>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 @min-[20rem]/panel:grid-cols-2">
             {group.entries
               .filter((e) => e.key)
               .slice(0, 6)
@@ -534,7 +534,7 @@ export function InvestigationPanel({
                 </Link>
               ))}
             {group.entries.length === 0 && (
-              <span className="col-span-2 text-xs text-basalt-muted-foreground">
+              <span className="col-span-full text-xs text-basalt-muted-foreground">
                 No recorded activity
               </span>
             )}

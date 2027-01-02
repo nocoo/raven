@@ -259,7 +259,7 @@ function StatsSections({
     <>
       <SectionRule title="Requests">
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 @min-[16rem]/logs:grid-cols-2">
             <StatCard
               variant="compact"
               icon={Activity}
@@ -312,7 +312,7 @@ function StatsSections({
       {hasData && (
         <SectionRule title="Models">
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 @min-[16rem]/logs:grid-cols-2">
               <StatCard
                 variant="compact"
                 icon={Coins}
