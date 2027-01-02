@@ -1,5 +1,38 @@
 # Changelog
 
+## v4.1.0
+
+### Added
+- Add edge page and mode gates
+- Add edge tab and edge-mode gating
+- Add unified raven edge cli
+- Add /api/edge routes and mode gates
+- Wire edge service and runtime modes
+- Add edge catalog, scheduler, client
+- Add edge config, schema v3, stores
+- Add transport decompress and cas-v1
+- Add arch rules and pure cas-v1 codec
+
+### Changed
+- Add web launch flag and version negotiation
+- Simplify raven edge design spec
+- Add raven edge architecture design
+- Bump @opentui/react to 0.9.19 (#596)
+- Bump @opentui/core to 0.9.19 (#595)
+- Bump typescript to 7.1.2 (#598)
+- Bump @playwright/test to 1.66.1 (#597)
+- Bump ws to 7.5.16 / 8.23.4 (#602)
+
+### Fixed
+- Support x-forwarded-host in bff
+- Fix sse regex, gzip leak, deadline
+- Compact edge modal and live-first gates
+- Fix secret bind, sse, gzip, retry
+- Fix edge reorder, tui config, web env
+- Fix edge lifecycle, failover, sse
+- Fix cas lru, body cap, 415, connect
+- Gate settings and sentinel in edge
+
 ## v4.0.11
 
 ### Changed

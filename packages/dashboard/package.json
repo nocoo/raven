@@ -1,6 +1,6 @@
 {
   "name": "dashboard",
-  "version": "4.0.11",
+  "version": "4.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev -H ${RAVEN_DASHBOARD_HOST:-127.0.0.1} -p 7023",
