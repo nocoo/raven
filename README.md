@@ -9,9 +9,9 @@
 
 ## 这是什么
 
-Raven 是用于个人研究和开发的 GitHub Copilot API 代理。Bun / Hono 服务接收 Anthropic Messages、OpenAI Chat Completions、Responses、Gemini 和 Copilot 原生接口请求，验证 API key 后根据缓存的 Copilot 模型能力自动选择透传或跨协议适配，处理 JSON 与 SSE 响应。Next.js Dashboard 提供用量统计、请求明细、实时日志与连接管理。
+Raven 是用于个人研究和开发的 GitHub Copilot API 代理与本地 Edge 调度器。Bun / Hono 服务支持 **`proxy`**（直连本机 Copilot）、**`hybrid`**（本机 Copilot 优先 + 远端 Raven 节点）与 **`edge`**（纯本地调度，无需本机登录 Copilot）三种运行模式，接收 Anthropic Messages、OpenAI Chat Completions、Responses、Gemini 和 Copilot 原生接口请求，并配套终端 TUI（`@raven/tui`）与 Next.js Dashboard。
 
-它依赖 GitHub / Copilot 账号授权、模型能力和服务可用性。启动时自动完成或复用本地 GitHub 设备认证，并在 SQLite `user_version = 2` 中持久化 API keys、IP 策略、请求记录与 Copilot 模型目录。
+在 `proxy` / `hybrid` 模式下启动会自动完成或复用本地 GitHub 设备认证；在 SQLite `user_version = 4` 中持久化 API keys、IP 策略、请求与压缩审计记录、Copilot 模型目录，以及 Edge 远端节点（含多路由 `alt_urls`）和模型组配置。远端节点密钥单独保存在 `0600` 权限的 `edge_secrets.json` 中，按目标 URL 强绑定。
 
 ## 功能
 
@@ -22,6 +22,7 @@ Raven 是用于个人研究和开发的 GitHub Copilot API 代理。Bun / Hono �
 | 查看调用情况 | 统计请求量、token、延迟、首 token 时间与错误，按模型、客户端、API key 或会话分组。 |
 | 跟踪即时状态 | 查看实时日志和 Copilot token 刷新状态，读取模型目录与账号配额信息。 |
 | 管理连接 | 在 Connect 创建、撤销和删除 API key，管理 IP 白名单与 SOCKS5 出站代理。 |
+| Edge 多节点调度与压缩 | 在 `hybrid`/`edge` 模式下统一管理多个远端 Raven 节点（支持单节点多路由 `--alt-url`、25s HTTP/2 PING RTT 迟滞选路与零 CAS 冷启动故障切换）、6h Sticky + Rendezvous Hash 亲和调度，以及 `cas-v1` Prefix-Chunking + `zstd` 上传压缩。[Raven Edge 架构与运维](docs/33-raven-edge.md)。 |
 | 执行网络搜索 | 在支持的 Messages 路径中，将 `web_search` 交给 Tavily 执行；需要配置 Tavily key。 |
 
 | 客户端入口 | Copilot 支持方式 |
@@ -41,7 +42,7 @@ Raven 是用于个人研究和开发的 GitHub Copilot API 代理。Bun / Hono �
 
 ### 安装与配置
 
-需要 Bun 1.3.11 或更新版本、Node.js 26（精确版本见 [.node-version](.node-version)），以及能访问 Copilot 的 GitHub 账号。仓库使用 Bun workspaces。
+需要 Bun 1.5 或更新版本（见 `packageManager`）、Node.js 26（精确版本见 [.node-version](.node-version)），以及能访问 Copilot 的 GitHub 账号（纯 `edge` 模式本机无需 GitHub 账号）。仓库使用 Bun workspaces。
 
 ```bash
 git clone https://github.com/nocoo/raven.git
@@ -49,18 +50,22 @@ cd raven
 bun install --frozen-lockfile
 ```
 
-分别为客户端调用和 Dashboard 管理生成随机密钥，例如运行两次：
+分别为客户端调用和 Dashboard / Edge 管理生成随机密钥，例如运行两次：
 
 ```bash
 openssl rand -hex 32
 ```
 
-创建 `packages/proxy/.env.local`，用生成的值替换示例：
+创建 `packages/proxy/.env.local`（建议 `chmod 600`），用生成的值替换示例：
 
 ```dotenv
+RAVEN_HOST=127.0.0.1
+RAVEN_PORT=7024
 RAVEN_API_KEY=replace-with-client-key
 RAVEN_INTERNAL_KEY=replace-with-management-key
 ```
+
+> **密钥前缀注意**：数据库创建的客户端 key 以 `rk-` 开头；环境变量 `RAVEN_API_KEY` **不要加 `rk-` 前缀**（直接使用 `openssl rand -hex 32` 输出的随机串，否则校验会走数据库 key 查找而返回 401）。`RAVEN_HOST=127.0.0.1` 将监听绑定到本机回环；仅当需要局域网或反向代理跨机访问时才留空或指定监听地址。
 
 默认登录公共 `github.com`。如果账号属于启用数据驻留的 GitHub Enterprise Cloud，在 `packages/proxy/.env.local` 另外配置企业租户域名和独立的 token 文件：
 
@@ -84,15 +89,41 @@ RAVEN_INTERNAL_KEY=replace-with-management-key
 
 生产镜像、Docker Compose、GHCR 发布与 `compose.prod.yaml` 拉取、首次 GitHub 设备授权、Caddy、OAuth 与持久卷的完整步骤见 [Docker 部署文档](docs/31-docker-deployment.md)。Compose 只把端口绑定到宿主机 `127.0.0.1`，并使用新的 named volume，不挂载或读取宿主机现有 Raven 数据。
 
-### 启动与连接
+### 启动与运行模式
+
+Raven 支持三种运行模式（CLI `--mode <proxy|hybrid|edge>` 优先于环境变量 `RAVEN_MODE`，默认 `proxy`），Web Dashboard 与 TUI 可独立启停：
+
+| 启动方式 | 说明 |
+| --- | --- |
+| `bun run dev` | 同时启动 Proxy（`:7024`）与 Dashboard（`:7023`），读取 `.env.local`。 |
+| `bun run start:proxy` | 仅启动 Proxy（默认 `proxy` 模式）；交互式终端完成认证后自动打开内置 TUI（传 `--no-tui` 或 `RAVEN_NO_TUI=1` 关闭，传 `--web` 或 `RAVEN_WEB=1` 一并拉起 Dashboard）。 |
+| `bun run start:edge -- --no-tui` | 纯 `edge` 模式常驻运行（不登录本机 Copilot、不触碰 `github_token`、不启 Web）；可配合 `RAVEN_HOST=127.0.0.1` 仅监听回环，适合工作站对接 Magpie 与远端 Raven 节点。 |
+| `bun run tui` | 独立挂载 `@raven/tui` 到已运行的本机实例（读取 `RAVEN_PROXY_URL` 与 `RAVEN_INTERNAL_KEY`）。 |
+
+首次在 `proxy`/`hybrid` 模式启动时，终端会显示 GitHub Device Flow 地址和验证码；在浏览器完成授权后，Proxy 初始化 Copilot token、恢复本地模型缓存并启动后台刷新。本机通过 `http://127.0.0.1:7023`（或本地反向代理 HTTPS 地址）打开 Dashboard，在 Connect 中查看连接信息和管理 API key。
+
+#### Raven Edge 快速配置（多节点 + 多路由）
+
+在 `edge` 或 `hybrid` 模式下，使用内置 CLI（读取 `RAVEN_PROXY_URL` 与 `RAVEN_INTERNAL_KEY`）管理远端节点、备用直连/Tailscale 路由与调度策略：
 
 ```bash
-bun run dev
+# 添加远端 Raven 节点（主路 + 备用直连/内网路由，密钥通过 stdin 传入不落历史）
+printf '%s' "$ORIGIN_A_KEY" | bun run edge -- origin add origin-a \
+  --name "Origin A" \
+  --url https://origin-a.example.com \
+  --alt-url https://origin-a-direct.example.net \
+  --key-stdin
+
+# 调整全局顺序与推荐参数（6h 粘性会话 + 自动 CAS-v1/Zstd 压缩）
+bun run edge -- order origin-a origin-b
+bun run edge -- config set --strategy auto --compression auto --session-ttl 21600 --request-deadline 120000
+bun run edge -- origin probe origin-a
+bun run edge -- status
 ```
 
-首次启动在终端显示 GitHub Device Flow 的地址和验证码；在浏览器完成授权后，Proxy 初始化 Copilot token、恢复本地模型缓存并启动后台刷新。默认 Proxy 端口为 7024，Dashboard 为 7023。在交互式终端单独运行 `bun run start:proxy` 时，完成认证后会自动进入内置的 Raven TOP TUI（传入 `--no-tui` 或 `RAVEN_NO_TUI=1` 可关闭）；也可以在另一个终端执行 `bun run tui`（读取 `RAVEN_PROXY_URL` 与 `RAVEN_INTERNAL_KEY`）独立挂载到已运行的 Proxy。本机开发通过已配置的 Caddy 地址 `https://raven.dev.hexly.ai` 预览，在 Connect 中查看连接信息和管理 API key；其他安装环境使用自己的 Dashboard 地址。
+Edge 自动在同源多条路由上并行探测、通过 25s HTTP/2 `PING` RTT 迟滞选路（更快 `>=30ms` 且 `>=20%` 才切换），并在传输层异常（建连失败、代理 `413`、Cloudflare `521`/`522`/`523`）时零 CAS 冷启动切换到同源备路；运行日志会打印切路/故障转移事件与每条请求的 `<origin>@<routeHost>` 标识。完整配置与 Magpie 接入见 [Raven Edge 文档](docs/33-raven-edge.md)。
 
-AI 接口接受 `Authorization: Bearer ...` 或 `x-api-key`，始终需要有效客户端 key。`RAVEN_INTERNAL_KEY` 只用于管理接口。数据库生成的 key 以 `rk-` 开头；手工配置的环境变量 key 请使用生成的随机值。
+AI 接口接受 `Authorization: Bearer ...` 或 `x-api-key`（Gemini 另接受 `x-goog-api-key`），始终需要有效客户端 key。`RAVEN_INTERNAL_KEY` 只用于本机回环的管理接口（`/api/*` 与 `/ws/logs`）。
 
 在当前终端设置 `RAVEN_API_KEY` 后，可检查服务和模型目录：
 
@@ -106,22 +137,22 @@ curl -H "Authorization: Bearer $RAVEN_API_KEY" \
 
 ### 访问范围与数据
 
-Dashboard 缺少 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`NEXTAUTH_SECRET` 中任意一项时，处于无需登录的 Local 模式。Proxy 的 `/api/*` 和日志 WebSocket 在两个环境变量 key 都未配置时也无需认证，这一行为与数据库 key 的数量无关。
+Dashboard 缺少 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`NEXTAUTH_SECRET` 中任意一项时，处于无需登录的 Local 模式。Proxy 的 `/api/*` 管理接口和 `/ws/logs` 日志流始终要求 **本机回环连接 + `RAVEN_INTERNAL_KEY`**（绝不接受客户端 key，也不会在数据库为空时放宽认证）。
 
-启动脚本没有显式限制为 loopback 监听，本机使用时应限制端口的外部可达范围。提供网络访问时，需要同时配置 Dashboard 的 Google OAuth、`ALLOWED_EMAILS` 和 Proxy 访问控制；空邮箱名单接受所有已登录 Google 账号。更多配置见[部署文档](docs/14-vps-deployment.md)。
+仅本机使用时，建议在 `packages/proxy/.env.local` 中显式设置 `RAVEN_HOST=127.0.0.1`（或启动传 `--host 127.0.0.1`）；Dashboard 默认已绑定 `127.0.0.1:7023`（可通过 `RAVEN_DASHBOARD_HOST` 覆盖）。提供网络访问时，需要同时配置 Dashboard 的 Google OAuth、`ALLOWED_EMAILS` 和 Proxy 访问控制；空邮箱名单接受所有已登录 Google 账号。更多配置见[部署文档](docs/14-vps-deployment.md)。
 
-默认 GitHub token 和数据库位置如下：
+默认凭据、Edge 密钥与数据库位置如下：
 
 | 平台 | 配置与数据目录 |
 | --- | --- |
-| macOS | `~/Library/Application Support/raven/` |
-| Linux | 配置 `~/.config/raven/`，数据 `~/.local/share/raven/`，遵循 XDG 覆盖值 |
+| macOS | `~/Library/Application Support/raven/`（含 `github_token`、`edge_secrets.json`、`raven.db`） |
+| Linux | 配置 `~/.config/raven/`（`github_token`、`edge_secrets.json`），数据 `~/.local/share/raven/`（`raven.db`），遵循 XDG 覆盖值 |
 
-`RAVEN_CONFIG_DIR` / `RAVEN_DATA_DIR` 可修改目录，`RAVEN_TOKEN_PATH` / `RAVEN_DB_PATH` 可指定完整路径。数据库 key 保存为摘要；GitHub token 文件仍是本地明文凭据，数据库也包含请求记录、设置与 Copilot 模型目录缓存。
+`RAVEN_CONFIG_DIR` / `RAVEN_DATA_DIR` 可修改目录，`RAVEN_TOKEN_PATH` / `RAVEN_DB_PATH` / `RAVEN_EDGE_SECRETS_PATH` 可指定完整路径。数据库 key 保存为摘要；`github_token` 与 `edge_secrets.json` 均为 `0600` 权限本地凭据文件（不入 Git），数据库包含请求与压缩记录、设置、Edge 节点元数据与 Copilot 模型目录缓存。
 
 ## 开发
 
-`packages/proxy/` 包含路由、协议转换、上游客户端与 SQLite 数据访问；`packages/dashboard/` 包含页面和转发到 Proxy 的服务端接口。
+`packages/proxy/` 包含路由、协议转换、Edge 调度与压缩传输、上游客户端与 SQLite 数据访问；`packages/tui/` 为终端 TUI（`@opentui/react`）；`packages/dashboard/` 为 Next.js Dashboard 页面和 BFF 服务端接口。
 
 ```bash
 bun run dev:proxy
@@ -165,19 +196,22 @@ bun run start:dashboard
 
 | 技术 | 用途 |
 | --- | --- |
-| Bun / TypeScript / Hono | Proxy 运行环境、HTTP 路由与 SSE |
-| SQLite | API key 摘要、请求记录、设置与 Copilot 目录缓存 |
-| Next.js / React | Dashboard 页面与服务端接口 |
+| Bun / TypeScript / Hono | Proxy / Edge 运行环境、HTTP/2 持久池、`cas-v1+zstd` 压缩与 SSE |
+| SQLite (`user_version = 4`) | API key 摘要、请求与压缩审计、设置、Edge 节点/分组与 Copilot 目录缓存 |
+| OpenTUI / React | `@raven/tui` 终端实时监控与 Edge 管理界面 |
+| Next.js / React | Dashboard 页面与 BFF 服务端接口 |
 | Basalt / Tailwind CSS | 组件与样式 |
 | SWR / Recharts | 数据更新与统计图表 |
 | NextAuth / Google OAuth | 可选的 Dashboard 登录 |
 | Zod / gpt-tokenizer | 请求校验与本地 token 估算 |
 | socks / Tavily | 可选出站代理与服务端网络搜索 |
-| Vitest / bun:test / Playwright | 单元、协议、性能与浏览器测试 |
+| Bun 1.5 (`bun test`/`lint`/`fmt`) / Playwright | 单元、协议、架构门禁与浏览器验收测试 |
 
 ## 文档
 
 - [文档索引](docs/README.md)
+- [Raven Edge 多节点调度与多路由](docs/33-raven-edge.md)
+- [Docker 部署](docs/31-docker-deployment.md)
 - [认证设计背景](docs/09-unified-auth.md)
 - [服务端搜索工具](docs/13-server-tools.md)
 - [协议处理架构](docs/20-architecture-refactor.md)

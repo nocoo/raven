@@ -1,19 +1,20 @@
 # 33 - Raven Edge: Local Multi-Origin Scheduler & Compressed Transport
 
-Raven Edge is a local-first multi-origin scheduling, credential-isolation, and
-compressed transport layer built into Raven. It lets a workstation running
-Magpie (or direct AI clients) connect to a **single local Raven endpoint**
-while Raven Edge manages the local Copilot proxy alongside multiple remote
-Raven servers (`jp4`, `jp6`, etc.), pins sessions to one origin when possible,
-isolates remote `rk-*` credentials from Magpie, and compresses cross-network
-uploads across all protocols (`/v1/chat/completions`, `/v1/responses`,
-`/v1/messages`, `/v1beta/models/*`, `/v1/embeddings`, and native
-`/v1/{systemone,decisions,images/*}`).
+Raven Edge is a local-first multi-origin scheduling, multi-route selection,
+credential-isolation, and compressed transport layer built into Raven. It lets
+a workstation running a local gateway (such as Magpie) or direct AI clients
+connect to a **single local Raven endpoint** while Raven Edge manages the local
+Copilot proxy alongside multiple remote Raven servers (`origin-a`, `origin-b`,
+etc.), pins sessions to one origin when possible, isolates remote `rk-*`
+credentials from clients, selects the healthiest transport route per origin,
+and compresses cross-network uploads across all protocols
+(`/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1beta/models/*`,
+`/v1/embeddings`, and native `/v1/{systemone,decisions,images/*}`).
 
 ## 1. Problem & Goal
 
-Measured across 7 days of workstation traffic from Magpie to remote Raven VPS
-deployments (`jp4.via.mt`, `jp6.via.mt` behind Cloudflare + Caddy):
+Measured across 7 days of workstation traffic from a local gateway to remote
+Raven VPS deployments behind reverse-proxy/CDN edges:
 
 - Mean upload size is 1.45–1.83 MB (p90 > 3.1 MB); 53%–76% of requests exceed
   1 MB; 87%–93% of bytes are compressible JSON text, while screenshot sessions
@@ -83,15 +84,16 @@ AI Clients (Claude Code / Codex / Pi / Gemini CLI)
    • Compresses remote hops only (cas-v1 + zstd); local skips loopback HTTP
                      │
      ┌───────────────┼───────────────────────┐
-     │ in-process    │ HTTPS + cas-v1/zstd   │ HTTPS + cas-v1/zstd
+     │ in-process    │ H2 + cas-v1/zstd      │ H2 + cas-v1/zstd
+     │               │ (primary + alt_urls)  │ (primary + alt_urls)
      ▼               ▼                       ▼
-[Local Copilot]  [raven-jp4 (proxy mode)]  [raven-jp6 (proxy mode)]
+[Local Copilot]  [origin-a (proxy mode)]  [origin-b (proxy mode)]
                      │                       │
                      ▼                       ▼
                GitHub Copilot          GitHub Copilot
 ```
 
-### 3.1 Runtime Mode & Independent Web/TUI Launch Control
+### 3.1 Runtime Mode, Listener Binding & Independent Web/TUI Launch Control
 
 Engine mode and UI surfaces are **orthogonal**: Web Dashboard (`:7023`) is an
 independent process communicating over `/api/*` with `RAVEN_PROXY_URL` +
@@ -100,6 +102,10 @@ independent process communicating over `/api/*` with `RAVEN_PROXY_URL` +
 - **Engine mode** (`loadConfig()` in `packages/proxy/src/config.ts`):
   - Precedence: `--mode <proxy|hybrid|edge>` > `RAVEN_MODE` > default `"proxy"`.
   - Invalid values fail fast with exit code `1`.
+- **Listener host binding** (`--host <addr>` > `RAVEN_HOST`):
+  - Empty defaults to all interfaces; set `RAVEN_HOST=127.0.0.1` (or
+    `--host 127.0.0.1`) for local-only workstation Edge deployments so port
+    `7024` is not exposed outside loopback.
 - **Web toggle** (`--web` / `--no-web`, or `RAVEN_WEB=1|0`):
   - `bun run start:proxy -- --mode <mode>` (and `bun run start:edge`): starts
     the backend process only (**no Web** by default; auto-attaches embedded TUI
@@ -113,6 +119,10 @@ independent process communicating over `/api/*` with `RAVEN_PROXY_URL` +
     `dev:dashboard`) and standalone TUI (`bun run tui`) can always be started or
     stopped independently against any running `proxy`, `hybrid`, or `edge`
     instance.
+  - **Persistent background daemon**: For workstation Edge daemons, supervise
+    `bun run start:edge -- --no-tui` with a persistent OS manager (such as a
+    `KeepAlive` macOS LaunchAgent or `Restart=always` systemd service) rather
+    than an ephemeral shell background job.
 
 ### 3.2 Startup & Lifecycle
 
@@ -122,10 +132,10 @@ mode never touches `github_token`.
 
 | Startup Step | `proxy` (default) | `hybrid` | `edge` |
 | --- | --- | --- | --- |
-| `ensureConfigDir()`, SQLite (`initDatabase` + `initSchema` v3), request sink, retention, IP whitelist, CORS | Sync before listen | Sync before listen | Sync before listen |
-| Load `edge_secrets.json`, start `EdgeService`, bind HTTP listener & `/api/*`, async remote probes | Skipped | Sync before listen | Sync before listen (< 100 ms local boot) |
+| `ensureConfigDir()`, SQLite (`initDatabase` + `initSchema` v4), request sink, retention, IP whitelist, CORS | Sync before listen | Sync before listen | Sync before listen |
+| Load `edge_secrets.json`, start `EdgeService`, subscribe H2 PING RTT feed, bind HTTP listener & `/api/*`, async multi-route probes | Skipped | Sync before listen | Sync before listen (< 100 ms local boot) |
 | Local Copilot bootstrap (token, version check, optimizations, server tools, SOCKS5 bridge, JWT sentinel, catalog refresh) | Sync before listen (existing behavior) | **Non-blocking background bootstrap** (cancellable on shutdown; missing `github_token`, bridge error, or initial JWT failure sets `local` to `error` with backoff retry and never blocks remote traffic) | **Skipped completely** |
-| Server decompression & `cas-v1` | Accepts `decompress` + `cas-v1` | Inbound `decompress` only (rejects inbound `X-Raven-Codec`) | Inbound `decompress` only (rejects inbound `X-Raven-Codec`) |
+| Server decompression & `cas-v1` | Accepts `decompress` + `cas-v1` and records inbound `codec`/`plain_bytes`/`wire_bytes` | Inbound `decompress` only (rejects inbound `X-Raven-Codec`) | Inbound `decompress` only (rejects inbound `X-Raven-Codec`) |
 
 - `hybrid` exposes `POST /api/edge/origins/local/reconnect` to retry local
   Copilot initialization on demand.
@@ -163,7 +173,7 @@ export type EdgeCompressionMode = "auto" | "cas-zstd" | "zstd" | "off";
 export interface EdgeConfig {
   strategy: EdgeStrategy;            // default: "auto"
   origin_order: string[];            // global priority list, default: ["local", ...remoteIds]
-  session_ttl_sec: number;           // default: 1800 (60..86400)
+  session_ttl_sec: number;           // default: 21600 (6h; range 60..86400)
   connect_timeout_ms: number;        // default: 8000 (1000..60000)
   request_deadline_ms: number;       // default: 120000 (5000..300000)
   stream_idle_timeout_ms: number;    // default: 120000 (10000..600000)
@@ -176,19 +186,21 @@ export interface EdgeConfig {
 - All mutations to `edge_config`, `edge_origins`, and `edge_groups` serialize
   through one in-process `edgeConfigMutex`.
 - `origin_order` rejects duplicates and unknown IDs; adding/deleting a remote
-  origin appends/prunes it automatically. In `edge` mode, `"local"` stays
-  preserved at its stored index in `origin_order` across `hybrid → edge →
-  hybrid` transitions and is simply skipped at runtime.
+  origin appends/prunes it automatically. In `edge` mode, `"local"` is omitted
+  from the public `origin_order` view (`GET /api/edge/config` / `status`) while
+  staying preserved at its stored index in SQLite across `hybrid → edge →
+  hybrid` transitions.
 
-### 4.2 Origins, Private Secrets & Destination Binding
+### 4.2 Origins, Multi-Route URLs, Private Secrets & Destination Binding
 
-SQLite table (`SCHEMA_VERSION = 3`):
+SQLite table (`SCHEMA_VERSION = 4`):
 
 ```sql
 CREATE TABLE IF NOT EXISTS edge_origins (
   id TEXT PRIMARY KEY,            -- ^[a-z0-9][a-z0-9_-]{0,31}$; "local" reserved
   name TEXT NOT NULL,
-  url TEXT NOT NULL,              -- normalized https://... or loopback http://...
+  url TEXT NOT NULL,              -- normalized primary https://... or loopback http://...
+  alt_urls_json TEXT NOT NULL DEFAULT '[]', -- up to 4 normalized alternate route URLs
   enabled INTEGER NOT NULL DEFAULT 1,
   key_prefix TEXT NOT NULL,       -- redacted display only, e.g. "rk-b123...0a8d"
   revision INTEGER NOT NULL DEFAULT 1,
@@ -201,21 +213,28 @@ Secrets & safety rules:
 
 - Remote `api_key` values live **only** in `edge_secrets.json`
   (`RAVEN_EDGE_SECRETS_PATH` or `path.join(getConfigDir(), "edge_secrets.json")`),
-  written atomically via `O_CREAT | O_EXCL | 0o600` temp file → `rename`.
-  Plaintext keys are never written to SQLite, logs, or API responses.
-- **URL validation**: Remote URLs must use `https://` with no embedded
-  credentials, query, or fragment. `http://` is allowed only for loopback
-  (`127.0.0.1`, `localhost`, `[::1]`). Trailing `/` and `/v1` are stripped.
+  written atomically via `O_CREAT | O_EXCL | 0o600` temp file → `rename`,
+  binding each key to `{ key, url, alt_urls? }`. Plaintext keys are never
+  written to SQLite, logs, or API responses.
+- **URL validation**: Remote URLs (`url` and up to `MAX_ORIGIN_ALT_URLS = 4`
+  entries in `alt_urls`) must use `https://` with no embedded credentials,
+  query, or fragment. `http://` is allowed only for loopback (`127.0.0.1`,
+  `localhost`, `[::1]`). Trailing `/` and `/v1` are stripped, and duplicates
+  matching `url` or earlier alternates are deduplicated.
 - **Destination-bound secret rule**: On `PUT /api/edge/origins/:id`, if the
-  normalized `url` changes, a replacement non-empty `api_key` is **mandatory**
-  (omitting it returns `400 destination_change_requires_key`) so a previous key
-  is never transmitted to a new host.
+  normalized `url` changes **or any brand-new URL is added to `alt_urls`**, a
+  replacement non-empty `api_key` is **mandatory** (omitting it returns `400
+  destination_change_requires_key`) so a previous key is never transmitted to an
+  unapproved host. Removing or reordering already-bound `alt_urls` reuses the
+  existing secret and re-persists `edge_secrets.json`. On restart, any DB
+  `url`/`alt_urls_json` mismatch against `edge_secrets.json` fails closed.
 - **Immutable per-send snapshot**: When sending a request, Edge snapshots
-  `{ originId, revision, url, apiKey, capabilities }` upfront so in-flight
-  sends never mix a rotated URL with an old key. Changing `url`, `api_key`, or
-  toggling `enabled` bumps `revision` and clears that origin's `knownHashes`,
-  sticky bindings, and cached catalog until a fresh probe matching `revision`
-  succeeds. Late probe results with stale `revision` are discarded.
+  `{ originId, instanceId, revision, url, alternateUrls?, apiKey, capabilities }`
+  upfront so in-flight sends never mix a rotated URL with an old key. Changing
+  `url`, `alt_urls`, `api_key`, or toggling `enabled` bumps `revision` and
+  clears that origin's `knownHashes`, sticky bindings, and cached catalog until
+  a fresh probe matching `revision` succeeds. Late probe results with stale
+  `revision` are discarded.
 - `"local"` is built-in in `hybrid` mode: `PUT /api/edge/origins/local` allows
   toggling `{ enabled }` (stored as `edge_local_enabled` in `settings`);
   `POST`/`DELETE` reject `"local"` with `400`.
@@ -243,19 +262,22 @@ CREATE TABLE IF NOT EXISTS edge_groups (
 - Native endpoints (`/v1/systemone`, `/v1/decisions`, `/v1/images/*`) reject
   Edge group aliases with `400 native_group_unsupported`.
 
-### 4.4 SQLite Migration (v2 → v3) & Audit Columns
+### 4.4 SQLite Migration (v2 → v3 → v4) & Audit Columns
 
 - **`db/requests.ts` & `core/api-types.ts` & `db/request-sink.ts`**: Add 4
   nullable audit columns to `EXTRA_COLUMNS`, `RequestRecord`, `REQUEST_COLS`,
   `INSERT_SQL`, and sink: `origin_id TEXT`, `codec TEXT`, `plain_bytes INTEGER`,
-  `wire_bytes INTEGER`.
-- **`db/schema.ts` (`SCHEMA_VERSION = 3`)**:
-  - Fresh DB (`0`): create v3 tables and stamp `user_version = 3`.
-  - Upgrade from `1`: `migrateV1ToV2(db)` explicitly stamps **`user_version = 2`**
-    (not `SCHEMA_VERSION`), then runs `migrateV2ToV3(db)` transactionally to
-    create `edge_origins` / `edge_groups` and stamp `user_version = 3`.
-  - Upgrade from `2`: run `migrateV2ToV3(db)`.
-  - Existing `3`: idempotent verify.
+  `wire_bytes INTEGER`. Both Edge outbound sends and Proxy-mode inbound
+  compressed requests persist compression bytes; Edge also extracts token usage
+  (streaming SSE and buffered JSON) and derives distinct sticky `session_id`
+  labels when clients omit an explicit `user` / `metadata.user_id`.
+- **`db/schema.ts` (`SCHEMA_VERSION = 4`)**:
+  - Fresh DB (`0`): create v4 tables (including `alt_urls_json`) and stamp
+    `user_version = 4`.
+  - Upgrade from `1` → `2` → `3` → `4`: sequential transactional migrations
+    (`migrateV1ToV2`, `migrateV2ToV3`, idempotent `migrateV3ToV4` adding
+    `edge_origins.alt_urls_json TEXT NOT NULL DEFAULT '[]'`).
+  - Existing `4`: idempotent verify.
 - **Single terminal log per logical request**: Extend `RequestContext`
   (`core/context.ts`) with optional `emitLogs?: boolean` and
   `onComplete?: (outcome) => void`. In `hybrid`/`edge` mode, Edge owns the sole
@@ -339,7 +361,7 @@ optional scoped `sticky = { originId, model }`:
 
 | Strategy | Selection Order |
 | --- | --- |
-| **`auto`** (default) | **1.** If `E` has any ready `local` pair, pick the `local` pair with lowest `modelIndex` (always `local > any remote`, including after cooldown recovery and for group `[A, B]` where `A` is remote-only and `B` is local-eligible, regardless of `origin_order`).<br>**2.** Otherwise, if `sticky` matches a ready remote pair in `E`, pick it and refresh sliding TTL.<br>**3.** Otherwise pick the ready remote pair minimizing `(modelIndex, inflight, ewma_ttft_ms, origin_order_index)`. |
+| **`auto`** (default) | **1.** If `E` has any ready `local` pair, pick the `local` pair with lowest `modelIndex` (always `local > any remote`, including after cooldown recovery and for group `[A, B]` where `A` is remote-only and `B` is local-eligible, regardless of `origin_order`).<br>**2.** Otherwise, if `sticky` matches a ready remote pair in `E`, pick it and refresh the 6h sliding TTL.<br>**3.** Otherwise, for the lowest `modelIndex`, use **Rendezvous Hashing (HRW)** keyed by `sessionKey` across healthy, non-degraded idle remotes (yielding to lower `inflight` or severe TTFT degradation) so cold or expired sessions deterministically land on the same remote for maximum CAS reuse; fall back to `(inflight, ewma_ttft_ms, origin_order_index)` when no `sessionKey` exists. |
 | **`order`** | **1.** If `sticky` matches a ready pair in `E`, pick it.<br>**2.** Otherwise pick the ready pair minimizing `(modelIndex, origin_order_index)`. |
 | **`balanced`** | **1.** If `sticky` matches a ready pair in `E`, pick it.<br>**2.** Otherwise pick the ready pair minimizing `(modelIndex, inflight, ewma_ttft_ms, origin_order_index)`. |
 
@@ -422,6 +444,48 @@ guard).
    propagation, and single `finalizeOnce()` to the stream pump through EOF or
    cancellation.
 
+### 5.6 Multi-Route Smart Selection, HTTP/2 Persistent Pool & Route Logging
+
+Logical **Origin** state (shared `OriginKnownHashCache` CAS hashes, Copilot
+account/429 quota, sticky session affinity, and Rendezvous Hash identity) is
+decoupled from **Transport Routes** (`[url, ...alt_urls]`):
+
+- **HTTP/2 persistent connection pool (`upstream/edge-h2-pool.ts`)**: Remote
+  `https://` routes share multiplexed HTTP/2 sessions across probes and
+  requests (eliminating per-request TCP + TLS handshakes), with automatic
+  HTTP/1.1 fallback when ALPN `h2` is unsupported or an outbound HTTP proxy is
+  configured, plus `25s` HTTP/2 `PING` keepalive frames (`subscribePing()`).
+- **Parallel probing & EWMA RTT hysteresis (`edge/route-selector.ts`)**:
+  - `probeOrigin` probes every route on an origin in parallel; the origin stays
+    `ready` as long as at least one route succeeds.
+  - Every successful probe and 25s H2 `PING` updates that route's pure network
+    `ewma_rtt_ms` (α = 0.3). Failed probes or PING timeouts place only that
+    route into exponential cooldown (up to 300s), cleared by `resetOrigin` or
+    recovery.
+  - Active route switching applies hysteresis: a challenger route replaces
+    `active_url` only when it is both **`>= 30ms` AND `>= 20%` faster** (or
+    immediately if the current route enters cooldown), preventing route
+    flapping.
+- **Layered transport vs account failover**:
+  - Within a single origin send (`sendToRemoteOrigin`), transport-layer errors
+    before origin dispatch—`preSendConnectFailure`, non-Raven proxy `413`
+    (missing `X-Raven-Pre-Dispatch: 1`), Cloudflare `521`/`522`/`523`, or
+    pre-dispatch `502`/`503`—cool the failed route and immediately retry the
+    same encoded `cas-v1+zstd` envelope on the origin's next healthy alternate
+    route with **zero CAS cold start**.
+  - Account/quota/origin errors (`429`, `401`/`403`, unmarked 5xx) do **not**
+    retry same-origin alternate routes; they escalate directly to origin-level
+    failover (e.g., `origin-a` → `origin-b`).
+  - Native raw endpoints (`/v1/{systemone,decisions,images/*}`) remain strictly
+    single-shot with zero route retries.
+- **Observability & runtime logs**:
+  - Every `active_url` change logs a structured `system` event (`INF` for
+    `h2-ping`/`probe`/`reset`/`transport` switches with RTTs; `WRN` for
+    `h2-ping-failed` and same-origin `route failover`).
+  - Every Edge `request_end` event carries `routeHost`, rendered by
+    `util/terminal-format.ts` as `<originId>@<routeHost>` on terminal and
+    daemon log lines (pure `proxy` mode log lines are unchanged).
+
 ## 6. Wire Compression & Lightweight `cas-v1`
 
 Both middlewares execute **after** `apiKeyAuth` and preserve `req.signal`.
@@ -440,10 +504,10 @@ Both middlewares execute **after** `apiKeyAuth` and preserve `req.signal`.
 
 ### 6.2 Layer 2: Version-Adaptive Negotiation & `cas-v1` Deduplication
 
-Because `local` and remote VPS nodes (`jp4`, `jp6`, etc.) are often upgraded on
-different schedules, Edge **never assumes** every origin runs the same Raven
-version or supports compression. Every origin is probed and negotiated
-independently (capability-first, version-aware).
+Because `local` and remote VPS nodes (`origin-a`, `origin-b`, etc.) are often
+upgraded on different schedules, Edge **never assumes** every origin runs the
+same Raven version or supports compression. Every origin is probed and
+negotiated independently (capability-first, version-aware).
 
 #### Version & Capability Discovery
 
@@ -475,7 +539,7 @@ export interface OriginCapabilities {
 - **External HTTP origins (remotes or external loopback `local` in `edge`
   mode)**: refreshed on initial probe, every 10 minutes, and on demand via
   `probe` / `models/refresh`.
-  - **Automatic upgrade detection**: Once an older remote (e.g., `jp6` on
+  - **Automatic upgrade detection**: Once an older remote (e.g., `origin-b` on
     `v4.0.11`) is upgraded, the next catalog refresh detects `zstd` + `cas-v1`
     and activates compression automatically without restarting Edge.
   - **Runtime rollback self-healing**: If a previously capable remote is
@@ -522,12 +586,16 @@ match wins):
 }
 ```
 
-- Non-overlapping extraction (`prev.end <= next.start`):
-  - Top-level `tools`, `system`, `instructions` (`4 KiB`–`16 MiB`; if `> 16 MiB`,
+- Non-overlapping extraction (`prev.end <= next.start`) with **deterministic
+  Prefix-Chunking**:
+  - Top-level `tools`, `system`, `instructions` (`2 KiB`–`16 MiB`; if `> 16 MiB`,
     extract nested `16 KiB`–`16 MiB` string literals).
-  - Top-level `messages`, `input`, `contents` items: if an item contains nested
-    string literals `16 KiB`–`16 MiB` (e.g., base64 images), extract only those
-    strings; else extract the whole item if `4 KiB`–`16 MiB`.
+  - Top-level `messages`, `input`, `contents` arrays: items containing nested
+    string literals `>= 16 KiB` (e.g., base64 images) extract those literals;
+    smaller contiguous history turns are grouped into deterministic `16 KiB`
+    prefix buckets (`DEFAULT_PREFIX_GROUP_TARGET_BYTES = 16 KiB`,
+    `DEFAULT_MIN_ITEM_BYTES = 2 KiB`) so growing conversations reuse every
+    completed prefix bucket immediately from Turn 2 onward.
 - Headers: `Content-Encoding: zstd`, `X-Raven-Codec: cas-v1`,
   `X-Raven-Plain-Sha256: <hex>`.
 
@@ -553,8 +621,9 @@ match wins):
 - Validates `v === 1`, each `put` entry (`sha256(slice) === hash`, single blob
   `<= 16 MiB`), pre-sums exact reassembled byte length (`<= 64 MiB` before
   allocating), resolves `[hash]` from `put` or key-scoped `(keyId, sha256)` LRU
-  (`128 MiB`/key, `256 MiB` global, 30 min TTL), and verifies
-  `sha256(reassembled) === X-Raven-Plain-Sha256`.
+  (`128 MiB`/key, `256 MiB` global via `RAVEN_CAS_MAX_BYTES`, **6h TTL** via
+  `RAVEN_CAS_TTL_MS`), and verifies `sha256(reassembled) ===
+  X-Raven-Plain-Sha256`.
 - On any missing hash: returns `409` with `X-Raven-Pre-Dispatch: 1`,
   `X-Raven-Cas-Miss: 1`, and `{"error":{"type":"cas_miss","missing":[...]}}`
   without mutating LRU or calling upstream.
@@ -562,8 +631,8 @@ match wins):
   `X-Raven-Cas-Stored: all` on HTTP `2xx` responses.
 - **Simple Edge recovery**:
   - Edge updates per-`(originId, revision)` bounded `knownHashes` (16,384
-    entries, 30 min TTL) only on `2xx` responses carrying `X-Raven-Cas-Stored:
-    all`.
+    entries, **6h TTL** matching server CAS and sticky sessions) only on `2xx`
+    responses carrying `X-Raven-Cas-Stored: all`.
   - On `409` carrying `X-Raven-Pre-Dispatch: 1` + `X-Raven-Cas-Miss: 1` with
     non-empty `missing ⊆ omittedRefs` (equality allowed): delete `missing` from
     `knownHashes` and immediately **retry once with plain `Content-Encoding:
@@ -599,16 +668,19 @@ match wins):
 
 - `GET /api/edge/status` — `runtime_mode`, `edge_version`, `enabled`, `ready`,
   `EdgeConfig`, per-origin status (`ready`/`cooling`/`error`/`disabled`,
-  `last_error`, `server_version`, `negotiated_codec`, `capabilities`,
-  `inflight`, `ewma_ttft_ms`), `active_sessions`, in-memory compression stats
-  (`plain_bytes`, `wire_bytes`, `saved_pct`, `cas_hit_rate`). Legacy origins
-  missing compression support are flagged clearly in CLI, TUI, and Web.
+  `last_error`, `alt_urls`, `active_url`, per-route `routes[]` with `active`,
+  `state`, `ewma_rtt_ms`, `cooldown_until`, `server_version`,
+  `negotiated_codec`, `capabilities`, `inflight`, `ewma_ttft_ms`),
+  `active_sessions`, in-memory compression stats (`plain_bytes`, `wire_bytes`,
+  `saved_pct`, `cas_hit_rate`). Legacy origins missing compression support are
+  flagged clearly in CLI, TUI, and Web.
 - `GET` / `PUT /api/edge/config` — read/update single global `EdgeConfig`.
 - `GET` / `POST /api/edge/origins`, `PUT` / `DELETE /api/edge/origins/:id` —
-  origin CRUD (masked `key_prefix` only; `local` supports `PUT { enabled }`).
+  origin CRUD including optional `alt_urls` (masked `key_prefix` only; `local`
+  supports `PUT { enabled }`).
 - `POST /api/edge/origins/:id/probe`, `POST /api/edge/origins/:id/reset`,
-  `POST /api/edge/origins/local/reconnect` — live probe, clear cooldown, retry
-  local bootstrap.
+  `POST /api/edge/origins/local/reconnect` — live parallel multi-route probe,
+  clear origin + per-route cooldowns, retry local bootstrap.
 - `GET /api/edge/models`, `POST /api/edge/models/refresh` — aggregated models
   and catalog refresh.
 - `GET` / `POST /api/edge/groups`, `PUT` / `DELETE /api/edge/groups/:id` —
@@ -620,9 +692,9 @@ match wins):
 
 | Capability | CLI (`bun run edge -- ...`) | TUI (Edge Tab) | Web Dashboard (`/edge`) |
 | --- | --- | --- | --- |
-| Status & compression metrics | `edge status [--json]` | Header metrics strip | Overview cards |
+| Status & compression metrics | `edge status [--json]` (multi-route origins show `routes: *<active> (<rtt>ms) \| ...`) | Header metrics strip | Overview cards |
 | Strategy, global `origin_order`, compression, timeouts/cooldowns | `edge config get\|set`, `edge order <ids...>` | `s` strategy, `K`/`J` reorder, `c` config modal | Global config form + reorder buttons |
-| Origins CRUD, toggle, probe, reset, local reconnect (`--key-stdin`/masked) | `edge origin ls\|add\|edit\|rm\|enable\|disable\|probe\|reset\|reconnect-local` | Origins list (`a`/`e`/`d`/`Space`/`t`/`r`/`L`) | Origins table + modal + action buttons |
+| Origins CRUD, multi-route `--alt-url`, toggle, probe, reset, local reconnect (`--key-stdin`/masked) | `edge origin ls\|add\|edit [--alt-url <u1,u2>]\|rm\|enable\|disable\|probe\|reset\|reconnect-local` | Origins list (`a`/`e`/`d`/`Space`/`t`/`r`/`L`) | Origins table + modal + action buttons |
 | Aggregated Models + refresh | `edge models [--json] [refresh]` | Models sub-pane (`m`) + `R` refresh | Models table + Refresh |
 | Edge Groups CRUD | `edge group ls\|add\|edit\|rm` | Groups sub-pane (`g`) + `a`/`e`/`d`/`Space` | Groups table + modal |
 | Active Sessions view & clear | `edge sessions [--json] [clear]` | Sessions sub-pane (`v`) + `x` clear | Sessions drawer/table + Clear |
@@ -632,18 +704,20 @@ match wins):
 
 ```
 packages/proxy/src/
-├── protocols/cas/codec.ts       # Pure O(N) UTF-8 JSON scanner & cas-v1 encode/decode
+├── protocols/cas/codec.ts       # Pure O(N) UTF-8 JSON scanner, prefix-chunking & cas-v1 encode/decode
 ├── middleware/
 │   ├── decompress.ts            # gzip/deflate/zstd streaming decompression + 64 MiB cap
-│   ├── cas-decode.ts            # (keyId, sha256) LRU + cas-v1 reassembly
+│   ├── cas-decode.ts            # (keyId, sha256) 6h LRU + cas-v1 reassembly
 │   └── hop-guard.ts             # X-Raven-Hop 508 loop protection
-├── db/{schema,requests,edge}.ts # Schema v3, 4 audit columns, Edge CRUD
-├── lib/edge-secrets.ts          # 0600 atomic edge_secrets.json store
-├── upstream/edge-client.ts      # Outbound remote Raven HTTP client (snapshot, redaction, 409 zstd retry)
-├── edge/{types,scheduler,catalog,service}.ts
+├── db/{schema,requests,edge}.ts # Schema v4 (alt_urls_json), 4 audit columns, Edge CRUD
+├── lib/edge-secrets.ts          # 0600 atomic destination-bound edge_secrets.json store
+├── upstream/
+│   ├── edge-h2-pool.ts          # Persistent HTTP/2 pool + 25s PING RTT feed + H1 fallback
+│   └── edge-client.ts           # Outbound remote Raven client (multi-route failover, redaction, 409 zstd retry)
+├── edge/{types,route-selector,scheduler,catalog,service}.ts
 ├── composition/edge.ts          # Sole bridge between routes/, local Copilot continuation & EdgeService
 ├── routes/edge-management.ts    # /api/edge/* management routes
-└── cli/edge.ts                  # Loopback-validated CLI client
+└── cli/edge.ts                  # Loopback-validated CLI client (--alt-url, --key-stdin)
 ```
 
 `dependency-cruiser.config.cjs` additions (preserving existing `type-only`
@@ -654,20 +728,25 @@ imports from `protocols/` to `upstream/types.ts`):
 4. `routes-no-edge-concrete`: forbid `routes/` → `edge/` with `dependencyTypesNot: ["type-only"]`.
 5. `edge-no-composition-or-routes`: forbid `edge/` → `composition/`, `routes/`.
 
-## 9. Magpie Integration
+## 9. Local Gateway (Magpie) Integration
 
-Run local Raven in `hybrid` (`local` + `jp4` + `jp6`) or `edge` (`jp4` + `jp6`)
-mode on `127.0.0.1:7024`:
+Run local Raven in `hybrid` (`local` + remote origins) or `edge` (remote
+origins only, with `RAVEN_HOST=127.0.0.1` and `RAVEN_WEB=0`) on
+`127.0.0.1:7024`:
 
-1. Add remote origins (`jp4`, `jp6`) and their `rk-*` keys in Raven Edge.
-2. Create one local-only client key (`rk-magpie-...`) restricted to loopback.
-3. In Magpie, replace `raven-local`, `raven-jp4`, `raven-jp6` and the 11
-   redundant Raven `auto/*` groups with a **single** custom provider `raven` at
-   `http://127.0.0.1:7024` (`chat`/`responses`/`decide`/`images` → `/v1`,
-   `anthropic` → root, `gemini` → `/v1beta`, `key` → `rk-magpie-...`).
-4. Point Magpie's cross-vendor business groups (`coding`, `steering`,
-   `reviewing`, `fast`, `bot`, `workflow`) at `raven/<raw-model>` or
-   `raven/group/<id>`.
+1. Add remote origins (`origin-a`, `origin-b`, with optional `--alt-url`
+   direct/mesh routes) and pipe their keys via `--key-stdin` into Raven Edge.
+2. Authenticate local gateway traffic using either a loopback-restricted DB
+   key (`rk-...`) or the plain-hex `RAVEN_API_KEY` env var (never `rk-`
+   prefixed when passed via env).
+3. In the local gateway, replace individual remote Raven providers with a
+   **single** custom provider pointing at `http://127.0.0.1:7024/v1` for both
+   `chat` and `responses`, setting `"baseAPI": "responses"` and
+   `"proxy": "direct"` (prevents local loopback requests from traversing a
+   system HTTP proxy).
+4. Migrate all existing routing groups (especially auto-discovered per-model
+   groups) to the single local Edge provider **before** deleting legacy remote
+   providers so auto groups are preserved cleanly.
 
 ## 10. Phased Delivery & Verification
 

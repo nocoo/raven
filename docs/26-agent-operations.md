@@ -12,19 +12,19 @@ explicit case selection for separately authorized reruns.
 ## 分层与本机数据
 
 
-Bun workspace monorepo: `packages/proxy` (Hono, port 7024) + `packages/dashboard` (Next.js 16, port 7023).
+Bun workspace monorepo: `packages/proxy` (Hono, port 7024, `proxy`/`hybrid`/`edge` modes) + `packages/tui` (`@opentui/react`) + `packages/dashboard` (Next.js 16, port 7023).
 
-### Proxy layering (see `docs/20-architecture-refactor.md` for the full contract)
+### Proxy layering (see `docs/20-architecture-refactor.md` & `docs/33-raven-edge.md` for full contracts)
 
 Seven layers, top → bottom. Each layer imports only from the layers below (enforced by `dependency-cruiser.config.cjs`):
 
-1. **`routes/`** — HTTP entry points (Hono handlers). Owns request parsing, logging start, and composition dispatch. Must not import `strategies/` or `upstream/` directly.
-2. **`composition/`** — the **sole bridge** between `routes/`, `strategies/`, and `upstream/`. `dispatch()` resolves the authenticated key's rule, captures one routing decision, injects the chosen client and usage observer, and drives the Runner.
-3. **`core/`** — abstract `Strategy`/`Runner`/router contracts + `RequestContext`. Concretion-free: never imports `strategies/` or `upstream/`.
-4. **`strategies/`** — seven established factories plus `makeProtocolConverted(deps)`, implementing the `Strategy` interface (`prepare` / `dispatch` / `adaptJson` / `initStreamState` / `adaptChunk` / optional `finalizeStream` / `adaptStreamError` / `describeEndLog`). Per-strategy files (`strategies/*.ts`) read no `infra/state` — deps are injected. `strategies/support/` holds cross-strategy helpers (server-tool `decorate()`, effort-fallback, capability gates).
-5. **`protocols/`** — pure translation zone (Anthropic ↔ OpenAI, SSE adapters, preprocess). No state, no logging, no Hono streaming.
-6. **`upstream/`** — upstream HTTP clients (Copilot native, Copilot OpenAI, custom providers) registered via `composition/upstream-registry.ts`.
-7. **`infra/` + `lib/` + `util/`** — state, auth, rate-limit, logging primitives, IDs.
+1. **`routes/`** — HTTP entry points (Hono handlers). Owns request parsing, logging start, and composition dispatch. Must not import `strategies/`, `upstream/`, or `edge/` concretely.
+2. **`composition/`** — the **sole bridge** between `routes/`, `strategies/`, `upstream/`, and `edge/`. `dispatch()` handles direct Copilot requests while `composition/edge.ts` bridges `hybrid`/`edge` scheduling, local Copilot continuation, and remote Raven HTTP dispatch.
+3. **`core/`** — abstract `Strategy`/`Runner`/router contracts + `RequestContext`. Concretion-free: never imports `strategies/`, `upstream/`, `edge/`, or `middleware/`.
+4. **`strategies/` & `edge/`** — strategy factories plus `makeProtocolConverted(deps)` implementing `Strategy`, alongside `edge/{types,route-selector,scheduler,catalog,service}.ts` for multi-origin & multi-route scheduling (`edge/` never imports `composition/` or `routes/`). `strategies/support/` holds cross-strategy helpers (server-tool `decorate()`, effort-fallback, capability gates).
+5. **`protocols/`** — pure translation zone (Anthropic ↔ OpenAI, SSE adapters, preprocess, `protocols/cas/codec.ts` for `cas-v1` prefix-chunking). No state, no logging, no DB, no Hono streaming.
+6. **`upstream/`** — upstream HTTP clients (Copilot native, Copilot OpenAI, custom providers, plus `edge-h2-pool.ts` & `edge-client.ts` for remote Raven H2/CAS transport) registered via `composition/upstream-registry.ts`.
+7. **`infra/` + `lib/` + `util/`** — state, auth, rate-limit, destination-bound `edge-secrets.ts`, logging primitives, IDs.
 
 **Registered strategies** (all registered in `composition/strategy-registry.ts`):
 - `gemini-chat` — Gemini `/v1beta/models/*` generation → Chat Completions; same key-bound admission and accounting. [CLI configuration and limits](32-gemini-cli.md).
@@ -91,26 +91,20 @@ native App calls use the adapter. Mock protocol checks are not live acceptance.
 
 ## Copilot strategy dispatch and catalog
 
-Every request targets GitHub Copilot directly using explicit client model IDs (`auto` has been removed). On startup, `initSchema(db)` upgrades any legacy `user_version = 1` routing database to `user_version = 2` (copying `builtin:copilot` cached models into `settings`, rebuilding `api_keys` without `rule_id`, and dropping `quota_*`, `routing_rules`, and `providers`).
+Every direct `proxy`-mode request targets GitHub Copilot using explicit client model IDs (`auto` has been removed). On startup, `initSchema(db)` migrates sequentially to `user_version = 4` (v2 pure-Copilot simplification, v3 `edge_origins` + `edge_groups`, v4 `edge_origins.alt_urls_json`).
 
 `core/router.ts` (`pickStrategy`) selects passthrough or cross-protocol translation automatically from the cached Copilot `supported_endpoints` and `nativeProtocolEvidence`. Copilot restores its durable catalog at startup, refreshes hourly on a background timer, and refreshes on demand via `POST /api/copilot/models/refresh`. Known Copilot context, input and output limits are exposed as `context_length`/`context_window`, `max_input_tokens` and `max_output_tokens`; missing or invalid values are not invented.
 
-Requests persist `resolved_model` and `upstream = "copilot"` alongside token counts and execution strategy (`strategy`, `upstream_format`, `routing_path`), with no external quota ledger or multi-upstream selection.
+Requests persist `resolved_model` and `upstream = "copilot"` alongside token counts, execution strategy (`strategy`, `upstream_format`, `routing_path`), and compression/Edge audit columns (`origin_id`, `codec`, `plain_bytes`, `wire_bytes`).
 
 ## Runtime baseline
 
 Use the Node.js 26 release pinned in [.node-version](../.node-version) and Bun
-1.3.11 or newer. The pinned reusable CI action reads this file for all three jobs.
-Proxy and scripts run on Bun; Dashboard and its jsdom/V8 tests run on Node.
-
-As of 2026-09-22, the [official schedule](https://github.com/nodejs/Release/blob/main/schedule.json)
-places Node 24 in Active LTS and schedules Node 26 LTS for 2026-10-28. Node 26
-remains in the Current phase. Raven's CI already defaulted to 26.8.1; the explicit
-pin aligns it with the fully verified local 26.12.1 runtime. Installed Next 16.3.5, Vitest
-5.0.1, jsdom 30.1.0 and Vite 8.3.0 all support Node 26. Full package suites,
-coverage gates, production builds and isolated browser acceptance passed on this
-baseline. The [release index](https://nodejs.org/dist/index.json) lists 26.10.0
-as the latest Current release; this project pins the version actually verified.
+1.5 or newer (`packageManager`). The pinned reusable CI action reads this file
+for all jobs. Proxy, TUI, Dashboard unit tests (`bun test`), formatting
+(`bun fmt`), linting (`bun lint`), and typechecking (`bun check`) run natively
+on Bun 1.5+, while Next.js production builds and standalone Dashboard servers
+run on the pinned Node.js 26 baseline.
 
 ## Isolated Dashboard browser acceptance
 
@@ -165,21 +159,29 @@ Runtime data is stored in platform-standard user directories, not in the source 
 
 **macOS:**
 - Config: `~/Library/Application Support/raven/`
-  - `github_token` (0600 permissions)
+  - `github_token` (`0600` permissions; unused in pure `edge` mode)
+  - `edge_secrets.json` (`0600` permissions; destination-bound remote origin keys)
 - Data: `~/Library/Application Support/raven/`
-  - `raven.db` (SQLite database)
+  - `raven.db` (SQLite database, `user_version = 4`)
 
 **Linux:**
 - Config: `~/.config/raven/`
-  - `github_token` (0600 permissions)
+  - `github_token` (`0600` permissions; unused in pure `edge` mode)
+  - `edge_secrets.json` (`0600` permissions; destination-bound remote origin keys)
 - Data: `~/.local/share/raven/`
-  - `raven.db` (SQLite database)
+  - `raven.db` (SQLite database, `user_version = 4`)
 
 **Environment overrides:**
+- `RAVEN_HOST` — bind address override (`--host` takes precedence; set `127.0.0.1` for loopback-only operation)
+- `RAVEN_MODE` — runtime mode (`proxy` | `hybrid` | `edge`; `--mode` takes precedence)
+- `RAVEN_WEB` — toggle Web Dashboard alongside backend (`0` | `1`; `--web`/`--no-web` takes precedence)
+- `RAVEN_NO_TUI` — set `1` (or pass `--no-tui`) to disable embedded TUI on interactive TTY
 - `RAVEN_CONFIG_DIR` — override config directory
 - `RAVEN_DATA_DIR` — override data directory
 - `RAVEN_TOKEN_PATH` — override token file path
 - `RAVEN_DB_PATH` — override database path
+- `RAVEN_EDGE_SECRETS_PATH` — override `edge_secrets.json` path
+- `RAVEN_CAS_TTL_MS` / `RAVEN_CAS_MAX_BYTES` — server-side `cas-v1` blob LRU TTL (default 6h) and global memory cap (default 256 MiB)
 - `RAVEN_SSE_KEEPALIVE_MS` — SSE comment keepalive interval in ms (default `15000`; `0` disables; positive values clamp to `>= 1000`; skipped on Gemini SSE for Go SDK compatibility)
 
 **Migration:** Legacy `./data/` files are automatically migrated to new locations on first run.
@@ -192,12 +194,12 @@ The proxy has a built-in structured logging system with real-time WebSocket stre
 
 ### Observing live logs
 
-Connect to the WebSocket endpoint while the proxy is running:
+Connect to the WebSocket endpoint from a loopback peer with `RAVEN_INTERNAL_KEY`:
 
 ```bash
 # listen to all levels (debug/info/warn/error)
 bun -e '
-const ws = new WebSocket("ws://localhost:7024/ws/logs?level=debug");
+const ws = new WebSocket(`ws://127.0.0.1:7024/ws/logs?level=debug&token=${process.env.RAVEN_INTERNAL_KEY}`);
 ws.onmessage = (e) => {
   const ev = JSON.parse(e.data);
   const ts = new Date(ev.ts).toISOString().slice(11, 23);
@@ -205,18 +207,18 @@ ws.onmessage = (e) => {
 };'
 ```
 
-If `RAVEN_API_KEY` is set or DB has API keys, append `&token=<key>` to the query string.
+`/ws/logs` enforces the same loopback-peer + `RAVEN_INTERNAL_KEY` check as `/api/*` (never accepts `RAVEN_API_KEY` or DB client keys).
 
 ### Key concepts
 
-- **Log levels**: `debug | info | warn | error`. Default level is `info` (configurable via `RAVEN_LOG_LEVEL` env var). Level gating happens before JSON serialization (zero cost for filtered-out events).
-- **Event types**: `system`, `request_start`, `request_end`, `sse_chunk`, `upstream_error`. Each request carries a ULID `requestId` linking start → chunks → end.
+- **Log levels**: `debug | info | warn | error`. Default level is `info` (configurable via `RAVEN_LOG_LEVEL` env var). Level gating happens before serialization (zero cost for filtered-out events).
+- **Event types**: `system`, `request_start`, `request_end`, `sse_chunk`, `upstream_raw_sse`, `upstream_error`. Each request carries a ULID `requestId` linking start → chunks → end.
 - **Ring buffer**: Last 200 events cached in memory. New WebSocket connections receive backfill automatically.
 - **Client commands**: Send JSON to the WebSocket to adjust filtering on the fly:
   - `{ "type": "set_level", "level": "debug" }` — change minimum level
   - `{ "type": "set_filter", "requestId": "..." }` — isolate a single request
   - `{ "type": "set_filter" }` — clear request filter
-- **Three sinks**: terminal (JSON lines → stdout), WebSocket (real-time push), DB (`request_end` → SQLite).
+- **Three sinks**: terminal (human-readable formatted lines via `util/terminal-format.ts`, tagging Edge requests with `<originId>@<routeHost>` and logging `INF`/`WRN` route switch & failover `system` events), WebSocket (JSON real-time push), DB (`request_end` → SQLite).
 - **Request outcomes**: `success`, `error` and `cancelled` are semantic outcomes.
   A delivered protocol terminator, including the full translated footer, ends the
   request without waiting for transport EOF. Chat usage trailers are consumed

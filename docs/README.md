@@ -34,7 +34,7 @@
 | 30 | [Native Microsoft Decision / Luna / Image](./30-systemone.md) | Unified-key native Systemone, Luna decisions and Flare image generations/multipart edits; exact catalog and API destination |
 | 31 | [Docker Deployment](./31-docker-deployment.md) | Production multi-stage image, loopback Compose, first-run OAuth, named-volume persistence and Caddy security |
 | 32 | [Gemini CLI](./32-gemini-cli.md) | Direct Gemini-compatible client endpoints, Chat conversion, configuration and isolated CLI verification |
-| 33 | [Raven Edge](./33-raven-edge.md) | Local multi-origin scheduler (`proxy`/`hybrid`/`edge`), single global config, `cas-v1` + `zstd` compression, and CLI/TUI/Web parity |
+| 33 | [Raven Edge](./33-raven-edge.md) | Local multi-origin & multi-route scheduler (`proxy`/`hybrid`/`edge`), H2 persistent pool + 25s PING RTT hysteresis, Prefix-Chunking `cas-v1` + `zstd`, route logging, and CLI/TUI/Web parity |
 | — | [Interactive Proxy Architecture](./proxy-architecture.html) | Offline route explorer, eight protocol repairs with local commits, and fresh UT/coverage evidence |
 
 ## Archive
