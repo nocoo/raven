@@ -1154,6 +1154,8 @@ async function dispatchThroughEdge(opts: {
             knownHashes: sendPack.knownHashes,
             onLegacyRollback: (oid, rev) =>
               edgeService.handleLegacyRollback(oid, rev, sendPack.snapshot.instanceId),
+            onRouteFailure: (oid, routeUrl, err) =>
+              edgeService.recordRouteTransportFailure(oid, routeUrl, err, remoteGen),
             ...(isNativeRoute(routeKind)
               ? {
                   detectNativeError: (bytes: Uint8Array) =>
@@ -1362,6 +1364,9 @@ async function dispatchThroughEdge(opts: {
             onFinalize: (outcome) => {
               releaseRemote();
               if (outcome.ok) {
+                if (metrics.routeUrl) {
+                  edgeService.recordRouteTransportSuccess(originId, metrics.routeUrl, remoteGen);
+                }
                 edgeService.recordSuccess(
                   originId,
                   metrics.ttftMs,
@@ -1464,6 +1469,9 @@ async function dispatchThroughEdge(opts: {
           );
         }
 
+        if (sendResult.metrics.routeUrl) {
+          edgeService.recordRouteTransportSuccess(originId, sendResult.metrics.routeUrl, remoteGen);
+        }
         edgeService.recordSuccess(
           originId,
           sendResult.metrics.ttftMs,

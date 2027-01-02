@@ -1267,4 +1267,129 @@ describe("Raven Edge full HTTP assembly", () => {
       edgeService.stop();
     }
   });
+
+  test("same-origin route failover reuses CAS cache with zero cold start when primary route hits proxy 413", async () => {
+    const remoteCasStore = new CasBlobStore();
+    const remoteDb = new Database(":memory:");
+    initDatabase(remoteDb);
+    initSchema(remoteDb);
+    const remoteKey = createApiKey(remoteDb, "remote-jp4-multi").key;
+
+    const { Hono } = await import("hono");
+    const { apiKeyAuth } = await import("../../src/middleware");
+    const { hopGuardMiddleware } = await import("../../src/middleware/hop-guard");
+    const { decompressMiddleware } = await import("../../src/middleware/decompress");
+    const { casDecodeMiddleware } = await import("../../src/middleware/cas-decode");
+
+    const remoteMock = new Hono();
+    remoteMock.use("/v1/*", apiKeyAuth({ db: remoteDb, envApiKey: null }));
+    remoteMock.use("/v1/*", hopGuardMiddleware("proxy"));
+    remoteMock.use("/v1/*", decompressMiddleware());
+    remoteMock.use("/v1/*", casDecodeMiddleware({ runtimeMode: "proxy", store: remoteCasStore }));
+    remoteMock.get("/v1/models", (c) => {
+      c.header("X-Raven-Version", "4.1.3");
+      c.header(
+        "X-Raven-Capabilities",
+        "decompress=gzip,deflate,zstd; codec=cas-v1; pre_dispatch=1",
+      );
+      return c.json({
+        object: "list",
+        data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/chat/completions"] }],
+      });
+    });
+    remoteMock.post("/v1/chat/completions", async (c) => {
+      await c.req.text();
+      return c.json({
+        id: "cmpl_multi_route",
+        object: "chat.completion",
+        model: "gpt-5.6-sol",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" } }],
+      });
+    });
+
+    let failPrimary413 = false;
+    const hitHosts: string[] = [];
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url, init) => {
+        const parsed = new URL(url);
+        if (parsed.pathname === "/v1/chat/completions") {
+          hitHosts.push(parsed.host);
+          if (failPrimary413 && parsed.host === "jp4.via.mt") {
+            return new Response("Payload Too Large (Cloudflare)", { status: 413 });
+          }
+        }
+        return remoteMock.fetch(
+          new Request(`http://remote.test${parsed.pathname}${parsed.search}`, init),
+        );
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      alt_urls: ["https://jp4.tigon-royal.ts.net"],
+      api_key: remoteKey,
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+    try {
+      const bigSys = "Consistent system instructions for multi-route CAS test. ".repeat(400);
+      const res1 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "Session-Id": "sess-multi-route",
+        },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          messages: [
+            { role: "system", content: bigSys },
+            { role: "user", content: "Turn 1" },
+          ],
+        }),
+      });
+      expect(res1.status).toBe(200);
+      const firstHost = hitHosts[0];
+      expect(firstHost).toBe("jp4.via.mt");
+
+      // Turn 2: primary route returns proxy 413 -> falls over to Tailscale route on same origin & reuses CAS
+      failPrimary413 = true;
+      const res2 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "Session-Id": "sess-multi-route",
+        },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          messages: [
+            { role: "system", content: bigSys },
+            { role: "user", content: "Turn 1" },
+            { role: "assistant", content: "ok" },
+            { role: "user", content: "Turn 2" },
+          ],
+        }),
+      });
+      expect(res2.status).toBe(200);
+      expect(hitHosts).toEqual(["jp4.via.mt", "jp4.via.mt", "jp4.tigon-royal.ts.net"]);
+
+      // Origin remains ready with active_url switched to backup, and Turn 2 reused Turn 1's CAS blob
+      const origin = edgeService.listOrigins()[0];
+      expect(origin?.state).toBe("ready");
+      expect(origin?.active_url).toBe("https://jp4.tigon-royal.ts.net");
+      expect(origin?.routes?.find((r) => r.url === "https://jp4.via.mt")?.state).toBe("cooling");
+      expect(edgeService.getCompressionStats().cas_reused_refs).toBeGreaterThan(0);
+    } finally {
+      edgeService.stop();
+      remoteDb.close();
+    }
+  });
 });

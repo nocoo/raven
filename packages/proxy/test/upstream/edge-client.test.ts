@@ -552,6 +552,84 @@ describe("sendToRemoteOrigin", () => {
       expect(timedOut.preSendConnectFailure).toBe(false);
     }
   });
+
+  test("fails over across same-origin alternate routes on transport errors only, never on 429/401/native", async () => {
+    const multiSnap = makeSnapshot({
+      url: "https://jp4.via.mt",
+      alternateUrls: ["https://jp4.tigon-royal.ts.net"],
+    });
+
+    // 1. ECONNREFUSED on primary fails over to alternate route
+    const attempts1: string[] = [];
+    const failed1: string[] = [];
+    const res1 = await sendToRemoteOrigin(multiSnap, makeReq(), {
+      onRouteFailure: (_id, routeUrl) => failed1.push(routeUrl),
+      fetchImpl: async (url) => {
+        attempts1.push(url);
+        if (url.startsWith("https://jp4.via.mt")) {
+          const err = new Error("connect refused") as NodeJS.ErrnoException;
+          err.code = "ECONNREFUSED";
+          throw err;
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    expect(res1.kind).toBe("response");
+    expect(attempts1).toEqual([
+      "https://jp4.via.mt/v1/chat/completions",
+      "https://jp4.tigon-royal.ts.net/v1/chat/completions",
+    ]);
+    expect(failed1).toEqual(["https://jp4.via.mt"]);
+    expect(res1.metrics.routeUrl).toBe("https://jp4.tigon-royal.ts.net");
+
+    // 2. Unmarked proxy 413 and Cloudflare 522 fail over to alternate route
+    for (const status of [413, 522]) {
+      const seen: string[] = [];
+      const res = await sendToRemoteOrigin(multiSnap, makeReq(), {
+        fetchImpl: async (url) => {
+          seen.push(url);
+          if (url.startsWith("https://jp4.via.mt")) {
+            return new Response("proxy limit", { status });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      });
+      expect(res.kind).toBe("response");
+      expect(seen).toHaveLength(2);
+      expect(res.metrics.routeUrl).toBe("https://jp4.tigon-royal.ts.net");
+    }
+
+    // 3. 429 and 401 are account/origin errors and MUST NOT retry alternate route on same origin
+    for (const status of [429, 401]) {
+      const seen: string[] = [];
+      const res = await sendToRemoteOrigin(multiSnap, makeReq(), {
+        fetchImpl: async (url) => {
+          seen.push(url);
+          return new Response("account error", { status });
+        },
+      });
+      expect(res.kind).toBe("buffered");
+      if (res.kind === "buffered") expect(res.status).toBe(status);
+      expect(seen).toEqual(["https://jp4.via.mt/v1/chat/completions"]);
+    }
+
+    // 4. Native raw endpoints are strictly single-shot (no route retries even on ECONNREFUSED)
+    const nativeSeen: string[] = [];
+    const nativeRes = await sendToRemoteOrigin(
+      multiSnap,
+      makeReq({ path: "/v1/decisions", isConversationalJson: false, isNativeRaw: true }),
+      {
+        fetchImpl: async (url) => {
+          nativeSeen.push(url);
+          const err = new Error("connect refused") as NodeJS.ErrnoException;
+          err.code = "ECONNREFUSED";
+          throw err;
+        },
+      },
+    );
+    expect(nativeRes.kind).toBe("transport_error");
+    expect(nativeSeen).toEqual(["https://jp4.via.mt/v1/decisions"]);
+  });
 });
 
 describe("probeRemoteOrigin", () => {

@@ -538,4 +538,137 @@ describe("EdgeService lifecycle, mutations, and destination-bound secrets", () =
     expect(getEdgeConfig(db).origin_order).toEqual(["local", "jp6", "jp4"]);
     svc.stop();
   });
+
+  test("multi-route probing, PING RTT hysteresis, destination-bound alt_urls, and fail-closed restart", async () => {
+    let clock = 100_000;
+    let cfDelayMs = 150;
+    let tsDelayMs = 40;
+    let tsShouldFail = false;
+
+    const svc = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      now: () => clock,
+      fetchImpl: async (url) => {
+        if (url.startsWith("https://jp4.tigon-royal.ts.net")) {
+          if (tsShouldFail) return new Response("Bad Gateway", { status: 522 });
+          clock += tsDelayMs;
+        } else {
+          clock += cfDelayMs;
+        }
+        return new Response(
+          JSON.stringify({ data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"] }] }),
+          {
+            status: 200,
+            headers: {
+              "x-raven-version": "4.1.3",
+              "x-raven-capabilities": "decompress=zstd; codec=cas-v1; pre_dispatch=1",
+            },
+          },
+        );
+      },
+    });
+    await svc.start();
+    await svc.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      alt_urls: ["https://jp4.tigon-royal.ts.net"],
+      api_key: "rk-jp4-multi-11112222",
+    });
+
+    const probed = await svc.probeOrigin("jp4");
+    expect(probed.state).toBe("ready");
+    expect(probed.active_url).toBe("https://jp4.tigon-royal.ts.net");
+    expect(probed.routes).toHaveLength(2);
+    expect(probed.routes?.find((r) => r.url === "https://jp4.tigon-royal.ts.net")?.active).toBe(
+      true,
+    );
+
+    const snap = svc.snapshotOriginForSend("jp4");
+    expect(snap?.snapshot.url).toBe("https://jp4.tigon-royal.ts.net");
+    expect(snap?.snapshot.alternateUrls).toEqual(["https://jp4.via.mt"]);
+
+    // One route failing during probe keeps origin ready on the healthy backup route
+    tsShouldFail = true;
+    const partialProbe = await svc.probeOrigin("jp4");
+    expect(partialProbe.state).toBe("ready");
+    expect(partialProbe.active_url).toBe("https://jp4.via.mt");
+    expect(
+      partialProbe.routes?.find((r) => r.url === "https://jp4.tigon-royal.ts.net")?.state,
+    ).toBe("cooling");
+
+    // resetOrigin clears per-route cooldowns and re-probes once route recovers
+    tsShouldFail = false;
+    const afterReset = await svc.resetOrigin("jp4");
+    expect(afterReset.routes?.every((r) => r.cooldown_until === null)).toBe(true);
+
+    // H2 PING RTT hysteresis switches back when ts route recovers and is significantly faster
+    clock += 5_000;
+    svc.handleRoutePingSample("https://jp4.via.mt", { ok: true, rttMs: 220 });
+    svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", { ok: true, rttMs: 30 });
+    expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.tigon-royal.ts.net");
+
+    // H2 PING failure cools active route immediately and shifts to healthy backup
+    svc.handleRoutePingSample("https://jp4.tigon-royal.ts.net", {
+      ok: false,
+      error: "PING timeout",
+    });
+    expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.via.mt");
+
+    // Transport failure on active route shifts back once ts route is reset
+    await svc.resetOrigin("jp4");
+    svc.recordRouteTransportFailure("jp4", "https://jp4.tigon-royal.ts.net", "ECONNREFUSED");
+    expect(svc.listOrigins()[0]?.active_url).toBe("https://jp4.via.mt");
+
+    // Adding a brand-new alt_url without replacement api_key is rejected
+    await expect(
+      svc.updateOrigin("jp4", {
+        alt_urls: ["https://jp4.tigon-royal.ts.net", "https://jp4-direct.example"],
+      }),
+    ).rejects.toThrow("replacement api_key");
+
+    // Removing an existing alt_url succeeds without re-entering api_key and updates edge_secrets.json
+    const trimmed = await svc.updateOrigin("jp4", { alt_urls: [] });
+    expect(trimmed.alt_urls).toEqual([]);
+    expect((await secretStore.load()).jp4?.alt_urls).toBeUndefined();
+
+    // Adding alt_url with replacement api_key succeeds and binds both destinations
+    tsShouldFail = false;
+    cfDelayMs = 100;
+    tsDelayMs = 50;
+    const expanded = await svc.updateOrigin("jp4", {
+      alt_urls: ["https://jp4.tigon-royal.ts.net"],
+      api_key: "rk-jp4-rotated-33334444",
+    });
+    expect(expanded.alt_urls).toEqual(["https://jp4.tigon-royal.ts.net"]);
+    expect((await secretStore.load()).jp4?.alt_urls).toEqual(["https://jp4.tigon-royal.ts.net"]);
+    svc.stop();
+
+    // Tampering alt_urls_json directly in SQLite fails closed on restart
+    db.query("UPDATE edge_origins SET alt_urls_json = ? WHERE id = ?").run(
+      JSON.stringify(["https://evil.example"]),
+      "jp4",
+    );
+    const probedAfterTamper: string[] = [];
+    const svcRestart = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url) => {
+        probedAfterTamper.push(url);
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await svcRestart.start();
+    await Bun.sleep(10);
+    expect(probedAfterTamper).toEqual([]);
+    expect(svcRestart.listOrigins()[0]?.state).toBe("error");
+    expect(svcRestart.listOrigins()[0]?.last_error).toContain("mismatch");
+    expect(svcRestart.snapshotOriginForSend("jp4")).toBeNull();
+    svcRestart.stop();
+  });
 });

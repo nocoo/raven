@@ -1,6 +1,7 @@
 import type { CatalogModel } from "../core/api-types";
 import type { EdgeCompressionMode, EdgeConfig } from "../db/edge";
 import type { RuntimeMode } from "../lib/version";
+import type { OriginRouteRuntime, OriginRouteState } from "./route-selector";
 
 export type OriginState = "ready" | "cooling" | "error" | "disabled";
 export type OriginTransport = "in-process" | "http";
@@ -30,11 +31,23 @@ export interface OriginGeneration {
   revision?: number | undefined;
 }
 
+export interface EdgeOriginRouteStatus {
+  url: string;
+  state: OriginRouteState;
+  active: boolean;
+  ewma_rtt_ms: number | null;
+  last_error: string | null;
+  cooldown_until: number | null;
+}
+
 export interface OriginRuntimeSnapshot {
   id: string;
   instanceId?: number;
   name: string;
   url: string | null;
+  alt_urls?: string[];
+  active_url?: string | null;
+  routes?: OriginRouteRuntime[];
   transport: OriginTransport;
   enabled: boolean;
   key_prefix: string | null;
@@ -56,6 +69,9 @@ export interface EdgeOriginPublicStatus {
   id: string;
   name: string;
   url: string | null;
+  alt_urls?: string[];
+  active_url?: string | null;
+  routes?: EdgeOriginRouteStatus[];
   transport: OriginTransport;
   enabled: boolean;
   key_prefix: string | null;
@@ -120,6 +136,7 @@ export interface EdgeSendSnapshot {
   instanceId?: number;
   revision: number;
   url: string;
+  alternateUrls?: string[];
   apiKey: string;
   capabilities: OriginCapabilities;
 }

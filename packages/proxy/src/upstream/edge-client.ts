@@ -128,6 +128,7 @@ export interface EdgeSendMetrics {
   casReusedRefs: number;
   casTotalRefs: number;
   ttftMs: number;
+  routeUrl?: string;
 }
 
 export type EdgeSendResult =
@@ -171,6 +172,7 @@ export interface EdgeSendCallbacks {
   h2Pool?: EdgeHttp2Pool;
   knownHashes?: OriginKnownHashCache;
   onLegacyRollback?: (originId: string, revision: number) => void;
+  onRouteFailure?: (originId: string, routeUrl: string, errorMessage: string) => void;
   detectNativeError?: (bytes: Uint8Array) => string | null;
   now?: () => number;
 }
@@ -803,15 +805,18 @@ export async function sendToRemoteOrigin(
   callbacks: EdgeSendCallbacks = {},
 ): Promise<EdgeSendResult> {
   const now = callbacks.now ?? Date.now;
-  const targetUrl = `${snapshot.url}${req.path}`;
+  const routeUrls = [
+    snapshot.url,
+    ...(snapshot.alternateUrls ?? []).filter((u) => u && u !== snapshot.url),
+  ];
+  let routeIdx = 0;
   const plainBytes = req.plainBody.byteLength;
-  const useFetch = Boolean(callbacks.fetchImpl) || shouldUseProxyForUrl(targetUrl);
   const fetchImpl = callbacks.fetchImpl ?? defaultFetch;
   const connectTimeoutMs = req.connectTimeoutMs ?? req.requestDeadlineMs;
 
   const initialCodec = selectWireCodec({
     transport: "http",
-    url: snapshot.url,
+    url: routeUrls[0] ?? snapshot.url,
     capabilities: snapshot.capabilities,
     compressionMode: req.compressionMode,
     plainBytes,
@@ -829,6 +834,10 @@ export async function sendToRemoteOrigin(
   const deadlineAt = now() + req.requestDeadlineMs;
 
   while (true) {
+    const currentBaseUrl = routeUrls[routeIdx] ?? snapshot.url;
+    const targetUrl = `${currentBaseUrl}${req.path}`;
+    const useFetch = Boolean(callbacks.fetchImpl) || shouldUseProxyForUrl(targetUrl);
+    const hasBackupRoute = routeIdx + 1 < routeUrls.length;
     const startedAt = now();
     const remainingDeadlineMs = deadlineAt - startedAt;
     if (remainingDeadlineMs <= 0) {
@@ -845,6 +854,7 @@ export async function sendToRemoteOrigin(
           casReusedRefs: currentAttempt.casReusedRefs,
           casTotalRefs: currentAttempt.casTotalRefs,
           ttftMs: 0,
+          routeUrl: currentBaseUrl,
         },
       };
     }
@@ -899,9 +909,15 @@ export async function sendToRemoteOrigin(
       casReusedRefs: currentAttempt.casReusedRefs,
       casTotalRefs: currentAttempt.casTotalRefs,
       ttftMs,
+      routeUrl: currentBaseUrl,
     };
 
     if (!res.ok) {
+      if (hasBackupRoute && !req.isNativeRaw && res.preSendConnectFailure && !res.cancelled) {
+        callbacks.onRouteFailure?.(snapshot.originId, currentBaseUrl, res.error.message);
+        routeIdx++;
+        continue;
+      }
       return {
         kind: "transport_error",
         preSendConnectFailure: res.preSendConnectFailure,
@@ -929,6 +945,27 @@ export async function sendToRemoteOrigin(
         ),
         metrics,
       };
+    }
+
+    // Same-origin alternate route failover for proxy/edge transport errors before reaching origin app
+    const isProxyBodyLimit =
+      response.status === 413 && response.headers.get("x-raven-pre-dispatch") !== "1";
+    const isEdgeOriginUnreachable =
+      response.status === 521 ||
+      response.status === 522 ||
+      response.status === 523 ||
+      ((response.status === 502 || response.status === 503) &&
+        response.headers.get("x-raven-pre-dispatch") === "1");
+    if (hasBackupRoute && !req.isNativeRaw && (isProxyBodyLimit || isEdgeOriginUnreachable)) {
+      handle.release();
+      await response.body?.cancel().catch(() => undefined);
+      callbacks.onRouteFailure?.(
+        snapshot.originId,
+        currentBaseUrl,
+        `Transport route HTTP ${response.status}`,
+      );
+      routeIdx++;
+      continue;
     }
 
     // 409 cas_miss single zstd fallback

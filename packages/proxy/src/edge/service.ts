@@ -14,6 +14,7 @@ import {
   isLoopbackOriginUrl,
   listEdgeGroups,
   listEdgeOrigins,
+  normalizeEdgeAltUrls,
   normalizeEdgeOriginUrl,
   restoreEdgeOrigin,
   setEdgeConfig,
@@ -21,7 +22,12 @@ import {
   updateEdgeGroup,
   updateEdgeOrigin,
 } from "../db/edge";
-import { type EdgeSecretEntry, type EdgeSecretStore, redactKeyPrefix } from "../lib/edge-secrets";
+import {
+  type EdgeSecretEntry,
+  type EdgeSecretStore,
+  redactKeyPrefix,
+  secretMatchesDestinations,
+} from "../lib/edge-secrets";
 import { ApiError, type ClientInputError } from "../lib/error";
 import { RAVEN_VERSION, type RuntimeMode } from "../lib/version";
 import {
@@ -29,12 +35,20 @@ import {
   type EdgeSendMetrics,
   OriginKnownHashCache,
   probeRemoteOrigin,
+  subscribeEdgeHttp2Ping,
 } from "../upstream/edge-client";
 import {
   aggregateEdgeModels,
   aggregateGeminiModels,
   computeNegotiatedCodecSummary,
 } from "./catalog";
+import {
+  createRouteRuntime,
+  orderRoutesForSend,
+  recordRouteFailure,
+  recordRouteSuccess,
+  selectBestRoute,
+} from "./route-selector";
 import {
   checkOriginModelEligibility,
   classifyOriginRunnability,
@@ -77,6 +91,7 @@ export interface AddOriginRequest {
   id: string;
   name: string;
   url: string;
+  alt_urls?: string[];
   api_key: string;
   enabled?: boolean;
 }
@@ -84,6 +99,7 @@ export interface AddOriginRequest {
 export interface UpdateOriginRequest {
   name?: string;
   url?: string;
+  alt_urls?: string[];
   api_key?: string;
   enabled?: boolean;
 }
@@ -132,6 +148,7 @@ export class EdgeService {
   >();
   private readonly sessions = new EdgeSessionStore();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubH2Ping: (() => void) | null = null;
 
   private stats = {
     requests: 0,
@@ -202,7 +219,9 @@ export class EdgeService {
     for (const rec of listEdgeOrigins(this.db)) {
       const rawSecret = loadedSecrets[rec.id];
       const secretValid = Boolean(
-        rawSecret && rawSecret.url === rec.url && redactKeyPrefix(rawSecret.key) === rec.key_prefix,
+        rawSecret &&
+        secretMatchesDestinations(rawSecret, rec.url, rec.alt_urls) &&
+        redactKeyPrefix(rawSecret.key) === rec.key_prefix,
       );
       if (secretValid && rawSecret) {
         this.secrets.set(rec.id, rawSecret);
@@ -214,11 +233,15 @@ export class EdgeService {
           : rawSecret
             ? "Secret destination mismatch; re-enter API key"
             : "Missing API key secret";
+      const routes = [rec.url, ...rec.alt_urls].map(createRouteRuntime);
       this.origins.set(rec.id, {
         id: rec.id,
         instanceId: ++this.nextInstanceId,
         name: rec.name,
         url: rec.url,
+        alt_urls: [...rec.alt_urls],
+        active_url: rec.url,
+        routes,
         transport: "http",
         enabled: rec.enabled,
         key_prefix: rec.key_prefix,
@@ -238,6 +261,11 @@ export class EdgeService {
     }
 
     if (this.enabled) {
+      if (!this.fetchImpl && !this.unsubH2Ping) {
+        this.unsubH2Ping = subscribeEdgeHttp2Ping((pingOrigin, sample) => {
+          this.handleRoutePingSample(pingOrigin, sample);
+        });
+      }
       void this.probeAllEnabledRemotes();
       if (this.probeIntervalMs > 0) {
         this.refreshTimer = setInterval(() => {
@@ -252,6 +280,41 @@ export class EdgeService {
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;
+    }
+    if (this.unsubH2Ping) {
+      this.unsubH2Ping();
+      this.unsubH2Ping = null;
+    }
+  }
+
+  handleRoutePingSample(
+    routeUrlOrOrigin: string,
+    sample: { ok: boolean; rttMs?: number; error?: string },
+  ): void {
+    const nowTs = this.now();
+    const cfg = this.getConfig();
+    for (const origin of this.origins.values()) {
+      if (origin.transport !== "http" || !origin.enabled || !origin.routes) continue;
+      let touched = false;
+      for (const route of origin.routes) {
+        let routeOrigin = route.url;
+        try {
+          routeOrigin = new URL(route.url).origin;
+        } catch {
+          // keep exact string
+        }
+        if (route.url !== routeUrlOrOrigin && routeOrigin !== routeUrlOrOrigin) continue;
+        touched = true;
+        if (sample.ok) {
+          recordRouteSuccess(route, sample.rttMs ?? null, nowTs);
+        } else {
+          recordRouteFailure(route, sample.error ?? "HTTP/2 PING failed", cfg.cooldown_sec, nowTs);
+        }
+      }
+      if (touched) {
+        const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, nowTs);
+        if (best) origin.active_url = best.url;
+      }
     }
   }
 
@@ -322,23 +385,36 @@ export class EdgeService {
     origin: OriginRuntimeSnapshot,
     config: EdgeConfig,
   ): EdgeOriginPublicStatus {
+    const activeUrl = origin.active_url ?? origin.url;
     const negotiated = computeNegotiatedCodecSummary(
       origin.transport,
-      origin.url,
+      activeUrl,
       origin.capabilities,
       config.compression,
     );
     const isLegacyRemote =
       origin.transport === "http" &&
-      origin.url !== null &&
-      !isLoopbackOriginUrl(origin.url) &&
+      activeUrl !== null &&
+      !isLoopbackOriginUrl(activeUrl) &&
       origin.last_probed_at !== null &&
       origin.capabilities.decompress.length === 0;
+
+    const routes = (origin.routes ?? []).map((r) => ({
+      url: r.url,
+      state: r.state,
+      active: r.url === activeUrl,
+      ewma_rtt_ms: r.ewma_rtt_ms,
+      last_error: r.last_error,
+      cooldown_until: r.cooldown_until,
+    }));
 
     return {
       id: origin.id,
       name: origin.name,
       url: origin.url,
+      alt_urls: [...(origin.alt_urls ?? [])],
+      active_url: activeUrl,
+      routes,
       transport: origin.transport,
       enabled: origin.enabled,
       key_prefix: origin.key_prefix,
@@ -460,21 +536,30 @@ export class EdgeService {
         id: input.id,
         name: input.name,
         url: input.url,
+        ...(input.alt_urls !== undefined ? { alt_urls: input.alt_urls } : {}),
         key_prefix: redactKeyPrefix(apiKey),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       });
       try {
-        await this.secretStore.set(record.id, apiKey, record.url);
+        await this.secretStore.set(record.id, apiKey, record.url, record.alt_urls);
       } catch (err) {
         deleteEdgeOrigin(this.db, record.id);
         throw err;
       }
-      this.secrets.set(record.id, { key: apiKey, url: record.url });
+      this.secrets.set(
+        record.id,
+        record.alt_urls.length > 0
+          ? { key: apiKey, url: record.url, alt_urls: [...record.alt_urls] }
+          : { key: apiKey, url: record.url },
+      );
       const runtime: OriginRuntimeSnapshot = {
         id: record.id,
         instanceId: ++this.nextInstanceId,
         name: record.name,
         url: record.url,
+        alt_urls: [...record.alt_urls],
+        active_url: record.url,
+        routes: [record.url, ...record.alt_urls].map(createRouteRuntime),
         transport: "http",
         enabled: record.enabled,
         key_prefix: record.key_prefix,
@@ -512,6 +597,7 @@ export class EdgeService {
         if (
           patch.name !== undefined ||
           patch.url !== undefined ||
+          patch.alt_urls !== undefined ||
           patch.api_key !== undefined ||
           typeof patch.enabled !== "boolean"
         ) {
@@ -545,11 +631,22 @@ export class EdgeService {
 
       const normalizedNextUrl =
         patch.url !== undefined ? normalizeEdgeOriginUrl(patch.url) : existing.url;
+      const normalizedNextAltUrls =
+        patch.alt_urls !== undefined
+          ? normalizeEdgeAltUrls(patch.alt_urls, normalizedNextUrl)
+          : normalizeEdgeAltUrls(existing.alt_urls, normalizedNextUrl);
       const urlChanged = normalizedNextUrl !== existing.url;
+      const altUrlsChanged =
+        normalizedNextAltUrls.length !== existing.alt_urls.length ||
+        normalizedNextAltUrls.some((u, i) => u !== existing.alt_urls[i]);
+      const prevDestinations = new Set([existing.url, ...existing.alt_urls]);
+      const addsNewDestination =
+        urlChanged || normalizedNextAltUrls.some((u) => !prevDestinations.has(u));
+
       const nextKey = patch.api_key !== undefined ? patch.api_key.trim() : undefined;
-      if (urlChanged && (!nextKey || nextKey.length === 0)) {
+      if (addsNewDestination && (!nextKey || nextKey.length === 0)) {
         throw new ApiError(
-          "Changing origin URL requires a replacement api_key",
+          "Changing or adding origin URLs requires a replacement api_key",
           "destination_change_requires_key",
           400,
         );
@@ -560,34 +657,46 @@ export class EdgeService {
 
       const keyChanged = nextKey !== undefined;
       const enabledChanged = patch.enabled !== undefined && patch.enabled !== existing.enabled;
-      const bumpRevision = urlChanged || keyChanged || enabledChanged;
+      const bumpRevision = urlChanged || altUrlsChanged || keyChanged || enabledChanged;
 
       // Validate and commit SQLite BEFORE persisting secret so rejected edits never rebind keys
       const updated = updateEdgeOrigin(this.db, id, {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(urlChanged ? { url: normalizedNextUrl } : {}),
+        ...(altUrlsChanged || urlChanged ? { alt_urls: normalizedNextAltUrls } : {}),
         ...(keyChanged && nextKey ? { key_prefix: redactKeyPrefix(nextKey) } : {}),
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         bumpRevision,
       });
 
-      if (keyChanged && nextKey) {
+      const effectiveKey = keyChanged && nextKey ? nextKey : this.secrets.get(id)?.key;
+      if ((keyChanged || altUrlsChanged) && effectiveKey) {
         try {
-          await this.secretStore.set(id, nextKey, updated.url);
+          await this.secretStore.set(id, effectiveKey, updated.url, updated.alt_urls);
         } catch (err) {
           restoreEdgeOrigin(this.db, existing);
           throw err;
         }
-        this.secrets.set(id, { key: nextKey, url: updated.url });
+        this.secrets.set(
+          id,
+          updated.alt_urls.length > 0
+            ? { key: effectiveKey, url: updated.url, alt_urls: [...updated.alt_urls] }
+            : { key: effectiveKey, url: updated.url },
+        );
       }
 
       const runtime = this.origins.get(id);
       if (runtime) {
         runtime.name = updated.name;
         runtime.url = updated.url;
+        runtime.alt_urls = [...updated.alt_urls];
         runtime.enabled = updated.enabled;
         runtime.key_prefix = updated.key_prefix;
         runtime.revision = updated.revision;
+        if (urlChanged || altUrlsChanged) {
+          runtime.routes = [updated.url, ...updated.alt_urls].map(createRouteRuntime);
+          runtime.active_url = updated.url;
+        }
         if (bumpRevision) {
           this.knownHashes.delete(id);
           this.sessions.invalidateOrigin(id);
@@ -640,7 +749,7 @@ export class EdgeService {
       return this.toPublicOrigin(origin, this.getConfig());
     }
     const secret = this.secrets.get(id);
-    if (!secret || !origin.url || secret.url !== origin.url) {
+    if (!secret || !origin.url || !secretMatchesDestinations(secret, origin.url, origin.alt_urls)) {
       origin.state = "error";
       origin.last_error = secret
         ? "Secret destination mismatch; re-enter API key"
@@ -653,15 +762,23 @@ export class EdgeService {
 
     const snapInstanceId = origin.instanceId;
     const snapRevision = origin.revision;
-    const snapUrl = origin.url;
+    const routeUrls =
+      origin.routes && origin.routes.length > 0
+        ? origin.routes.map((r) => r.url)
+        : [origin.url, ...(origin.alt_urls ?? [])];
     const cfg = this.getConfig();
-    const res = await probeRemoteOrigin({
-      url: snapUrl,
-      apiKey,
-      timeoutMs: cfg.connect_timeout_ms,
-      ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
-      now: this.now,
-    });
+    const probeResults = await Promise.all(
+      routeUrls.map(async (routeUrl) => ({
+        url: routeUrl,
+        res: await probeRemoteOrigin({
+          url: routeUrl,
+          apiKey,
+          timeoutMs: cfg.connect_timeout_ms,
+          ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+          now: this.now,
+        }),
+      })),
+    );
 
     // Discard late probe result if origin was removed, recreated, or revision advanced
     const current = this.origins.get(id);
@@ -673,9 +790,37 @@ export class EdgeService {
 
     const nowTs = this.now();
     current.last_probed_at = nowTs;
-    if (res.ok) {
-      current.models = res.models;
-      current.capabilities = res.capabilities;
+    const routes = current.routes ?? routeUrls.map(createRouteRuntime);
+    current.routes = routes;
+
+    const succeeded: Array<{
+      url: string;
+      res: Extract<(typeof probeResults)[number]["res"], { ok: true }>;
+    }> = [];
+    const failed: Array<{
+      url: string;
+      res: Extract<(typeof probeResults)[number]["res"], { ok: false }>;
+    }> = [];
+
+    for (const item of probeResults) {
+      const route = routes.find((r) => r.url === item.url);
+      if (item.res.ok) {
+        if (route) recordRouteSuccess(route, item.res.latencyMs, nowTs);
+        succeeded.push({ url: item.url, res: item.res });
+      } else {
+        if (route) recordRouteFailure(route, item.res.error, cfg.cooldown_sec, nowTs);
+        failed.push({ url: item.url, res: item.res });
+      }
+    }
+
+    if (succeeded.length > 0) {
+      const bestRoute = selectBestRoute(routes, current.active_url ?? current.url, nowTs);
+      const chosen =
+        (bestRoute ? succeeded.find((s) => s.url === bestRoute.url) : undefined) ?? succeeded[0];
+      if (!chosen) return this.toPublicOrigin(current, this.getConfig());
+      current.active_url = chosen.url;
+      current.models = chosen.res.models;
+      current.capabilities = chosen.res.capabilities;
       const activeRetryAfter =
         current.cooldown_is_retry_after &&
         current.cooldown_until !== null &&
@@ -696,13 +841,15 @@ export class EdgeService {
         current.state = current.enabled ? "ready" : "disabled";
       }
     } else {
-      current.last_error = res.error;
+      const primaryFail = failed[0]?.res;
+      current.last_error = primaryFail?.error ?? "Probe failed";
       const activeRetryAfter =
         current.state === "cooling" &&
         current.cooldown_is_retry_after &&
         current.cooldown_until !== null &&
         current.cooldown_until > nowTs;
-      if (res.isAuthError || current.models.length === 0) {
+      const anyAuthError = failed.some((f) => f.res.isAuthError);
+      if (anyAuthError || current.models.length === 0) {
         current.state = "error";
       } else if (!activeRetryAfter) {
         current.consecutive_failures++;
@@ -710,7 +857,7 @@ export class EdgeService {
           consecutiveFailures: current.consecutive_failures,
           cooldownSec: cfg.cooldown_sec,
           rateLimitCooldownSec: cfg.rate_limit_cooldown_sec,
-          status: res.status,
+          status: primaryFail?.status ?? null,
           now: nowTs,
         });
         current.state = "cooling";
@@ -742,6 +889,16 @@ export class EdgeService {
     origin.cooldown_until = null;
     origin.cooldown_is_retry_after = false;
     origin.retry_after_set_at = null;
+    if (origin.routes) {
+      for (const route of origin.routes) {
+        route.consecutive_failures = 0;
+        route.cooldown_until = null;
+        route.last_error = null;
+        if (route.state === "cooling") route.state = "ready";
+      }
+      const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, this.now());
+      if (best) origin.active_url = best.url;
+    }
     if (origin.transport === "http") {
       if (origin.models.length > 0 && origin.state === "cooling") {
         origin.state = "ready";
@@ -965,7 +1122,7 @@ export class EdgeService {
     if (origin.models.length === 0) return null;
     if (classifyOriginRunnability(origin, this.now()) === "unavailable") return null;
     const secret = this.secrets.get(originId);
-    if (!secret || secret.url !== origin.url) return null;
+    if (!secret || !secretMatchesDestinations(secret, origin.url, origin.alt_urls)) return null;
     const apiKey = secret.key;
 
     const instanceId = origin.instanceId ?? 0;
@@ -975,12 +1132,20 @@ export class EdgeService {
       this.knownHashes.set(originId, entry);
     }
 
+    const orderedUrls =
+      origin.routes && origin.routes.length > 0
+        ? orderRoutesForSend(origin.routes, origin.active_url ?? origin.url, this.now())
+        : [origin.url];
+    const [primaryUrl = origin.url, ...alternateUrls] = orderedUrls;
+    origin.active_url = primaryUrl;
+
     return {
       snapshot: {
         originId: origin.id,
         instanceId,
         revision: origin.revision,
-        url: origin.url,
+        url: primaryUrl,
+        ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
         apiKey,
         capabilities: {
           server_version: origin.capabilities.server_version,
@@ -991,6 +1156,37 @@ export class EdgeService {
       },
       knownHashes: entry.cache,
     };
+  }
+
+  recordRouteTransportFailure(
+    originId: string,
+    routeUrl: string,
+    errorMessage: string,
+    gen?: OriginGeneration,
+  ): void {
+    const origin = this.origins.get(originId);
+    if (!origin || !origin.enabled || !origin.routes || !this.matchesGeneration(origin, gen)) {
+      return;
+    }
+    const route = origin.routes.find((r) => r.url === routeUrl);
+    if (!route) return;
+    const nowTs = this.now();
+    recordRouteFailure(route, errorMessage, this.getConfig().cooldown_sec, nowTs);
+    const best = selectBestRoute(origin.routes, origin.active_url ?? origin.url, nowTs);
+    if (best) origin.active_url = best.url;
+  }
+
+  recordRouteTransportSuccess(originId: string, routeUrl: string, gen?: OriginGeneration): void {
+    const origin = this.origins.get(originId);
+    if (!origin || !origin.enabled || !origin.routes || !this.matchesGeneration(origin, gen)) {
+      return;
+    }
+    const route = origin.routes.find((r) => r.url === routeUrl);
+    if (!route) return;
+    const nowTs = this.now();
+    recordRouteSuccess(route, null, nowTs);
+    const best = selectBestRoute(origin.routes, routeUrl, nowTs);
+    if (best) origin.active_url = best.url;
   }
 
   handleLegacyRollback(originId: string, revision: number, instanceId?: number): void {
