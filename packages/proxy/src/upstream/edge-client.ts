@@ -11,6 +11,15 @@ import { redactUpstreamText } from "../lib/redact";
 import { RAVEN_VERSION } from "../lib/version";
 import { encodeCasEnvelope } from "../protocols/cas/codec";
 import { isRecord } from "../protocols/shared";
+import { EdgeHttp2Pool } from "./edge-h2-pool";
+
+export { EdgeHttp2Pool };
+
+const defaultEdgeH2Pool = new EdgeHttp2Pool();
+
+export function closeEdgeHttp2Pool(): void {
+  defaultEdgeH2Pool.closeAll();
+}
 
 const MAX_KNOWN_HASHES = 16_384;
 const KNOWN_HASH_TTL_MS = 6 * 60 * 60 * 1000;
@@ -155,6 +164,7 @@ export type EdgeSendResult =
 
 export interface EdgeSendCallbacks {
   fetchImpl?: EdgeFetchFn;
+  h2Pool?: EdgeHttp2Pool;
   knownHashes?: OriginKnownHashCache;
   onLegacyRollback?: (originId: string, revision: number) => void;
   detectNativeError?: (bytes: Uint8Array) => string | null;
@@ -834,16 +844,29 @@ export async function sendToRemoteOrigin(
         },
       };
     }
-    const res = useFetch
-      ? await executeFetchAttempt(
-          targetUrl,
-          req.method,
-          currentAttempt,
-          remainingDeadlineMs,
-          req.signal,
-          fetchImpl,
-        )
-      : await executeDirectHttpAttempt(
+    const h2Pool = callbacks.h2Pool ?? defaultEdgeH2Pool;
+    let res: ExecuteAttemptResult;
+    if (useFetch) {
+      res = await executeFetchAttempt(
+        targetUrl,
+        req.method,
+        currentAttempt,
+        remainingDeadlineMs,
+        req.signal,
+        fetchImpl,
+      );
+    } else if (targetUrl.startsWith("https://")) {
+      const h2Res = await h2Pool.request({
+        url: targetUrl,
+        method: req.method,
+        headers: currentAttempt.headers,
+        body: currentAttempt.wireBody,
+        connectTimeoutMs,
+        deadlineMs: remainingDeadlineMs,
+        ...(req.signal ? { clientSignal: req.signal } : {}),
+      });
+      if (!h2Res.ok && h2Res.fallbackToH1) {
+        res = await executeDirectHttpAttempt(
           targetUrl,
           req.method,
           currentAttempt,
@@ -851,6 +874,19 @@ export async function sendToRemoteOrigin(
           remainingDeadlineMs,
           req.signal,
         );
+      } else {
+        res = h2Res;
+      }
+    } else {
+      res = await executeDirectHttpAttempt(
+        targetUrl,
+        req.method,
+        currentAttempt,
+        connectTimeoutMs,
+        remainingDeadlineMs,
+        req.signal,
+      );
+    }
     const ttftMs = Math.max(0, now() - startedAt);
     const metrics: EdgeSendMetrics = {
       codec: currentAttempt.codec,
@@ -1071,9 +1107,13 @@ export async function probeRemoteOrigin(opts: {
   apiKey: string;
   timeoutMs: number;
   fetchImpl?: EdgeFetchFn;
+  h2Pool?: EdgeHttp2Pool;
   now?: () => number;
 }): Promise<OriginProbeResult> {
   const fetchImpl = opts.fetchImpl ?? defaultFetch;
+  const h2Pool = opts.h2Pool ?? defaultEdgeH2Pool;
+  const canUseH2 =
+    !opts.fetchImpl && !shouldUseProxyForUrl(opts.url) && opts.url.startsWith("https://");
   const now = opts.now ?? Date.now;
   const startedAt = now();
   const controller = new AbortController();
@@ -1082,89 +1122,121 @@ export async function probeRemoteOrigin(opts: {
     opts.timeoutMs,
   );
 
-  try {
-    const modelsRes = await fetchImpl(`${opts.url}/v1/models`, {
+  const probeGet = async (
+    probeUrl: string,
+    headers: Record<string, string>,
+  ): Promise<{ response: Response; release: () => void }> => {
+    if (canUseH2) {
+      const h2Res = await h2Pool.request({
+        url: probeUrl,
+        method: "GET",
+        headers: new Headers(headers),
+        connectTimeoutMs: opts.timeoutMs,
+        deadlineMs: opts.timeoutMs,
+        clientSignal: controller.signal,
+      });
+      if (h2Res.ok) {
+        return { response: h2Res.response, release: h2Res.handle.release };
+      }
+      if (!h2Res.fallbackToH1) {
+        throw h2Res.error;
+      }
+    }
+    const response = await fetchImpl(probeUrl, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${opts.apiKey}`,
-        Accept: "application/json",
-        "User-Agent": `raven-edge/${RAVEN_VERSION}`,
-        "X-Raven-Hop": "1",
-      },
+      headers,
       redirect: "manual",
       signal: controller.signal,
     });
+    return { response, release: () => {} };
+  };
 
-    if (modelsRes.status >= 300 && modelsRes.status < 400) {
-      await modelsRes.body?.cancel().catch(() => undefined);
-      return {
-        ok: false,
-        status: 502,
-        isAuthError: false,
-        error: "Remote origin returned an unexpected redirect",
-      };
+  try {
+    const modelsCall = await probeGet(`${opts.url}/v1/models`, {
+      Authorization: `Bearer ${opts.apiKey}`,
+      Accept: "application/json",
+      "User-Agent": `raven-edge/${RAVEN_VERSION}`,
+      "X-Raven-Hop": "1",
+    });
+    const modelsRes = modelsCall.response;
+    let capabilities: OriginCapabilities;
+    let models: CatalogModel[];
+    try {
+      if (modelsRes.status >= 300 && modelsRes.status < 400) {
+        await modelsRes.body?.cancel().catch(() => undefined);
+        return {
+          ok: false,
+          status: 502,
+          isAuthError: false,
+          error: "Remote origin returned an unexpected redirect",
+        };
+      }
+
+      if (modelsRes.status === 401 || modelsRes.status === 403) {
+        await modelsRes.body?.cancel().catch(() => undefined);
+        return {
+          ok: false,
+          status: modelsRes.status,
+          isAuthError: true,
+          error: `Authentication failed (${modelsRes.status})`,
+        };
+      }
+
+      if (modelsRes.status < 200 || modelsRes.status >= 300) {
+        const { overflow, bytes } = await readBoundedBytes(modelsRes, 16_384);
+        const safeMsg = overflow
+          ? `Probe failed with HTTP ${modelsRes.status}`
+          : redactUpstreamText(new TextDecoder().decode(bytes), [opts.apiKey]).slice(0, 256);
+        return {
+          ok: false,
+          status: modelsRes.status,
+          isAuthError: false,
+          error: `HTTP ${modelsRes.status}: ${safeMsg}`,
+        };
+      }
+
+      capabilities = parseCapabilitiesHeader(
+        modelsRes.headers.get("x-raven-version"),
+        modelsRes.headers.get("x-raven-capabilities"),
+      );
+
+      const json = (await modelsRes.json()) as unknown;
+      const rawList =
+        isRecord(json) && Array.isArray(json.data) ? json.data : Array.isArray(json) ? json : null;
+      if (!rawList) {
+        return {
+          ok: false,
+          status: modelsRes.status,
+          isAuthError: false,
+          error: "Invalid /v1/models catalog payload",
+        };
+      }
+      models = rawList.filter(
+        (item): item is CatalogModel =>
+          isRecord(item) && typeof item.id === "string" && item.id.length > 0,
+      );
+    } finally {
+      modelsCall.release();
     }
-
-    if (modelsRes.status === 401 || modelsRes.status === 403) {
-      await modelsRes.body?.cancel().catch(() => undefined);
-      return {
-        ok: false,
-        status: modelsRes.status,
-        isAuthError: true,
-        error: `Authentication failed (${modelsRes.status})`,
-      };
-    }
-
-    if (modelsRes.status < 200 || modelsRes.status >= 300) {
-      const { overflow, bytes } = await readBoundedBytes(modelsRes, 16_384);
-      const safeMsg = overflow
-        ? `Probe failed with HTTP ${modelsRes.status}`
-        : redactUpstreamText(new TextDecoder().decode(bytes), [opts.apiKey]).slice(0, 256);
-      return {
-        ok: false,
-        status: modelsRes.status,
-        isAuthError: false,
-        error: `HTTP ${modelsRes.status}: ${safeMsg}`,
-      };
-    }
-
-    let capabilities = parseCapabilitiesHeader(
-      modelsRes.headers.get("x-raven-version"),
-      modelsRes.headers.get("x-raven-capabilities"),
-    );
-
-    const json = (await modelsRes.json()) as unknown;
-    const rawList =
-      isRecord(json) && Array.isArray(json.data) ? json.data : Array.isArray(json) ? json : null;
-    if (!rawList) {
-      return {
-        ok: false,
-        status: modelsRes.status,
-        isAuthError: false,
-        error: "Invalid /v1/models catalog payload",
-      };
-    }
-    const models: CatalogModel[] = rawList.filter(
-      (item): item is CatalogModel =>
-        isRecord(item) && typeof item.id === "string" && item.id.length > 0,
-    );
 
     // Fallback to /health header if /v1/models omitted version/capabilities
     if (!capabilities.server_version && capabilities.decompress.length === 0) {
       try {
-        const healthRes = await fetchImpl(`${opts.url}/health`, {
-          method: "GET",
-          headers: { Accept: "application/json", "User-Agent": `raven-edge/${RAVEN_VERSION}` },
-          redirect: "manual",
-          signal: controller.signal,
+        const healthCall = await probeGet(`${opts.url}/health`, {
+          Accept: "application/json",
+          "User-Agent": `raven-edge/${RAVEN_VERSION}`,
         });
-        if (healthRes.ok) {
-          capabilities = parseCapabilitiesHeader(
-            healthRes.headers.get("x-raven-version"),
-            healthRes.headers.get("x-raven-capabilities"),
-          );
+        try {
+          if (healthCall.response.ok) {
+            capabilities = parseCapabilitiesHeader(
+              healthCall.response.headers.get("x-raven-version"),
+              healthCall.response.headers.get("x-raven-capabilities"),
+            );
+          }
+          await healthCall.response.body?.cancel().catch(() => undefined);
+        } finally {
+          healthCall.release();
         }
-        await healthRes.body?.cancel().catch(() => undefined);
       } catch {
         // Legacy or custom proxy without /health — stay conservatively plaintext
       }

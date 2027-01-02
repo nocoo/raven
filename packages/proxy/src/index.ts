@@ -28,6 +28,7 @@ import { stopTokenizerWorker } from "./lib/tokenizer";
 import { setupCopilotToken, setupGitHubToken } from "./lib/token";
 import { checkManagementAccess } from "./middleware";
 import { startHistoryRetention } from "./services/history-retention";
+import { closeEdgeHttp2Pool } from "./upstream/edge-client";
 import { preserveSseConnection } from "./util/keepalive";
 import {
   disableTerminalSink,
@@ -276,6 +277,7 @@ const shutdown = async () => {
     webChild = null;
   }
   edgeService?.stop();
+  closeEdgeHttp2Pool();
   stopTokenizerWorker();
   server.stop(true);
   stopHistoryRetention();
