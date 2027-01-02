@@ -25,8 +25,8 @@ Commands:
              [--stream-idle-timeout <ms>] [--cooldown <sec>] [--rate-limit-cooldown <sec>]
   order <originId...> [--json]
   origin ls [--json]
-  origin add <id> --name <name> --url <url> [--key-stdin | --key <key>] [--disabled]
-  origin edit <id> [--name <name>] [--url <url>] [--key-stdin | --key <key>] [--enable|--disable]
+  origin add <id> --name <name> --url <url> [--alt-url <u1,u2,...>] [--key-stdin | --key <key>] [--disabled]
+  origin edit <id> [--name <name>] [--url <url>] [--alt-url <u1,u2,...>] [--key-stdin | --key <key>] [--enable|--disable]
   origin rm <id>
   origin enable <id> | disable <id> | probe <id> | reset <id> | reconnect-local
   models [refresh] [--json]
@@ -106,12 +106,33 @@ function flagInt(flags: Map<string, string | boolean>, name: string): number | u
   return num;
 }
 
+function parseAltUrlsFlag(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  return trimmed
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+}
+
 function formatOriginLine(o: EdgeOriginPublicStatus): string {
   const version = o.server_version ?? "legacy";
   const codec = o.legacy_no_compression ? "legacy (no compression)" : o.negotiated_codec;
   const ttft = o.ewma_ttft_ms !== null ? `${o.ewma_ttft_ms}ms` : "-";
   const err = o.last_error ? ` | err: ${o.last_error}` : "";
-  return `  ${o.id.padEnd(12)} ${o.state.padEnd(9)} ${o.transport.padEnd(10)} ver=${version.padEnd(7)} codec=${codec.padEnd(23)} models=${String(o.model_count).padEnd(3)} inflight=${o.inflight} ttft=${ttft}${err}`;
+  const mainLine = `  ${o.id.padEnd(12)} ${o.state.padEnd(9)} ${o.transport.padEnd(10)} ver=${version.padEnd(7)} codec=${codec.padEnd(23)} models=${String(o.model_count).padEnd(3)} inflight=${o.inflight} ttft=${ttft}${err}`;
+  if (o.routes && o.routes.length > 1) {
+    const routeSummary = o.routes
+      .map((r) => {
+        const marker = r.active ? "*" : "";
+        const rtt = r.ewma_rtt_ms !== null ? `${r.ewma_rtt_ms}ms` : "-";
+        const st = r.state !== "ready" ? `, ${r.state}` : "";
+        return `${marker}${r.url} (${rtt}${st})`;
+      })
+      .join(" | ");
+    return `${mainLine}\n    routes: ${routeSummary}`;
+  }
+  return mainLine;
 }
 
 function formatStatus(s: EdgeStatusSnapshot): string {
@@ -272,6 +293,8 @@ export async function runEdgeCli(argv: readonly string[], deps: EdgeCliDeps = {}
         const name = flagString(flags, "name") ?? id;
         const url = flagString(flags, "url");
         if (!url) throw new Error("--url is required for origin add");
+        const altUrlRaw = flagString(flags, "alt-url");
+        const altUrls = altUrlRaw !== undefined ? parseAltUrlsFlag(altUrlRaw) : undefined;
         let apiKey = flagString(flags, "key");
         if (flags.get("key-stdin") === true) {
           apiKey = (await readStdin()).trim();
@@ -281,6 +304,7 @@ export async function runEdgeCli(argv: readonly string[], deps: EdgeCliDeps = {}
           id,
           name,
           url,
+          ...(altUrls !== undefined ? { alt_urls: altUrls } : {}),
           api_key: apiKey,
           enabled: flags.get("disabled") !== true,
         });
@@ -293,6 +317,8 @@ export async function runEdgeCli(argv: readonly string[], deps: EdgeCliDeps = {}
         if (name !== undefined) patch.name = name;
         const url = flagString(flags, "url");
         if (url !== undefined) patch.url = url;
+        const altUrlRaw = flagString(flags, "alt-url");
+        if (altUrlRaw !== undefined) patch.alt_urls = parseAltUrlsFlag(altUrlRaw);
         if (flags.get("key-stdin") === true) {
           patch.api_key = (await readStdin()).trim();
         } else {

@@ -160,10 +160,22 @@ export interface EdgeOriginCapabilities {
   pre_dispatch_marker: boolean;
 }
 
+export interface EdgeOriginRouteStatus {
+  url: string;
+  state: "ready" | "cooling" | "error";
+  active: boolean;
+  ewma_rtt_ms: number | null;
+  last_error: string | null;
+  cooldown_until: number | null;
+}
+
 export interface EdgeOriginStatus {
   id: string;
   name: string;
   url: string | null;
+  alt_urls?: string[];
+  active_url?: string | null;
+  routes?: EdgeOriginRouteStatus[];
   transport: "in-process" | "http";
   enabled: boolean;
   key_prefix: string | null;
@@ -489,12 +501,19 @@ export interface TuiDataSource {
     id: string;
     name: string;
     url: string;
+    alt_urls?: string[];
     api_key: string;
     enabled?: boolean;
   }): Promise<EdgeOriginStatus>;
   updateEdgeOrigin(
     id: string,
-    patch: { name?: string; url?: string; api_key?: string; enabled?: boolean },
+    patch: {
+      name?: string;
+      url?: string;
+      alt_urls?: string[];
+      api_key?: string;
+      enabled?: boolean;
+    },
   ): Promise<EdgeOriginStatus>;
   deleteEdgeOrigin(id: string): Promise<void>;
   probeEdgeOrigin(id: string): Promise<EdgeOriginStatus>;

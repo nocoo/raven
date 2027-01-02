@@ -157,4 +157,98 @@ describe("Edge CLI", () => {
       edgeService.stop();
     }
   });
+
+  test("supports --alt-url on origin add/edit and renders multi-route status lines", async () => {
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ id: "gpt-5.6-sol", supported_endpoints: ["/responses"] }],
+          }),
+          {
+            status: 200,
+            headers: {
+              "x-raven-version": "4.1.3",
+              "x-raven-capabilities": "decompress=zstd; codec=cas-v1; pre_dispatch=1",
+            },
+          },
+        ),
+    });
+    await edgeService.start();
+
+    const apiApp = createInternalApiApp({ db, runtimeMode: "edge", edgeService });
+    const run = async (argv: string[], stdinText = "") => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runEdgeCli(argv, {
+        env: { RAVEN_PROXY_URL: "http://127.0.0.1:7024", RAVEN_INTERNAL_KEY: "test-internal" },
+        readStdin: async () => stdinText,
+        stdout: (l) => out.push(l),
+        stderr: (l) => err.push(l),
+        fetchImpl: async (url, init) => {
+          const parsed = new URL(url);
+          return apiApp.request(`${parsed.pathname}${parsed.search}`, init);
+        },
+      });
+      return { code, out: out.join("\n"), err: err.join("\n") };
+    };
+
+    try {
+      const add = await run(
+        [
+          "origin",
+          "add",
+          "jp4",
+          "--name",
+          "Raven JP4",
+          "--url",
+          "https://jp4.via.mt",
+          "--alt-url",
+          "https://jp4.tigon-royal.ts.net",
+          "--key-stdin",
+        ],
+        "rk-multi-cli-11112222",
+      );
+      expect(add.code).toBe(0);
+
+      const probe = await run(["origin", "probe", "jp4"]);
+      expect(probe.code).toBe(0);
+      expect(probe.out).toContain("routes:");
+      expect(probe.out).toContain("https://jp4.via.mt");
+      expect(probe.out).toContain("https://jp4.tigon-royal.ts.net");
+
+      // Clearing alt_urls works without re-entering API key
+      const clearAlt = await run(["origin", "edit", "jp4", "--alt-url="]);
+      expect(clearAlt.code).toBe(0);
+      const stSingle = await run(["status"]);
+      expect(stSingle.code).toBe(0);
+      expect(stSingle.out).not.toContain("routes:");
+
+      // Adding a new alt_url requires key rotation; passing --key-stdin succeeds
+      const failNoKey = await run([
+        "origin",
+        "edit",
+        "jp4",
+        "--alt-url",
+        "https://jp4.tigon-royal.ts.net",
+      ]);
+      expect(failNoKey.code).toBe(1);
+      expect(failNoKey.err).toContain("replacement api_key");
+
+      const okWithKey = await run(
+        ["origin", "edit", "jp4", "--alt-url", "https://jp4.tigon-royal.ts.net", "--key-stdin"],
+        "rk-multi-cli-33334444",
+      );
+      expect(okWithKey.code).toBe(0);
+      const stMulti = await run(["status"]);
+      expect(stMulti.code).toBe(0);
+      expect(stMulti.out).toContain("routes:");
+    } finally {
+      edgeService.stop();
+    }
+  });
 });
