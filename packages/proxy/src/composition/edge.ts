@@ -49,6 +49,12 @@ import {
 import { redactUpstreamText } from "../lib/redact";
 import { isRecord } from "../protocols/shared";
 import { translateToOpenAI } from "../protocols/translate/non-stream-translation";
+import {
+  createSseUsageExtractor,
+  type ExtractedUsage,
+  extractUsageFromJson,
+  type UsageFormat,
+} from "../protocols/usage-extract";
 import type { Model } from "../services/github";
 import { type EdgeSendMetrics, sendToRemoteOrigin } from "../upstream/edge-client";
 import type { EmbeddingRequest } from "../upstream/types";
@@ -443,6 +449,44 @@ function buildSanitizedSseErrorFrame(
   };
 }
 
+const MAX_JSON_USAGE_PARSE_BYTES = 4 * 1024 * 1024;
+
+function toUsageFormat(routeKind: EdgeRouteKind): UsageFormat | null {
+  switch (routeKind) {
+    case "chat":
+    case "embeddings":
+      return "openai";
+    case "responses":
+      return "responses";
+    case "anthropic":
+      return "anthropic";
+    case "gemini":
+      return "gemini";
+    default:
+      return null;
+  }
+}
+
+function extractBufferedUsage(
+  usageFormat: UsageFormat | null,
+  contentType: string | null,
+  bodyBytes: Uint8Array,
+): ExtractedUsage {
+  if (
+    !usageFormat ||
+    bodyBytes.byteLength === 0 ||
+    bodyBytes.byteLength > MAX_JSON_USAGE_PARSE_BYTES
+  ) {
+    return {};
+  }
+  if (!isJsonContentType(contentType)) return {};
+  try {
+    return extractUsageFromJson(usageFormat, JSON.parse(textDecoder.decode(bodyBytes)));
+  } catch {
+    return {};
+  }
+}
+
 function createControlledStreamResponse(opts: {
   upstreamBody: ReadableStream<Uint8Array>;
   status: number;
@@ -451,6 +495,7 @@ function createControlledStreamResponse(opts: {
   clientSignal: AbortSignal;
   inspectSseErrors?: boolean;
   redactSecrets?: readonly string[];
+  onSseFrameText?: (frameText: string) => void;
   onFinalize: (outcome: {
     ok: boolean;
     cancelled: boolean;
@@ -466,6 +511,7 @@ function createControlledStreamResponse(opts: {
     clientSignal,
     inspectSseErrors = false,
     redactSecrets = [],
+    onSseFrameText,
     onFinalize,
   } = opts;
   const reader = upstreamBody.getReader();
@@ -532,6 +578,7 @@ function createControlledStreamResponse(opts: {
     const frameText = textDecoder.decode(frameBytes);
     const inspected = inspectSseErrorFrame(frameText);
     if (!inspected.isError) {
+      onSseFrameText?.(frameText);
       controller.enqueue(frameBytes);
       return true;
     }
@@ -753,6 +800,19 @@ async function dispatchThroughEdge(opts: {
     stream,
   );
   ctx.requestedModel = requestedModel;
+  const sessionSignal = isConversationalRoute(routeKind)
+    ? extractSessionSignal(c.req.raw.headers, parsedBody, routeKind)
+    : null;
+  const sessionKey = sessionSignal
+    ? computeSessionKey(ctx.keyId, routeKind, requestedModel, sessionSignal)
+    : null;
+  const hasExplicitUser =
+    (typeof identity?.user === "string" && identity.user.length > 0) ||
+    (typeof identity?.metadata?.user_id === "string" && identity.metadata.user_id.length > 0);
+  if (sessionKey && !hasExplicitUser) {
+    ctx.sessionId = `${ctx.clientName}::${sessionKey.slice(0, 12)}`;
+  }
+
   const counts = isRecord(parsedBody) ? parsedBody : {};
   logRequestStart(ctx, requestedModel, {
     messageCount: Array.isArray(counts.messages) ? counts.messages.length : 0,
@@ -768,14 +828,8 @@ async function dispatchThroughEdge(opts: {
 
   try {
     const target = edgeService.resolveTarget(requestedModel, routeKind);
-
-    const sessionSignal = isConversationalRoute(routeKind)
-      ? extractSessionSignal(c.req.raw.headers, parsedBody, routeKind)
-      : null;
-    const sessionKey = sessionSignal
-      ? computeSessionKey(ctx.keyId, routeKind, requestedModel, sessionSignal)
-      : null;
     const sticky = sessionKey ? edgeService.getSticky(sessionKey) : null;
+    const usageFormat = toUsageFormat(routeKind);
 
     const maxAttempts = isNativeRoute(routeKind) ? 1 : 3;
     const excludeOriginIds = new Set<string>();
@@ -1288,6 +1342,7 @@ async function dispatchThroughEdge(opts: {
 
         if (isStreamingResp && sendResult.response.body) {
           const metrics: EdgeSendMetrics = sendResult.metrics;
+          const usageExtractor = usageFormat ? createSseUsageExtractor(usageFormat) : null;
           // Streaming lifetime is governed by stream_idle_timeout_ms + clientSignal
           releaseTransport();
           releaseTransport = null;
@@ -1300,6 +1355,9 @@ async function dispatchThroughEdge(opts: {
             clientSignal: c.req.raw.signal,
             inspectSseErrors: isSseResp || stream,
             redactSecrets: [sendPack.snapshot.apiKey],
+            ...(usageExtractor
+              ? { onSseFrameText: (frameText) => usageExtractor.feedFrame(frameText) }
+              : {}),
             onFinalize: (outcome) => {
               releaseRemote();
               if (outcome.ok) {
@@ -1327,6 +1385,7 @@ async function dispatchThroughEdge(opts: {
                 });
               }
               finalizeOnce(() => {
+                const usage = usageExtractor ? usageExtractor.result() : {};
                 emitEdgeRequestEnd(ctx, {
                   level: outcome.ok || outcome.cancelled ? "info" : "error",
                   msg: `${outcome.ok ? sendResult.status : outcome.cancelled ? "cancelled" : "error"} ${format}`,
@@ -1338,7 +1397,7 @@ async function dispatchThroughEdge(opts: {
                   plainBytes: metrics.plainBytes,
                   wireBytes: metrics.wireBytes,
                   ttftMs: metrics.ttftMs,
-                  extras: { resolvedModel: candidate.resolvedModel },
+                  extras: { resolvedModel: candidate.resolvedModel, ...usage },
                   ...(outcome.error ? { error: outcome.error } : {}),
                 });
               });
@@ -1421,6 +1480,11 @@ async function dispatchThroughEdge(opts: {
             remoteGen,
           );
         }
+        const bufferedUsage = extractBufferedUsage(
+          usageFormat,
+          sendResult.headers.get("content-type"),
+          bodyBytes,
+        );
         finalizeOnce(() => {
           emitEdgeRequestEnd(ctx, {
             level: "info",
@@ -1433,7 +1497,7 @@ async function dispatchThroughEdge(opts: {
             plainBytes: sendResult.metrics.plainBytes,
             wireBytes: sendResult.metrics.wireBytes,
             ttftMs: sendResult.metrics.ttftMs,
-            extras: { resolvedModel: candidate.resolvedModel },
+            extras: { resolvedModel: candidate.resolvedModel, ...bufferedUsage },
           });
         });
         return new Response(bodyBytes as BodyInit, {

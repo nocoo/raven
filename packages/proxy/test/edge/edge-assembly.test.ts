@@ -1075,4 +1075,196 @@ describe("Raven Edge full HTTP assembly", () => {
     expect(edgeService.listSessions()).toHaveLength(0);
     edgeService.stop();
   });
+
+  test("records usage tokens for streaming and buffered Edge requests and distinguishes sticky session_id", async () => {
+    const edgeService = new EdgeService({
+      db,
+      secretStore,
+      runtimeMode: "edge",
+      probeIntervalMs: 0,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith("/v1/models")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: "gpt-5.6-sol",
+                  supported_endpoints: ["/chat/completions", "/v1/messages"],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        const bodyText =
+          typeof init?.body === "string"
+            ? init.body
+            : new TextDecoder().decode(init?.body as Uint8Array);
+        const parsed = JSON.parse(bodyText) as { stream?: boolean };
+        if (url.endsWith("/v1/messages")) {
+          const enc = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                enc.encode(
+                  'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":75,"cache_read_input_tokens":300,"cache_creation_input_tokens":40}}}\n\n',
+                ),
+              );
+              controller.enqueue(
+                enc.encode(
+                  'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":25}}\n\n',
+                ),
+              );
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        if (parsed.stream) {
+          const enc = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'));
+              controller.enqueue(
+                enc.encode(
+                  'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":55,"prompt_tokens_details":{"cached_tokens":750}}}\n\n',
+                ),
+              );
+              controller.enqueue(enc.encode("data: [DONE]\n\n"));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            id: "chatcmpl-1",
+            object: "chat.completion",
+            model: "gpt-5.6-sol",
+            choices: [{ index: 0, message: { role: "assistant", content: "hi" } }],
+            usage: {
+              prompt_tokens: 400,
+              completion_tokens: 30,
+              prompt_tokens_details: { cached_tokens: 150 },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    await edgeService.start();
+    await edgeService.addOrigin({
+      id: "jp4",
+      name: "JP4",
+      url: "https://jp4.via.mt",
+      api_key: "rk-jp4-11112222",
+    });
+    await edgeService.probeOrigin("jp4");
+
+    const edgeApp = createApp({ db, runtimeMode: "edge", edgeService });
+    try {
+      // 1. Streaming OpenAI Chat with Session-Id A (no explicit user -> sticky session_id)
+      const s1 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "User-Agent": "pi/1.12.0",
+          "Session-Id": "sess-alpha",
+        },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          stream: true,
+          messages: [{ role: "user", content: "alpha" }],
+        }),
+      });
+      expect(s1.status).toBe(200);
+      await s1.text();
+
+      // 2. Buffered OpenAI Chat with Session-Id B (distinct sticky session_id)
+      const s2 = await edgeApp.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "User-Agent": "pi/1.12.0",
+          "Session-Id": "sess-beta",
+        },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          stream: false,
+          messages: [{ role: "user", content: "beta" }],
+        }),
+      });
+      expect(s2.status).toBe(200);
+      await s2.json();
+
+      // 3. Streaming Anthropic Messages with explicit metadata.user_id (preserved verbatim)
+      const s3 = await edgeApp.request("/v1/messages", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${CLIENT_KEY}`,
+          "Content-Type": "application/json",
+          "User-Agent": "claude-code/2.0",
+        },
+        body: JSON.stringify({
+          model: "gpt-5.6-sol",
+          stream: true,
+          max_tokens: 64,
+          metadata: { user_id: "user_explicit_session_42" },
+          messages: [{ role: "user", content: "gamma" }],
+        }),
+      });
+      expect(s3.status).toBe(200);
+      await s3.text();
+
+      const rows = db
+        .query(
+          "SELECT session_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens FROM requests ORDER BY timestamp ASC",
+        )
+        .all() as Array<{
+        session_id: string;
+        input_tokens: number | null;
+        output_tokens: number | null;
+        cache_read_tokens: number | null;
+        cache_write_tokens: number | null;
+      }>;
+      expect(rows).toHaveLength(3);
+
+      expect(rows[0]).toMatchObject({
+        input_tokens: 250,
+        output_tokens: 55,
+        cache_read_tokens: 750,
+        cache_write_tokens: null,
+      });
+      expect(rows[1]).toMatchObject({
+        input_tokens: 250,
+        output_tokens: 30,
+        cache_read_tokens: 150,
+        cache_write_tokens: null,
+      });
+      expect(rows[2]).toMatchObject({
+        session_id: "user_explicit_session_42",
+        input_tokens: 75,
+        output_tokens: 25,
+        cache_read_tokens: 300,
+        cache_write_tokens: 40,
+      });
+
+      const hashes = new Set(edgeService.listSessions().map((s) => s.key_hash));
+      expect(rows[0]?.session_id).toMatch(/^pi\/1\.12\.0::[a-f0-9]{12}$/);
+      expect(rows[1]?.session_id).toMatch(/^pi\/1\.12\.0::[a-f0-9]{12}$/);
+      expect(rows[0]?.session_id).not.toBe(rows[1]?.session_id);
+      expect(hashes.has(rows[0]!.session_id.split("::")[1]!)).toBe(true);
+      expect(hashes.has(rows[1]!.session_id.split("::")[1]!)).toBe(true);
+    } finally {
+      edgeService.stop();
+    }
+  });
 });
