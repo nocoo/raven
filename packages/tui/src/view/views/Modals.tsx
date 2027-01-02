@@ -654,7 +654,7 @@ export function ModalLayer({
               <input
                 focused={modal.focusField === "requestDeadlineMs"}
                 value={modal.requestDeadlineMs}
-                placeholder="55000"
+                placeholder="120000"
                 onInput={(v) => onUpdateModal({ ...modal, requestDeadlineMs: v })}
                 onSubmit={() => onSubmitEdgeConfig(modal)}
               />

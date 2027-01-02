@@ -75,7 +75,7 @@ export const DEFAULT_EDGE_CONFIG: EdgeConfig = {
   origin_order: ["local"],
   session_ttl_sec: 1800,
   connect_timeout_ms: 8000,
-  request_deadline_ms: 55000,
+  request_deadline_ms: 120000,
   stream_idle_timeout_ms: 120000,
   cooldown_sec: 30,
   rate_limit_cooldown_sec: 60,

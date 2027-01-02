@@ -433,6 +433,34 @@ describe("sendToRemoteOrigin", () => {
     }
   });
 
+  test("forwards sanitized User-Agent or falls back to raven-edge/<version>", async () => {
+    const seenUas: Array<string | null> = [];
+    const captureFetch = async (_url: string, init: RequestInit) => {
+      seenUas.push(new Headers(init.headers).get("user-agent"));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    await sendToRemoteOrigin(makeSnapshot(), makeReq({ userAgent: "pi/1.12.0\r\n" }), {
+      fetchImpl: captureFetch,
+    });
+    await sendToRemoteOrigin(makeSnapshot(), makeReq({ userAgent: "   " }), {
+      fetchImpl: captureFetch,
+    });
+    await probeRemoteOrigin({
+      url: "https://remote.example",
+      apiKey: "rk-probe",
+      timeoutMs: 1000,
+      fetchImpl: async (_url, init) => {
+        seenUas.push(new Headers(init.headers).get("user-agent"));
+        return new Response(JSON.stringify({ data: [{ id: "gpt-4o" }] }), { status: 200 });
+      },
+    });
+
+    expect(seenUas[0]).toBe("pi/1.12.0");
+    expect(seenUas[1]).toMatch(/^raven-edge\//);
+    expect(seenUas[2]).toMatch(/^raven-edge\//);
+  });
+
   test("sends plaintext to legacy origin without compression capabilities", async () => {
     let seenEncoding: string | null = "unset";
     const r = await sendToRemoteOrigin(

@@ -8,6 +8,7 @@ import type { EdgeCompressionMode } from "../db/edge";
 import { parseCapabilitiesHeader, selectWireCodec } from "../edge/catalog";
 import type { EdgeSendSnapshot, OriginCapabilities } from "../edge/types";
 import { redactUpstreamText } from "../lib/redact";
+import { RAVEN_VERSION } from "../lib/version";
 import { encodeCasEnvelope } from "../protocols/cas/codec";
 import { isRecord } from "../protocols/shared";
 
@@ -93,6 +94,7 @@ export interface EdgeOutboundRequest {
   plainBody: Uint8Array;
   contentType: string | null;
   accept: string | null;
+  userAgent?: string | null;
   anthropicVersion: string | null;
   anthropicBeta: string | null;
   inboundHop: number;
@@ -239,6 +241,8 @@ function buildFreshHeaders(req: EdgeOutboundRequest, apiKey: string): Headers {
   headers.set("Authorization", `Bearer ${apiKey}`);
   headers.set("X-Raven-Hop", String(req.inboundHop + 1));
   headers.set("Accept-Encoding", req.isStream ? "identity" : "gzip, deflate");
+  const ua = req.userAgent?.replace(/[\r\n]+/g, " ").trim();
+  headers.set("User-Agent", ua || `raven-edge/${RAVEN_VERSION}`);
   if (req.contentType) headers.set("Content-Type", req.contentType);
   if (req.accept) headers.set("Accept", req.accept);
   if (req.anthropicVersion) headers.set("anthropic-version", req.anthropicVersion);
@@ -1084,6 +1088,7 @@ export async function probeRemoteOrigin(opts: {
       headers: {
         Authorization: `Bearer ${opts.apiKey}`,
         Accept: "application/json",
+        "User-Agent": `raven-edge/${RAVEN_VERSION}`,
         "X-Raven-Hop": "1",
       },
       redirect: "manual",
@@ -1149,7 +1154,7 @@ export async function probeRemoteOrigin(opts: {
       try {
         const healthRes = await fetchImpl(`${opts.url}/health`, {
           method: "GET",
-          headers: { Accept: "application/json" },
+          headers: { Accept: "application/json", "User-Agent": `raven-edge/${RAVEN_VERSION}` },
           redirect: "manual",
           signal: controller.signal,
         });

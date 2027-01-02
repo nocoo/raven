@@ -165,7 +165,7 @@ export interface EdgeConfig {
   origin_order: string[];            // global priority list, default: ["local", ...remoteIds]
   session_ttl_sec: number;           // default: 1800 (60..86400)
   connect_timeout_ms: number;        // default: 8000 (1000..60000)
-  request_deadline_ms: number;       // default: 55000 (5000..300000), < Magpie 60s default
+  request_deadline_ms: number;       // default: 120000 (5000..300000)
   stream_idle_timeout_ms: number;    // default: 120000 (10000..600000)
   cooldown_sec: number;              // base cooldown on failure, default: 30 (5..3600)
   rate_limit_cooldown_sec: number;   // 429 cooldown without Retry-After, default: 60 (5..3600)

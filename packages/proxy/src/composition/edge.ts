@@ -1081,6 +1081,7 @@ async function dispatchThroughEdge(opts: {
             plainBody: outboundPlain,
             contentType,
             accept: c.req.header("accept") ?? null,
+            userAgent: c.req.header("user-agent") ?? null,
             anthropicVersion: c.req.header("anthropic-version") ?? null,
             anthropicBeta: ctx.anthropicBeta,
             inboundHop,
