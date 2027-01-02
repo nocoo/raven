@@ -24,12 +24,21 @@ const RETRYABLE_STALE_SESSION_CODES = new Set([
   "ERR_HTTP2_OUT_OF_STREAMS",
 ]);
 
+export interface H2PingSample {
+  ok: boolean;
+  rttMs?: number;
+  error?: string;
+}
+
+export type H2PingSampleListener = (origin: string, sample: H2PingSample) => void;
+
 export interface EdgeHttp2PoolOptions {
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   idleCloseMs?: number;
   h1FallbackTtlMs?: number;
   rejectUnauthorized?: boolean;
+  onPingSample?: H2PingSampleListener;
   now?: () => number;
 }
 
@@ -139,6 +148,7 @@ export class EdgeHttp2Pool {
   private readonly sessions = new Map<string, ManagedH2Session>();
   private readonly pendingConnects = new Map<string, Promise<ManagedH2Session>>();
   private readonly h1FallbackUntil = new Map<string, number>();
+  private readonly pingListeners = new Set<H2PingSampleListener>();
   private readonly pingIntervalMs: number;
   private readonly pingTimeoutMs: number;
   private readonly idleCloseMs: number;
@@ -153,6 +163,24 @@ export class EdgeHttp2Pool {
     this.h1FallbackTtlMs = opts.h1FallbackTtlMs ?? DEFAULT_H1_FALLBACK_TTL_MS;
     this.rejectUnauthorized = opts.rejectUnauthorized ?? true;
     this.now = opts.now ?? Date.now;
+    if (opts.onPingSample) this.pingListeners.add(opts.onPingSample);
+  }
+
+  subscribePing(listener: H2PingSampleListener): () => void {
+    this.pingListeners.add(listener);
+    return () => {
+      this.pingListeners.delete(listener);
+    };
+  }
+
+  private emitPingSample(origin: string, sample: H2PingSample): void {
+    for (const listener of this.pingListeners) {
+      try {
+        listener(origin, sample);
+      } catch {
+        // Isolate listener failures from transport keepalive
+      }
+    }
   }
 
   get activeSessionCount(): number {
@@ -217,20 +245,32 @@ export class EdgeHttp2Pool {
         return;
       }
       if (entry.pingTimeoutTimer !== null) return;
+      const pingSentAt = performance.now();
       entry.pingTimeoutTimer = setTimeout(() => {
         entry.pingTimeoutTimer = null;
+        this.emitPingSample(entry.origin, { ok: false, error: "HTTP/2 PING timeout" });
         this.retireEntry(entry, true);
       }, this.pingTimeoutMs);
       entry.pingTimeoutTimer.unref?.();
 
       try {
-        const queued = entry.session.ping((err) => {
+        const queued = entry.session.ping((err, duration) => {
           if (entry.pingTimeoutTimer !== null) {
             clearTimeout(entry.pingTimeoutTimer);
             entry.pingTimeoutTimer = null;
           }
           if (err) {
+            this.emitPingSample(entry.origin, { ok: false, error: err.message });
             this.retireEntry(entry, true);
+          } else {
+            const measured =
+              typeof duration === "number" && Number.isFinite(duration) && duration >= 0
+                ? duration
+                : Math.round(performance.now() - pingSentAt);
+            this.emitPingSample(entry.origin, {
+              ok: true,
+              rttMs: Math.max(1, Math.round(measured)),
+            });
           }
         });
         if (!queued) {
@@ -238,9 +278,14 @@ export class EdgeHttp2Pool {
             clearTimeout(entry.pingTimeoutTimer);
             entry.pingTimeoutTimer = null;
           }
+          this.emitPingSample(entry.origin, { ok: false, error: "HTTP/2 PING not queued" });
           this.retireEntry(entry, true);
         }
-      } catch {
+      } catch (err) {
+        this.emitPingSample(entry.origin, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
         this.retireEntry(entry, true);
       }
     }, this.pingIntervalMs);

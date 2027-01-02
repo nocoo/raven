@@ -102,11 +102,15 @@ describe("EdgeHttp2Pool", () => {
     await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
     const port = (srv.address() as { port: number }).port;
     const baseUrl = `https://127.0.0.1:${port}`;
+    const pingSamples: Array<{ origin: string; ok: boolean; rttMs?: number }> = [];
     const pool = new EdgeHttp2Pool({
       rejectUnauthorized: false,
       pingIntervalMs: 40,
       pingTimeoutMs: 1000,
       idleCloseMs: 60_000,
+    });
+    const unsubPing = pool.subscribePing((origin, sample) => {
+      pingSamples.push({ origin, ...sample });
     });
 
     try {
@@ -124,6 +128,10 @@ describe("EdgeHttp2Pool", () => {
       // Wait briefly so at least one keepalive PING succeeds without retiring the session
       await Bun.sleep(60);
       expect(pool.activeSessionCount).toBe(1);
+      expect(pingSamples.length).toBeGreaterThanOrEqual(1);
+      expect(pingSamples[0]?.ok).toBe(true);
+      expect(pingSamples[0]?.rttMs).toBeGreaterThanOrEqual(1);
+      unsubPing();
 
       // 2. Concurrent requests multiplex over the SAME single H2 session
       const [rGzip, rSse, r204, rSend] = await Promise.all([

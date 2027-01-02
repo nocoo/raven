@@ -11,14 +11,18 @@ import { redactUpstreamText } from "../lib/redact";
 import { RAVEN_VERSION } from "../lib/version";
 import { encodeCasEnvelope } from "../protocols/cas/codec";
 import { isRecord } from "../protocols/shared";
-import { EdgeHttp2Pool } from "./edge-h2-pool";
+import { EdgeHttp2Pool, type H2PingSampleListener } from "./edge-h2-pool";
 
-export { EdgeHttp2Pool };
+export { EdgeHttp2Pool, type H2PingSampleListener };
 
 const defaultEdgeH2Pool = new EdgeHttp2Pool();
 
 export function closeEdgeHttp2Pool(): void {
   defaultEdgeH2Pool.closeAll();
+}
+
+export function subscribeEdgeHttp2Ping(listener: H2PingSampleListener): () => void {
+  return defaultEdgeH2Pool.subscribePing(listener);
 }
 
 const MAX_KNOWN_HASHES = 16_384;
